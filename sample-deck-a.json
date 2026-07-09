@@ -1,0 +1,10 @@
+{
+  "name": "Mono Red Test",
+  "cards": {
+    "Mountain": 44,
+    "Raging Goblin": 4,
+    "Hill Giant": 4,
+    "Lightning Bolt": 4,
+    "Shivan Dragon": 4
+  }
+}

@@ -49,6 +49,11 @@ benchmark CLASS="AdvisorBenchmark" GAMES="100":
 benchmark-random GAMES="100" SET="POR":
     ./gradlew :ai:test --tests "*.RandomActionBenchmark" -Dbenchmark=true -DbenchmarkGames={{GAMES}} -DbenchmarkSet={{SET}}
 
+# Run a single deck-vs-deck AI match and print the JSON result (see scripts/run-deck-match)
+[group: 'build']
+run-deck-match *ARGS:
+    bash scripts/run-deck-match {{ARGS}}
+
 # Clean build artifacts
 [group: 'build']
 clean:

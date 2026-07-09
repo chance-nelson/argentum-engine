@@ -507,8 +507,8 @@ object PredefinedTokens {
 
         triggeredAbility {
             trigger = Triggers.LeavesBattlefield
-            target = Targets.Any
-            effect = Effects.DealDamage(2, EffectTarget.ContextTarget(0))
+            val target = target("any target", Targets.Any)
+            effect = Effects.DealDamage(2, target)
             description = "When this token leaves the battlefield, it deals 2 damage to any target."
         }
 

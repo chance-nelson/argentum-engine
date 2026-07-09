@@ -1,11 +1,13 @@
 plugins {
     id("buildsrc.convention.kotlin-jvm")
     alias(libs.plugins.kotlinPluginSerialization)
+    application
 }
 
 dependencies {
     implementation(project(":rules-engine"))
     implementation(project(":mtg-sdk"))
+    implementation(project(":mtg-sets"))
 
     implementation(libs.bundles.kotlinxEcosystem)
     compileOnly(libs.slf4jApi)
@@ -19,4 +21,8 @@ dependencies {
     testImplementation(libs.kotestAssertions)
     testImplementation(libs.kotestProperty)
     testImplementation(kotlin("reflect"))
+}
+
+application {
+    mainClass.set("com.wingedsheep.ai.engine.DeckMatchRunnerMain")
 }

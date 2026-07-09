@@ -1,0 +1,2911 @@
+{
+    "completed": true,
+    "deckA": "Mono Red Test",
+    "deckB": "Mono Green Test",
+    "seed": 42,
+    "turns": 7,
+    "winnerId": "e0",
+    "winnerName": "Mono Red Test",
+    "gameEndReason": "LIFE_ZERO",
+    "finalLifeTotals": {
+        "Mono Red Test": 16,
+        "Mono Green Test": -4
+    },
+    "log": [
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=UPKEEP)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DRAW)",
+                "StepChangedEvent(newStep=DRAW)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=PRECOMBAT_MAIN)",
+                "StepChangedEvent(newStep=PRECOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PlayLand(playerId=e0, cardId=e11)",
+            "events": [
+                "ZoneChangeEvent(entityId=e11, entityName=Mountain, fromZone=HAND, toZone=BATTLEFIELD, ownerId=e0, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "CastSpell(playerId=e0, cardId=e49, targets=[], xValue=null, paymentStrategy=AutoPay, alternativePayment=null, additionalCostPayment=null, castFaceDown=false, wasKicked=false, wasWaterbendPaid=false, damageDistribution=null, useAlternativeCost=false, chosenModes=[], modeTargetsOrdered=[], modeDamageDistribution={}, graveyardLifeCost=0, conspiredCreatures=[], casualtyCreature=null, faceIndex=null, useWithoutPayingManaCost=false, alternativeCostType=null)",
+            "events": [
+                "TappedEvent(entityId=e11, entityName=Mountain)",
+                "ManaSpentEvent(playerId=e0, reason=Cast Raging Goblin, white=0, blue=0, black=0, red=1, green=0, colorless=0)",
+                "SpellCastEvent(spellEntityId=e49, cardName=Raging Goblin, casterId=e0, targetNames=[], xValue=null, wasKicked=false, totalManaSpent=1, distinctColorsSpent=1, paidWithTreasureMana=false, chosenModesCount=0, manaValue=1)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "ResolvedEvent(entityId=e49, name=Raging Goblin)",
+                "ZoneChangeEvent(entityId=e49, entityName=Raging Goblin, fromZone=null, toZone=BATTLEFIELD, ownerId=e0, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=COMBAT)",
+                "StepChangedEvent(newStep=BEGIN_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_ATTACKERS)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "DeclareAttackers(playerId=e0, attackers={e49=e1}, bands=[])",
+            "events": [
+                "TappedEvent(entityId=e49, entityName=Raging Goblin)",
+                "AttackersDeclaredEvent(attackers=[e49], attackerNames=[Raging Goblin], attackingPlayerId=e0, firstTimeAttackers=[e49])"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_BLOCKERS)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "DeclareBlockers(playerId=e1, blockers={})",
+            "events": [
+                "BlockersDeclaredEvent(blockers={}, blockerNames={}, attackerNames={})"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=COMBAT_DAMAGE)",
+                "DamageDealtEvent(sourceId=e49, targetId=e1, amount=1, isCombatDamage=true, sourceName=Raging Goblin, targetName=Player, targetIsPlayer=true, targetWasFaceDown=false, targetControllerId=null, targetWasCreature=false, excessAmount=0, targetToughnessAtDamage=null)",
+                "LifeChangedEvent(playerId=e1, oldLife=20, newLife=19, reason=DAMAGE, firstThisTurn=false)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=END_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=POSTCOMBAT_MAIN)",
+                "StepChangedEvent(newStep=POSTCOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=ENDING)",
+                "StepChangedEvent(newStep=END)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=CLEANUP)",
+                "TurnChangedEvent(turnNumber=1, activePlayerId=e1)",
+                "StepChangedEvent(newStep=UPKEEP)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=DRAW)",
+                "CardsDrawnEvent(playerId=e1, count=1, cardIds=[e111], cardNames=[Grizzly Bears])",
+                "StepChangedEvent(newStep=DRAW)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=PRECOMBAT_MAIN)",
+                "StepChangedEvent(newStep=PRECOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PlayLand(playerId=e1, cardId=e66)",
+            "events": [
+                "ZoneChangeEvent(entityId=e66, entityName=Forest, fromZone=HAND, toZone=BATTLEFIELD, ownerId=e1, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=COMBAT)",
+                "StepChangedEvent(newStep=BEGIN_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=END_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=POSTCOMBAT_MAIN)",
+                "StepChangedEvent(newStep=POSTCOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=ENDING)",
+                "StepChangedEvent(newStep=END)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 1,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=CLEANUP)",
+                "TurnChangedEvent(turnNumber=2, activePlayerId=e0)",
+                "UntappedEvent(entityId=e11, entityName=Mountain)",
+                "UntappedEvent(entityId=e49, entityName=Raging Goblin)",
+                "StepChangedEvent(newStep=UPKEEP)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DRAW)",
+                "CardsDrawnEvent(playerId=e0, count=1, cardIds=[e61], cardNames=[Shivan Dragon])",
+                "StepChangedEvent(newStep=DRAW)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=PRECOMBAT_MAIN)",
+                "StepChangedEvent(newStep=PRECOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "CastSpell(playerId=e0, cardId=e47, targets=[], xValue=null, paymentStrategy=AutoPay, alternativePayment=null, additionalCostPayment=null, castFaceDown=false, wasKicked=false, wasWaterbendPaid=false, damageDistribution=null, useAlternativeCost=false, chosenModes=[], modeTargetsOrdered=[], modeDamageDistribution={}, graveyardLifeCost=0, conspiredCreatures=[], casualtyCreature=null, faceIndex=null, useWithoutPayingManaCost=false, alternativeCostType=null)",
+            "events": [
+                "TappedEvent(entityId=e11, entityName=Mountain)",
+                "ManaSpentEvent(playerId=e0, reason=Cast Raging Goblin, white=0, blue=0, black=0, red=1, green=0, colorless=0)",
+                "SpellCastEvent(spellEntityId=e47, cardName=Raging Goblin, casterId=e0, targetNames=[], xValue=null, wasKicked=false, totalManaSpent=1, distinctColorsSpent=1, paidWithTreasureMana=false, chosenModesCount=0, manaValue=1)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "ResolvedEvent(entityId=e47, name=Raging Goblin)",
+                "ZoneChangeEvent(entityId=e47, entityName=Raging Goblin, fromZone=null, toZone=BATTLEFIELD, ownerId=e0, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PlayLand(playerId=e0, cardId=e24)",
+            "events": [
+                "ZoneChangeEvent(entityId=e24, entityName=Mountain, fromZone=HAND, toZone=BATTLEFIELD, ownerId=e0, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=COMBAT)",
+                "StepChangedEvent(newStep=BEGIN_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_ATTACKERS)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "DeclareAttackers(playerId=e0, attackers={e49=e1, e47=e1}, bands=[])",
+            "events": [
+                "TappedEvent(entityId=e49, entityName=Raging Goblin)",
+                "TappedEvent(entityId=e47, entityName=Raging Goblin)",
+                "AttackersDeclaredEvent(attackers=[e49, e47], attackerNames=[Raging Goblin, Raging Goblin], attackingPlayerId=e0, firstTimeAttackers=[e49, e47])"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_BLOCKERS)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "DeclareBlockers(playerId=e1, blockers={})",
+            "events": [
+                "BlockersDeclaredEvent(blockers={}, blockerNames={}, attackerNames={})"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=COMBAT_DAMAGE)",
+                "DamageDealtEvent(sourceId=e47, targetId=e1, amount=1, isCombatDamage=true, sourceName=Raging Goblin, targetName=Player, targetIsPlayer=true, targetWasFaceDown=false, targetControllerId=null, targetWasCreature=false, excessAmount=0, targetToughnessAtDamage=null)",
+                "LifeChangedEvent(playerId=e1, oldLife=19, newLife=18, reason=DAMAGE, firstThisTurn=false)",
+                "DamageDealtEvent(sourceId=e49, targetId=e1, amount=1, isCombatDamage=true, sourceName=Raging Goblin, targetName=Player, targetIsPlayer=true, targetWasFaceDown=false, targetControllerId=null, targetWasCreature=false, excessAmount=0, targetToughnessAtDamage=null)",
+                "LifeChangedEvent(playerId=e1, oldLife=18, newLife=17, reason=DAMAGE, firstThisTurn=false)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=END_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=POSTCOMBAT_MAIN)",
+                "StepChangedEvent(newStep=POSTCOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=ENDING)",
+                "StepChangedEvent(newStep=END)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=CLEANUP)",
+                "TurnChangedEvent(turnNumber=2, activePlayerId=e1)",
+                "StepChangedEvent(newStep=UPKEEP)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=DRAW)",
+                "CardsDrawnEvent(playerId=e1, count=1, cardIds=[e79], cardNames=[Forest])",
+                "StepChangedEvent(newStep=DRAW)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=PRECOMBAT_MAIN)",
+                "StepChangedEvent(newStep=PRECOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PlayLand(playerId=e1, cardId=e100)",
+            "events": [
+                "ZoneChangeEvent(entityId=e100, entityName=Forest, fromZone=HAND, toZone=BATTLEFIELD, ownerId=e1, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "CastSpell(playerId=e1, cardId=e111, targets=[], xValue=null, paymentStrategy=AutoPay, alternativePayment=null, additionalCostPayment=null, castFaceDown=false, wasKicked=false, wasWaterbendPaid=false, damageDistribution=null, useAlternativeCost=false, chosenModes=[], modeTargetsOrdered=[], modeDamageDistribution={}, graveyardLifeCost=0, conspiredCreatures=[], casualtyCreature=null, faceIndex=null, useWithoutPayingManaCost=false, alternativeCostType=null)",
+            "events": [
+                "TappedEvent(entityId=e66, entityName=Forest)",
+                "TappedEvent(entityId=e100, entityName=Forest)",
+                "ManaSpentEvent(playerId=e1, reason=Cast Grizzly Bears, white=0, blue=0, black=0, red=0, green=2, colorless=0)",
+                "SpellCastEvent(spellEntityId=e111, cardName=Grizzly Bears, casterId=e1, targetNames=[], xValue=null, wasKicked=false, totalManaSpent=2, distinctColorsSpent=1, paidWithTreasureMana=false, chosenModesCount=0, manaValue=2)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "ResolvedEvent(entityId=e111, name=Grizzly Bears)",
+                "ZoneChangeEvent(entityId=e111, entityName=Grizzly Bears, fromZone=null, toZone=BATTLEFIELD, ownerId=e1, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=COMBAT)",
+                "StepChangedEvent(newStep=BEGIN_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=END_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=POSTCOMBAT_MAIN)",
+                "StepChangedEvent(newStep=POSTCOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=ENDING)",
+                "StepChangedEvent(newStep=END)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 2,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=CLEANUP)",
+                "TurnChangedEvent(turnNumber=3, activePlayerId=e0)",
+                "UntappedEvent(entityId=e11, entityName=Mountain)",
+                "UntappedEvent(entityId=e47, entityName=Raging Goblin)",
+                "UntappedEvent(entityId=e49, entityName=Raging Goblin)",
+                "StepChangedEvent(newStep=UPKEEP)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DRAW)",
+                "CardsDrawnEvent(playerId=e0, count=1, cardIds=[e60], cardNames=[Shivan Dragon])",
+                "StepChangedEvent(newStep=DRAW)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=PRECOMBAT_MAIN)",
+                "StepChangedEvent(newStep=PRECOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PlayLand(playerId=e0, cardId=e38)",
+            "events": [
+                "ZoneChangeEvent(entityId=e38, entityName=Mountain, fromZone=HAND, toZone=BATTLEFIELD, ownerId=e0, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=COMBAT)",
+                "StepChangedEvent(newStep=BEGIN_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_ATTACKERS)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "DeclareAttackers(playerId=e0, attackers={}, bands=[])",
+            "events": [
+                "AttackersDeclaredEvent(attackers=[], attackerNames=[], attackingPlayerId=e0, firstTimeAttackers=[])"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=END_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=POSTCOMBAT_MAIN)",
+                "StepChangedEvent(newStep=POSTCOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=ENDING)",
+                "StepChangedEvent(newStep=END)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=CLEANUP)",
+                "TurnChangedEvent(turnNumber=3, activePlayerId=e1)",
+                "UntappedEvent(entityId=e66, entityName=Forest)",
+                "UntappedEvent(entityId=e100, entityName=Forest)",
+                "StepChangedEvent(newStep=UPKEEP)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=DRAW)",
+                "CardsDrawnEvent(playerId=e1, count=1, cardIds=[e95], cardNames=[Forest])",
+                "StepChangedEvent(newStep=DRAW)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=PRECOMBAT_MAIN)",
+                "StepChangedEvent(newStep=PRECOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PlayLand(playerId=e1, cardId=e97)",
+            "events": [
+                "ZoneChangeEvent(entityId=e97, entityName=Forest, fromZone=HAND, toZone=BATTLEFIELD, ownerId=e1, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=COMBAT)",
+                "StepChangedEvent(newStep=BEGIN_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_ATTACKERS)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "DeclareAttackers(playerId=e1, attackers={e111=e0}, bands=[])",
+            "events": [
+                "TappedEvent(entityId=e111, entityName=Grizzly Bears)",
+                "AttackersDeclaredEvent(attackers=[e111], attackerNames=[Grizzly Bears], attackingPlayerId=e1, firstTimeAttackers=[e111])"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_BLOCKERS)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "DeclareBlockers(playerId=e0, blockers={})",
+            "events": [
+                "BlockersDeclaredEvent(blockers={}, blockerNames={}, attackerNames={})"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=COMBAT_DAMAGE)",
+                "DamageDealtEvent(sourceId=e111, targetId=e0, amount=2, isCombatDamage=true, sourceName=Grizzly Bears, targetName=Player, targetIsPlayer=true, targetWasFaceDown=false, targetControllerId=null, targetWasCreature=false, excessAmount=0, targetToughnessAtDamage=null)",
+                "LifeChangedEvent(playerId=e0, oldLife=20, newLife=18, reason=DAMAGE, firstThisTurn=false)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=END_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=POSTCOMBAT_MAIN)",
+                "StepChangedEvent(newStep=POSTCOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=ENDING)",
+                "StepChangedEvent(newStep=END)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 3,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=CLEANUP)",
+                "TurnChangedEvent(turnNumber=4, activePlayerId=e0)",
+                "StepChangedEvent(newStep=UPKEEP)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DRAW)",
+                "CardsDrawnEvent(playerId=e0, count=1, cardIds=[e20], cardNames=[Mountain])",
+                "StepChangedEvent(newStep=DRAW)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=PRECOMBAT_MAIN)",
+                "StepChangedEvent(newStep=PRECOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PlayLand(playerId=e0, cardId=e32)",
+            "events": [
+                "ZoneChangeEvent(entityId=e32, entityName=Mountain, fromZone=HAND, toZone=BATTLEFIELD, ownerId=e0, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "CastSpell(playerId=e0, cardId=e50, targets=[], xValue=null, paymentStrategy=AutoPay, alternativePayment=null, additionalCostPayment=null, castFaceDown=false, wasKicked=false, wasWaterbendPaid=false, damageDistribution=null, useAlternativeCost=false, chosenModes=[], modeTargetsOrdered=[], modeDamageDistribution={}, graveyardLifeCost=0, conspiredCreatures=[], casualtyCreature=null, faceIndex=null, useWithoutPayingManaCost=false, alternativeCostType=null)",
+            "events": [
+                "TappedEvent(entityId=e11, entityName=Mountain)",
+                "TappedEvent(entityId=e24, entityName=Mountain)",
+                "TappedEvent(entityId=e38, entityName=Mountain)",
+                "TappedEvent(entityId=e32, entityName=Mountain)",
+                "ManaSpentEvent(playerId=e0, reason=Cast Hill Giant, white=0, blue=0, black=0, red=4, green=0, colorless=0)",
+                "SpellCastEvent(spellEntityId=e50, cardName=Hill Giant, casterId=e0, targetNames=[], xValue=null, wasKicked=false, totalManaSpent=4, distinctColorsSpent=1, paidWithTreasureMana=false, chosenModesCount=0, manaValue=4)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "ResolvedEvent(entityId=e50, name=Hill Giant)",
+                "ZoneChangeEvent(entityId=e50, entityName=Hill Giant, fromZone=null, toZone=BATTLEFIELD, ownerId=e0, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=COMBAT)",
+                "StepChangedEvent(newStep=BEGIN_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_ATTACKERS)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "DeclareAttackers(playerId=e0, attackers={e49=e1, e47=e1}, bands=[])",
+            "events": [
+                "TappedEvent(entityId=e49, entityName=Raging Goblin)",
+                "TappedEvent(entityId=e47, entityName=Raging Goblin)",
+                "AttackersDeclaredEvent(attackers=[e49, e47], attackerNames=[Raging Goblin, Raging Goblin], attackingPlayerId=e0, firstTimeAttackers=[e49, e47])"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_BLOCKERS)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "DeclareBlockers(playerId=e1, blockers={})",
+            "events": [
+                "BlockersDeclaredEvent(blockers={}, blockerNames={}, attackerNames={})"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=COMBAT_DAMAGE)",
+                "DamageDealtEvent(sourceId=e47, targetId=e1, amount=1, isCombatDamage=true, sourceName=Raging Goblin, targetName=Player, targetIsPlayer=true, targetWasFaceDown=false, targetControllerId=null, targetWasCreature=false, excessAmount=0, targetToughnessAtDamage=null)",
+                "LifeChangedEvent(playerId=e1, oldLife=17, newLife=16, reason=DAMAGE, firstThisTurn=false)",
+                "DamageDealtEvent(sourceId=e49, targetId=e1, amount=1, isCombatDamage=true, sourceName=Raging Goblin, targetName=Player, targetIsPlayer=true, targetWasFaceDown=false, targetControllerId=null, targetWasCreature=false, excessAmount=0, targetToughnessAtDamage=null)",
+                "LifeChangedEvent(playerId=e1, oldLife=16, newLife=15, reason=DAMAGE, firstThisTurn=false)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=END_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=POSTCOMBAT_MAIN)",
+                "StepChangedEvent(newStep=POSTCOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=ENDING)",
+                "StepChangedEvent(newStep=END)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=CLEANUP)",
+                "TurnChangedEvent(turnNumber=4, activePlayerId=e1)",
+                "UntappedEvent(entityId=e111, entityName=Grizzly Bears)",
+                "StepChangedEvent(newStep=UPKEEP)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=DRAW)",
+                "CardsDrawnEvent(playerId=e1, count=1, cardIds=[e103], cardNames=[Forest])",
+                "StepChangedEvent(newStep=DRAW)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=PRECOMBAT_MAIN)",
+                "StepChangedEvent(newStep=PRECOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PlayLand(playerId=e1, cardId=e68)",
+            "events": [
+                "ZoneChangeEvent(entityId=e68, entityName=Forest, fromZone=HAND, toZone=BATTLEFIELD, ownerId=e1, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=COMBAT)",
+                "StepChangedEvent(newStep=BEGIN_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_ATTACKERS)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "DeclareAttackers(playerId=e1, attackers={}, bands=[])",
+            "events": [
+                "AttackersDeclaredEvent(attackers=[], attackerNames=[], attackingPlayerId=e1, firstTimeAttackers=[])"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=END_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=POSTCOMBAT_MAIN)",
+                "StepChangedEvent(newStep=POSTCOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=ENDING)",
+                "StepChangedEvent(newStep=END)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 4,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=CLEANUP)",
+                "TurnChangedEvent(turnNumber=5, activePlayerId=e0)",
+                "UntappedEvent(entityId=e11, entityName=Mountain)",
+                "UntappedEvent(entityId=e24, entityName=Mountain)",
+                "UntappedEvent(entityId=e32, entityName=Mountain)",
+                "UntappedEvent(entityId=e38, entityName=Mountain)",
+                "UntappedEvent(entityId=e47, entityName=Raging Goblin)",
+                "UntappedEvent(entityId=e49, entityName=Raging Goblin)",
+                "StepChangedEvent(newStep=UPKEEP)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DRAW)",
+                "CardsDrawnEvent(playerId=e0, count=1, cardIds=[e33], cardNames=[Mountain])",
+                "StepChangedEvent(newStep=DRAW)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=PRECOMBAT_MAIN)",
+                "StepChangedEvent(newStep=PRECOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PlayLand(playerId=e0, cardId=e20)",
+            "events": [
+                "ZoneChangeEvent(entityId=e20, entityName=Mountain, fromZone=HAND, toZone=BATTLEFIELD, ownerId=e0, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=COMBAT)",
+                "StepChangedEvent(newStep=BEGIN_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_ATTACKERS)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "DeclareAttackers(playerId=e0, attackers={e50=e1, e49=e1, e47=e1}, bands=[])",
+            "events": [
+                "TappedEvent(entityId=e50, entityName=Hill Giant)",
+                "TappedEvent(entityId=e49, entityName=Raging Goblin)",
+                "TappedEvent(entityId=e47, entityName=Raging Goblin)",
+                "AttackersDeclaredEvent(attackers=[e50, e49, e47], attackerNames=[Hill Giant, Raging Goblin, Raging Goblin], attackingPlayerId=e0, firstTimeAttackers=[e50, e49, e47])"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_BLOCKERS)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "DeclareBlockers(playerId=e1, blockers={e111=[e49]})",
+            "events": [
+                "BlockersDeclaredEvent(blockers={e111=[e49]}, blockerNames={e111=Grizzly Bears}, attackerNames={e49=Raging Goblin})"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=COMBAT_DAMAGE)",
+                "DamageDealtEvent(sourceId=e47, targetId=e1, amount=1, isCombatDamage=true, sourceName=Raging Goblin, targetName=Player, targetIsPlayer=true, targetWasFaceDown=false, targetControllerId=null, targetWasCreature=false, excessAmount=0, targetToughnessAtDamage=null)",
+                "LifeChangedEvent(playerId=e1, oldLife=15, newLife=14, reason=DAMAGE, firstThisTurn=false)",
+                "DamageDealtEvent(sourceId=e49, targetId=e111, amount=1, isCombatDamage=true, sourceName=Raging Goblin, targetName=Grizzly Bears, targetIsPlayer=false, targetWasFaceDown=false, targetControllerId=e1, targetWasCreature=true, excessAmount=0, targetToughnessAtDamage=null)",
+                "DamageDealtEvent(sourceId=e50, targetId=e1, amount=3, isCombatDamage=true, sourceName=Hill Giant, targetName=Player, targetIsPlayer=true, targetWasFaceDown=false, targetControllerId=null, targetWasCreature=false, excessAmount=0, targetToughnessAtDamage=null)",
+                "LifeChangedEvent(playerId=e1, oldLife=14, newLife=11, reason=DAMAGE, firstThisTurn=false)",
+                "DamageDealtEvent(sourceId=e111, targetId=e49, amount=2, isCombatDamage=true, sourceName=Grizzly Bears, targetName=Raging Goblin, targetIsPlayer=false, targetWasFaceDown=false, targetControllerId=e0, targetWasCreature=true, excessAmount=1, targetToughnessAtDamage=null)",
+                "CreatureDestroyedEvent(entityId=e49, name=Raging Goblin, reason=lethal damage, controllerId=e0)",
+                "ZoneChangeEvent(entityId=e49, entityName=Raging Goblin, fromZone=BATTLEFIELD, toZone=GRAVEYARD, ownerId=e0, lastKnown=EntitySnapshot(entityId=e49, power=1, toughness=1, subtypes=[], supertypes=[], controllerId=e0, counters={}, keywords=[HASTE], lostAllAbilities=false, typeLine=Creature — Goblin Berserker, cardDefinitionId=Raging Goblin#145, copyOfOriginalName=null, attachedTo=null, blockingOrBlockedByIds=[e111], wasToken=false, damageDealtByPlayers={}, damageSources=[DamageSourceLki(sourceControllerId=e1, sourceSubtypes=[Bear], sourceWasCreature=true)], castX=null), copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=END_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=POSTCOMBAT_MAIN)",
+                "StepChangedEvent(newStep=POSTCOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=ENDING)",
+                "StepChangedEvent(newStep=END)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=CLEANUP)",
+                "TurnChangedEvent(turnNumber=5, activePlayerId=e1)",
+                "StepChangedEvent(newStep=UPKEEP)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=DRAW)",
+                "CardsDrawnEvent(playerId=e1, count=1, cardIds=[e83], cardNames=[Forest])",
+                "StepChangedEvent(newStep=DRAW)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=PRECOMBAT_MAIN)",
+                "StepChangedEvent(newStep=PRECOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PlayLand(playerId=e1, cardId=e101)",
+            "events": [
+                "ZoneChangeEvent(entityId=e101, entityName=Forest, fromZone=HAND, toZone=BATTLEFIELD, ownerId=e1, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=COMBAT)",
+                "StepChangedEvent(newStep=BEGIN_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_ATTACKERS)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "DeclareAttackers(playerId=e1, attackers={e111=e0}, bands=[])",
+            "events": [
+                "TappedEvent(entityId=e111, entityName=Grizzly Bears)",
+                "AttackersDeclaredEvent(attackers=[e111], attackerNames=[Grizzly Bears], attackingPlayerId=e1, firstTimeAttackers=[e111])"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_BLOCKERS)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "DeclareBlockers(playerId=e0, blockers={})",
+            "events": [
+                "BlockersDeclaredEvent(blockers={}, blockerNames={}, attackerNames={})"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=COMBAT_DAMAGE)",
+                "DamageDealtEvent(sourceId=e111, targetId=e0, amount=2, isCombatDamage=true, sourceName=Grizzly Bears, targetName=Player, targetIsPlayer=true, targetWasFaceDown=false, targetControllerId=null, targetWasCreature=false, excessAmount=0, targetToughnessAtDamage=null)",
+                "LifeChangedEvent(playerId=e0, oldLife=18, newLife=16, reason=DAMAGE, firstThisTurn=false)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=END_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=POSTCOMBAT_MAIN)",
+                "StepChangedEvent(newStep=POSTCOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=ENDING)",
+                "StepChangedEvent(newStep=END)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 5,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=CLEANUP)",
+                "TurnChangedEvent(turnNumber=6, activePlayerId=e0)",
+                "UntappedEvent(entityId=e47, entityName=Raging Goblin)",
+                "UntappedEvent(entityId=e50, entityName=Hill Giant)",
+                "StepChangedEvent(newStep=UPKEEP)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DRAW)",
+                "CardsDrawnEvent(playerId=e0, count=1, cardIds=[e43], cardNames=[Mountain])",
+                "StepChangedEvent(newStep=DRAW)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=PRECOMBAT_MAIN)",
+                "StepChangedEvent(newStep=PRECOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PlayLand(playerId=e0, cardId=e33)",
+            "events": [
+                "ZoneChangeEvent(entityId=e33, entityName=Mountain, fromZone=HAND, toZone=BATTLEFIELD, ownerId=e0, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "CastSpell(playerId=e0, cardId=e61, targets=[], xValue=null, paymentStrategy=AutoPay, alternativePayment=null, additionalCostPayment=null, castFaceDown=false, wasKicked=false, wasWaterbendPaid=false, damageDistribution=null, useAlternativeCost=false, chosenModes=[], modeTargetsOrdered=[], modeDamageDistribution={}, graveyardLifeCost=0, conspiredCreatures=[], casualtyCreature=null, faceIndex=null, useWithoutPayingManaCost=false, alternativeCostType=null)",
+            "events": [
+                "TappedEvent(entityId=e11, entityName=Mountain)",
+                "TappedEvent(entityId=e24, entityName=Mountain)",
+                "TappedEvent(entityId=e38, entityName=Mountain)",
+                "TappedEvent(entityId=e32, entityName=Mountain)",
+                "TappedEvent(entityId=e20, entityName=Mountain)",
+                "TappedEvent(entityId=e33, entityName=Mountain)",
+                "ManaSpentEvent(playerId=e0, reason=Cast Shivan Dragon, white=0, blue=0, black=0, red=6, green=0, colorless=0)",
+                "SpellCastEvent(spellEntityId=e61, cardName=Shivan Dragon, casterId=e0, targetNames=[], xValue=null, wasKicked=false, totalManaSpent=6, distinctColorsSpent=1, paidWithTreasureMana=false, chosenModesCount=0, manaValue=6)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "ResolvedEvent(entityId=e61, name=Shivan Dragon)",
+                "ZoneChangeEvent(entityId=e61, entityName=Shivan Dragon, fromZone=null, toZone=BATTLEFIELD, ownerId=e0, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=COMBAT)",
+                "StepChangedEvent(newStep=BEGIN_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_ATTACKERS)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "DeclareAttackers(playerId=e0, attackers={e47=e1, e50=e1}, bands=[])",
+            "events": [
+                "TappedEvent(entityId=e47, entityName=Raging Goblin)",
+                "TappedEvent(entityId=e50, entityName=Hill Giant)",
+                "AttackersDeclaredEvent(attackers=[e47, e50], attackerNames=[Raging Goblin, Hill Giant], attackingPlayerId=e0, firstTimeAttackers=[e47, e50])"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_BLOCKERS)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "DeclareBlockers(playerId=e1, blockers={})",
+            "events": [
+                "BlockersDeclaredEvent(blockers={}, blockerNames={}, attackerNames={})"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=COMBAT_DAMAGE)",
+                "DamageDealtEvent(sourceId=e47, targetId=e1, amount=1, isCombatDamage=true, sourceName=Raging Goblin, targetName=Player, targetIsPlayer=true, targetWasFaceDown=false, targetControllerId=null, targetWasCreature=false, excessAmount=0, targetToughnessAtDamage=null)",
+                "LifeChangedEvent(playerId=e1, oldLife=11, newLife=10, reason=DAMAGE, firstThisTurn=false)",
+                "DamageDealtEvent(sourceId=e50, targetId=e1, amount=3, isCombatDamage=true, sourceName=Hill Giant, targetName=Player, targetIsPlayer=true, targetWasFaceDown=false, targetControllerId=null, targetWasCreature=false, excessAmount=0, targetToughnessAtDamage=null)",
+                "LifeChangedEvent(playerId=e1, oldLife=10, newLife=7, reason=DAMAGE, firstThisTurn=false)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=END_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=POSTCOMBAT_MAIN)",
+                "StepChangedEvent(newStep=POSTCOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=ENDING)",
+                "StepChangedEvent(newStep=END)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=CLEANUP)",
+                "TurnChangedEvent(turnNumber=6, activePlayerId=e1)",
+                "UntappedEvent(entityId=e111, entityName=Grizzly Bears)",
+                "StepChangedEvent(newStep=UPKEEP)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=DRAW)",
+                "CardsDrawnEvent(playerId=e1, count=1, cardIds=[e84], cardNames=[Forest])",
+                "StepChangedEvent(newStep=DRAW)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=PRECOMBAT_MAIN)",
+                "StepChangedEvent(newStep=PRECOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PlayLand(playerId=e1, cardId=e88)",
+            "events": [
+                "ZoneChangeEvent(entityId=e88, entityName=Forest, fromZone=HAND, toZone=BATTLEFIELD, ownerId=e1, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "CastSpell(playerId=e1, cardId=e121, targets=[], xValue=null, paymentStrategy=AutoPay, alternativePayment=null, additionalCostPayment=null, castFaceDown=false, wasKicked=false, wasWaterbendPaid=false, damageDistribution=null, useAlternativeCost=false, chosenModes=[], modeTargetsOrdered=[], modeDamageDistribution={}, graveyardLifeCost=0, conspiredCreatures=[], casualtyCreature=null, faceIndex=null, useWithoutPayingManaCost=false, alternativeCostType=null)",
+            "events": [
+                "TappedEvent(entityId=e66, entityName=Forest)",
+                "TappedEvent(entityId=e100, entityName=Forest)",
+                "TappedEvent(entityId=e97, entityName=Forest)",
+                "TappedEvent(entityId=e68, entityName=Forest)",
+                "TappedEvent(entityId=e101, entityName=Forest)",
+                "TappedEvent(entityId=e88, entityName=Forest)",
+                "ManaSpentEvent(playerId=e1, reason=Cast Craw Wurm, white=0, blue=0, black=0, red=0, green=6, colorless=0)",
+                "SpellCastEvent(spellEntityId=e121, cardName=Craw Wurm, casterId=e1, targetNames=[], xValue=null, wasKicked=false, totalManaSpent=6, distinctColorsSpent=1, paidWithTreasureMana=false, chosenModesCount=0, manaValue=6)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "ResolvedEvent(entityId=e121, name=Craw Wurm)",
+                "ZoneChangeEvent(entityId=e121, entityName=Craw Wurm, fromZone=null, toZone=BATTLEFIELD, ownerId=e1, lastKnown=null, copyOfOriginalName=null, xValue=null, wasSacrificed=false)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=COMBAT)",
+                "StepChangedEvent(newStep=BEGIN_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_ATTACKERS)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "DeclareAttackers(playerId=e1, attackers={}, bands=[])",
+            "events": [
+                "AttackersDeclaredEvent(attackers=[], attackerNames=[], attackingPlayerId=e1, firstTimeAttackers=[])"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=END_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=POSTCOMBAT_MAIN)",
+                "StepChangedEvent(newStep=POSTCOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PhaseChangedEvent(newPhase=ENDING)",
+                "StepChangedEvent(newStep=END)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 6,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=CLEANUP)",
+                "TurnChangedEvent(turnNumber=7, activePlayerId=e0)",
+                "UntappedEvent(entityId=e11, entityName=Mountain)",
+                "UntappedEvent(entityId=e20, entityName=Mountain)",
+                "UntappedEvent(entityId=e24, entityName=Mountain)",
+                "UntappedEvent(entityId=e32, entityName=Mountain)",
+                "UntappedEvent(entityId=e33, entityName=Mountain)",
+                "UntappedEvent(entityId=e38, entityName=Mountain)",
+                "UntappedEvent(entityId=e47, entityName=Raging Goblin)",
+                "UntappedEvent(entityId=e50, entityName=Hill Giant)",
+                "StepChangedEvent(newStep=UPKEEP)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "ActivateAbility(playerId=e0, sourceId=e61, abilityId=AbilityId(value=ability_31), targets=[], costPayment=null, manaColorChoice=null, xValue=null, repeatCount=1, paymentStrategy=AutoPay, alternativePayment=null, opponentTargetsChosen=false)",
+            "events": [
+                "TappedEvent(entityId=e11, entityName=Mountain)",
+                "AbilityActivatedEvent(sourceId=e61, sourceName=Shivan Dragon, controllerId=e0, abilityEntityId=e122, costsTap=false, isManaAbility=false)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "ActivateAbility(playerId=e0, sourceId=e61, abilityId=AbilityId(value=ability_31), targets=[], costPayment=null, manaColorChoice=null, xValue=null, repeatCount=1, paymentStrategy=AutoPay, alternativePayment=null, opponentTargetsChosen=false)",
+            "events": [
+                "TappedEvent(entityId=e24, entityName=Mountain)",
+                "AbilityActivatedEvent(sourceId=e61, sourceName=Shivan Dragon, controllerId=e0, abilityEntityId=e123, costsTap=false, isManaAbility=false)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "ActivateAbility(playerId=e0, sourceId=e61, abilityId=AbilityId(value=ability_31), targets=[], costPayment=null, manaColorChoice=null, xValue=null, repeatCount=1, paymentStrategy=AutoPay, alternativePayment=null, opponentTargetsChosen=false)",
+            "events": [
+                "TappedEvent(entityId=e38, entityName=Mountain)",
+                "AbilityActivatedEvent(sourceId=e61, sourceName=Shivan Dragon, controllerId=e0, abilityEntityId=e124, costsTap=false, isManaAbility=false)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "ActivateAbility(playerId=e0, sourceId=e61, abilityId=AbilityId(value=ability_31), targets=[], costPayment=null, manaColorChoice=null, xValue=null, repeatCount=1, paymentStrategy=AutoPay, alternativePayment=null, opponentTargetsChosen=false)",
+            "events": [
+                "TappedEvent(entityId=e32, entityName=Mountain)",
+                "AbilityActivatedEvent(sourceId=e61, sourceName=Shivan Dragon, controllerId=e0, abilityEntityId=e125, costsTap=false, isManaAbility=false)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "ActivateAbility(playerId=e0, sourceId=e61, abilityId=AbilityId(value=ability_31), targets=[], costPayment=null, manaColorChoice=null, xValue=null, repeatCount=1, paymentStrategy=AutoPay, alternativePayment=null, opponentTargetsChosen=false)",
+            "events": [
+                "TappedEvent(entityId=e20, entityName=Mountain)",
+                "AbilityActivatedEvent(sourceId=e61, sourceName=Shivan Dragon, controllerId=e0, abilityEntityId=e126, costsTap=false, isManaAbility=false)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "ActivateAbility(playerId=e0, sourceId=e61, abilityId=AbilityId(value=ability_31), targets=[], costPayment=null, manaColorChoice=null, xValue=null, repeatCount=1, paymentStrategy=AutoPay, alternativePayment=null, opponentTargetsChosen=false)",
+            "events": [
+                "TappedEvent(entityId=e33, entityName=Mountain)",
+                "AbilityActivatedEvent(sourceId=e61, sourceName=Shivan Dragon, controllerId=e0, abilityEntityId=e127, costsTap=false, isManaAbility=false)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StatsModifiedEvent(targetId=e61, targetName=Shivan Dragon, powerChange=1, toughnessChange=0, sourceName=Shivan Dragon)",
+                "AbilityResolvedEvent(sourceId=e61, description=Shivan Dragon)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StatsModifiedEvent(targetId=e61, targetName=Shivan Dragon, powerChange=1, toughnessChange=0, sourceName=Shivan Dragon)",
+                "AbilityResolvedEvent(sourceId=e61, description=Shivan Dragon)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StatsModifiedEvent(targetId=e61, targetName=Shivan Dragon, powerChange=1, toughnessChange=0, sourceName=Shivan Dragon)",
+                "AbilityResolvedEvent(sourceId=e61, description=Shivan Dragon)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StatsModifiedEvent(targetId=e61, targetName=Shivan Dragon, powerChange=1, toughnessChange=0, sourceName=Shivan Dragon)",
+                "AbilityResolvedEvent(sourceId=e61, description=Shivan Dragon)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StatsModifiedEvent(targetId=e61, targetName=Shivan Dragon, powerChange=1, toughnessChange=0, sourceName=Shivan Dragon)",
+                "AbilityResolvedEvent(sourceId=e61, description=Shivan Dragon)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StatsModifiedEvent(targetId=e61, targetName=Shivan Dragon, powerChange=1, toughnessChange=0, sourceName=Shivan Dragon)",
+                "AbilityResolvedEvent(sourceId=e61, description=Shivan Dragon)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DRAW)",
+                "CardsDrawnEvent(playerId=e0, count=1, cardIds=[e34], cardNames=[Mountain])",
+                "StepChangedEvent(newStep=DRAW)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=PRECOMBAT_MAIN)",
+                "StepChangedEvent(newStep=PRECOMBAT_MAIN)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PhaseChangedEvent(newPhase=COMBAT)",
+                "StepChangedEvent(newStep=BEGIN_COMBAT)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_ATTACKERS)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "DeclareAttackers(playerId=e0, attackers={e47=e1, e50=e1, e61=e1}, bands=[])",
+            "events": [
+                "TappedEvent(entityId=e47, entityName=Raging Goblin)",
+                "TappedEvent(entityId=e50, entityName=Hill Giant)",
+                "TappedEvent(entityId=e61, entityName=Shivan Dragon)",
+                "AttackersDeclaredEvent(attackers=[e47, e50, e61], attackerNames=[Raging Goblin, Hill Giant, Shivan Dragon], attackingPlayerId=e0, firstTimeAttackers=[e47, e50, e61])"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "PriorityChangedEvent(playerId=e1)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "StepChangedEvent(newStep=DECLARE_BLOCKERS)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "DeclareBlockers(playerId=e1, blockers={e121=[e50], e111=[e47]})",
+            "events": [
+                "BlockersDeclaredEvent(blockers={e121=[e50], e111=[e47]}, blockerNames={e121=Craw Wurm, e111=Grizzly Bears}, attackerNames={e50=Hill Giant, e47=Raging Goblin})"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Green Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e1)",
+            "events": [
+                "PriorityChangedEvent(playerId=e0)"
+            ]
+        },
+        {
+            "turnNumber": 7,
+            "actor": "Mono Red Test",
+            "kind": "action",
+            "detail": "PassPriority(playerId=e0)",
+            "events": [
+                "StepChangedEvent(newStep=COMBAT_DAMAGE)",
+                "DamageDealtEvent(sourceId=e47, targetId=e111, amount=1, isCombatDamage=true, sourceName=Raging Goblin, targetName=Grizzly Bears, targetIsPlayer=false, targetWasFaceDown=false, targetControllerId=e1, targetWasCreature=true, excessAmount=0, targetToughnessAtDamage=null)",
+                "DamageDealtEvent(sourceId=e50, targetId=e121, amount=3, isCombatDamage=true, sourceName=Hill Giant, targetName=Craw Wurm, targetIsPlayer=false, targetWasFaceDown=false, targetControllerId=e1, targetWasCreature=true, excessAmount=0, targetToughnessAtDamage=null)",
+                "DamageDealtEvent(sourceId=e61, targetId=e1, amount=11, isCombatDamage=true, sourceName=Shivan Dragon, targetName=Player, targetIsPlayer=true, targetWasFaceDown=false, targetControllerId=null, targetWasCreature=false, excessAmount=0, targetToughnessAtDamage=null)",
+                "LifeChangedEvent(playerId=e1, oldLife=7, newLife=-4, reason=DAMAGE, firstThisTurn=false)",
+                "DamageDealtEvent(sourceId=e111, targetId=e47, amount=2, isCombatDamage=true, sourceName=Grizzly Bears, targetName=Raging Goblin, targetIsPlayer=false, targetWasFaceDown=false, targetControllerId=e0, targetWasCreature=true, excessAmount=1, targetToughnessAtDamage=null)",
+                "DamageDealtEvent(sourceId=e121, targetId=e50, amount=6, isCombatDamage=true, sourceName=Craw Wurm, targetName=Hill Giant, targetIsPlayer=false, targetWasFaceDown=false, targetControllerId=e0, targetWasCreature=true, excessAmount=3, targetToughnessAtDamage=null)",
+                "PlayerLostEvent(playerId=e1, reason=LIFE_ZERO, message=null)",
+                "CreatureDestroyedEvent(entityId=e47, name=Raging Goblin, reason=lethal damage, controllerId=e0)",
+                "ZoneChangeEvent(entityId=e47, entityName=Raging Goblin, fromZone=BATTLEFIELD, toZone=GRAVEYARD, ownerId=e0, lastKnown=EntitySnapshot(entityId=e47, power=1, toughness=1, subtypes=[], supertypes=[], controllerId=e0, counters={}, keywords=[HASTE], lostAllAbilities=false, typeLine=Creature — Goblin Berserker, cardDefinitionId=Raging Goblin#145, copyOfOriginalName=null, attachedTo=null, blockingOrBlockedByIds=[e111], wasToken=false, damageDealtByPlayers={}, damageSources=[DamageSourceLki(sourceControllerId=e1, sourceSubtypes=[Bear], sourceWasCreature=true)], castX=null), copyOfOriginalName=null, xValue=null, wasSacrificed=false)",
+                "CreatureDestroyedEvent(entityId=e50, name=Hill Giant, reason=lethal damage, controllerId=e0)",
+                "ZoneChangeEvent(entityId=e50, entityName=Hill Giant, fromZone=BATTLEFIELD, toZone=GRAVEYARD, ownerId=e0, lastKnown=EntitySnapshot(entityId=e50, power=3, toughness=3, subtypes=[], supertypes=[], controllerId=e0, counters={}, keywords=[], lostAllAbilities=false, typeLine=Creature — Giant, cardDefinitionId=Hill Giant#157, copyOfOriginalName=null, attachedTo=null, blockingOrBlockedByIds=[e121], wasToken=false, damageDealtByPlayers={}, damageSources=[DamageSourceLki(sourceControllerId=e1, sourceSubtypes=[Wurm], sourceWasCreature=true)], castX=null), copyOfOriginalName=null, xValue=null, wasSacrificed=false)",
+                "GameEnded(reason=LIFE_ZERO, winner=e0)"
+            ]
+        }
+    ],
+    "error": null
+}
