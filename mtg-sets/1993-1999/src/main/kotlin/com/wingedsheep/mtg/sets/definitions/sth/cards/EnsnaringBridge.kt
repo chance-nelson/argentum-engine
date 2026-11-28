@@ -1,4 +1,4 @@
-package com.wingedsheep.mtg.sets.definitions.`8ed`.cards
+package com.wingedsheep.mtg.sets.definitions.sth.cards
 
 import com.wingedsheep.sdk.dsl.DynamicAmounts
 import com.wingedsheep.sdk.dsl.card
@@ -10,8 +10,7 @@ import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.values.CardNumericProperty
 
 /**
- * Ensnaring Bridge — Eighth Edition #300 (earliest real printing this repository scaffolds; the
- * card's canonical Stronghold printing is not scaffolded)
+ * Ensnaring Bridge — Stronghold #133 (canonical / earliest real printing, 1998)
  * {3} · Artifact
  *
  * Creatures with power greater than the number of cards in your hand can't attack.
@@ -44,9 +43,9 @@ val EnsnaringBridge = card("Ensnaring Bridge") {
 
     metadata {
         rarity = Rarity.RARE
-        collectorNumber = "300"
-        artist = "Ron Spencer"
-        imageUri = "https://cards.scryfall.io/normal/front/d/f/df5dcf3e-9556-4e1e-929b-eff38abc989c.jpg?1783944636"
+        collectorNumber = "133"
+        artist = "Pete Venters"
+        imageUri = "https://cards.scryfall.io/normal/front/2/7/27d838a1-2739-45f7-a856-6202334fa76a.jpg?1783946540"
         ruling(
             "2020-08-07",
             "Ensnaring Bridge's effect checks the number of cards in your hand only while a player " +
