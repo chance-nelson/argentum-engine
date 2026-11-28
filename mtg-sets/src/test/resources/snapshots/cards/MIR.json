@@ -5091,6 +5091,59 @@
     ]
 }
 
+// Wall of Roots
+{
+    "name": "Wall of Roots",
+    "manaCost": "{1}{G}",
+    "typeLine": "Creature — Plant Wall",
+    "oracleText": "Defender\nPut a -0/-1 counter on this creature: Add {G}. Activate only once each turn.",
+    "creatureStats": {
+        "power": 0,
+        "toughness": 5
+    },
+    "keywords": [
+        "DEFENDER"
+    ],
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Wall of Roots:1",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomPutCountersOnSelf",
+                        "counterType": "MINUS_ZERO_MINUS_ONE"
+                    }
+                },
+                "effect": {
+                    "type": "AddMana",
+                    "color": "GREEN"
+                },
+                "timing": "ManaAbility",
+                "restrictions": [
+                    "OncePerTurn"
+                ],
+                "isManaAbility": true,
+                "descriptionOverride": "Put a -0/-1 counter on this creature: Add {G}. Activate only once each turn."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "253",
+        "artist": "John Matson",
+        "imageUri": "https://cards.scryfall.io/normal/front/a/e/aeb151d2-c313-44d2-972e-33487f070c23.jpg?1783947057",
+        "rulings": [
+            {
+                "date": "2004-10-04",
+                "text": "Wall of Roots' mana ability is a mana ability, so it can't be countered and no player gets priority while it's resolving."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Wave Elemental
 {
     "name": "Wave Elemental",

@@ -668,6 +668,29 @@
     ]
 }
 
+// Glistener Elf
+{
+    "name": "Glistener Elf",
+    "manaCost": "{G}",
+    "typeLine": "Creature — Phyrexian Elf Warrior",
+    "oracleText": "Infect (This creature deals damage to creatures in the form of -1/-1 counters and to players in the form of poison counters.)",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 1
+    },
+    "keywords": [
+        "INFECT"
+    ],
+    "metadata": {
+        "collectorNumber": "111",
+        "artist": "Steve Argyle",
+        "imageUri": "https://cards.scryfall.io/normal/front/8/b/8b94f4c6-b518-43b3-be52-e889d1f3ea38.jpg?1783941301"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Gut Shot
 {
     "name": "Gut Shot",
@@ -1132,6 +1155,48 @@
             }
         ]
     }
+}
+
+// Mutagenic Growth
+{
+    "name": "Mutagenic Growth",
+    "manaCost": "{G/P}",
+    "typeLine": "Instant",
+    "oracleText": "({G/P} can be paid with either {G} or 2 life.)\nTarget creature gets +2/+2 until end of turn.",
+    "script": {
+        "spellEffect": {
+            "type": "ModifyStats",
+            "powerModifier": {
+                "type": "Fixed",
+                "amount": 2
+            },
+            "toughnessModifier": {
+                "type": "Fixed",
+                "amount": 2
+            },
+            "target": {
+                "type": "BoundVariable",
+                "name": "t0"
+            }
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": "creature"
+                },
+                "id": "t0"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "116",
+        "artist": "Dave Kendall",
+        "imageUri": "https://cards.scryfall.io/normal/front/a/f/af2d23da-70a1-49ba-91bf-c110cc4bbedc.jpg?1783941300"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
 }
 
 // Noxious Revival
