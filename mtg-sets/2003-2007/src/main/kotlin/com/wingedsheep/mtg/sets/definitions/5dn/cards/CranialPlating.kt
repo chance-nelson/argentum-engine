@@ -10,7 +10,6 @@ import com.wingedsheep.sdk.scripting.GrantDynamicStats
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.filters.unified.TargetFilter
 import com.wingedsheep.sdk.scripting.references.Player
-import com.wingedsheep.sdk.scripting.values.DynamicAmount
 
 /**
  * Cranial Plating — Fifth Dawn #113 (canonical / earliest real printing, 2004)
@@ -40,7 +39,7 @@ val CranialPlating = card("Cranial Plating") {
         ability = GrantDynamicStats(
             filter = GroupFilter.attachedCreature(),
             powerBonus = DynamicAmounts.battlefield(Player.You, GameObjectFilter.Artifact).count(),
-            toughnessBonus = DynamicAmount.Fixed(0),
+            toughnessBonus = DynamicAmounts.fixed(0),
         )
     }
 
