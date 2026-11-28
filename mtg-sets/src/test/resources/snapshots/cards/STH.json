@@ -247,6 +247,51 @@
     ]
 }
 
+// Ensnaring Bridge
+{
+    "name": "Ensnaring Bridge",
+    "manaCost": "{3}",
+    "typeLine": "Artifact",
+    "oracleText": "Creatures with power greater than the number of cards in your hand can't attack.",
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "CantAttack",
+                "filter": {
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature",
+                            {
+                                "type": "CompareNumericProperty",
+                                "property": "POWER",
+                                "operator": "GT",
+                                "amount": {
+                                    "type": "Count",
+                                    "player": "You",
+                                    "zone": "Hand"
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "133",
+        "rarity": "RARE",
+        "artist": "Pete Venters",
+        "imageUri": "https://cards.scryfall.io/normal/front/2/7/27d838a1-2739-45f7-a856-6202334fa76a.jpg?1783946540",
+        "rulings": [
+            {
+                "date": "2020-08-07",
+                "text": "Ensnaring Bridge's effect checks the number of cards in your hand only while a player (including you) is declaring attackers. Once a creature has legally attacked, changing its power or the number of cards in your hand won't remove it from combat."
+            }
+        ]
+    },
+    "colorIdentityOverride": []
+}
+
 // Fling
 {
     "name": "Fling",
