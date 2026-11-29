@@ -102,6 +102,7 @@
     "metadata": {
         "collectorNumber": "147",
         "artist": "Iris Compiet",
+        "flavorText": "\"Gaea knows what you need. Do you?\"",
         "imageUri": "https://cards.scryfall.io/normal/front/5/a/5ad86b17-3fed-418a-938c-c49adb409531.jpg?1783926837"
     },
     "colorIdentityOverride": [
@@ -6338,6 +6339,7 @@
     "metadata": {
         "collectorNumber": "145",
         "artist": "Kari Christensen",
+        "flavorText": "\"The devils use fire. Why shouldn't we?\"",
         "imageUri": "https://cards.scryfall.io/normal/front/2/b/2b73d294-6ab1-4051-9b0f-d8e335d37674.jpg?1783926838"
     },
     "colorIdentityOverride": [

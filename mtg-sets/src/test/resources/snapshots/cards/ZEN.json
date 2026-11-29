@@ -1888,6 +1888,74 @@
     ]
 }
 
+// Goblin Guide
+{
+    "name": "Goblin Guide",
+    "manaCost": "{R}",
+    "typeLine": "Creature — Goblin Scout",
+    "oracleText": "Haste\nWhenever this creature attacks, defending player reveals the top card of their library. If it's a land card, that player puts it into their hand.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "keywords": [
+        "HASTE"
+    ],
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Goblin Guide:1",
+                "trigger": "AttackEvent",
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "GatherCards",
+                            "source": {
+                                "type": "TopOfLibrary",
+                                "count": {
+                                    "type": "Fixed",
+                                    "amount": 1
+                                },
+                                "player": "DefendingPlayer"
+                            },
+                            "storeAs": "gathered0",
+                            "revealed": true
+                        },
+                        {
+                            "type": "FilterCollection",
+                            "from": "gathered0",
+                            "filter": "land",
+                            "storeMatching": "matching1",
+                            "storeNonMatching": "rest1"
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "matching1",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Hand",
+                                "player": "DefendingPlayer"
+                            },
+                            "revealed": true
+                        }
+                    ]
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "126",
+        "rarity": "RARE",
+        "artist": "Warren Mahy",
+        "flavorText": "\"I've been all over this world. I even remember some of those places.\"",
+        "imageUri": "https://cards.scryfall.io/normal/front/b/2/b2e2a777-0705-4a37-937d-c6e020ebc0f0.jpg?1783942145"
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
 // Goblin Shortcutter
 {
     "name": "Goblin Shortcutter",
