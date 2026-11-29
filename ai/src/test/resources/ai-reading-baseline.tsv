@@ -66,6 +66,7 @@ Abuelo, Ancestral Echo
 Abuna Acolyte
 Abundance
 Abundant Growth
+Abundant Harvest
 Abundant Maw
 Abyssal Gatekeeper
 Abyssal Gorestalker
@@ -3590,6 +3591,7 @@ Collective Nightmare
 Collective Resistance
 Collective Restraint
 Collective Unconscious
+Collector Ouphe
 Collector's Cage	intent: Pipeline(TopOfLibrary→exile|library)
 Collector's Vault
 Colleen Wing, Street Samurai
@@ -5263,6 +5265,7 @@ Dragon's Eye Sentry
 Dragon's Fire
 Dragon's Hoard
 Dragon's Prey
+Dragon's Rage Channeler
 Dragon-Scarred Bear
 Dragon-Style Twins
 Dragonback Assault
@@ -8124,6 +8127,7 @@ Goblin Goliath
 Goblin Goon
 Goblin Grappler	intent: ProvokeEffect; polarity: ProvokeEffect
 Goblin Grenade
+Goblin Guide	intent: Pipeline(TopOfLibrary→hand)
 Goblin Heelcutter
 Goblin Hero
 Goblin Instigator
@@ -13279,6 +13283,7 @@ Nightveil Sprite
 Nightwhorl Hermit
 Nightwind Glider
 Nightwing Shade
+Nihil Spellbomb
 Niko Aris
 Niko Defies Destiny
 Niko, Light of Hope
@@ -14058,6 +14063,7 @@ Pashalik Mons
 Passageway Seer	intent: TakeDesignationEffect
 Passenger Ferry
 Passwall Adept
+Past in Flames
 Patagia Golem
 Patagia Tiger
 Patch Up
@@ -14685,6 +14691,7 @@ Primeval Bounty
 Primeval Force
 Primeval Herald
 Primeval Shambler
+Primeval Titan
 Primevals' Glorious Rebirth
 Primitive Etchings
 Primoc Escapee
@@ -14836,6 +14843,7 @@ Psychic Purge
 Psychic Rebuttal
 Psychic Spiral
 Psychic Strike
+Psychic Surgery
 Psychic Symbiont
 Psychic Trance	intent: GrantActivatedAbilityToGroupEffect
 Psychic Transfer
@@ -16648,6 +16656,7 @@ Scalding Tarn
 Scalding Viper
 Scaldkin
 Scale Blessing
+Scale Up	polarity: ChangeColorEffect; polarity: SetCreatureSubtypesEffect
 Scale of Chiss-Goria
 Scale the Heights
 Scaled Behemoth
@@ -16891,6 +16900,7 @@ Searchlight Companion
 Searchlight Geist
 Searing Barb
 Searing Barrage
+Searing Blaze
 Searing Blood
 Searing Flesh
 Searing Light
@@ -19212,6 +19222,7 @@ Surge of Thoughtweft
 Surge of Zeal	timing: ForEach>GrantKeywordEffect
 Surgehacker Mech
 Surgespanner
+Surgical Extraction	intent: Pipeline(ChosenTargets|FromMultipleZones→exile); intent: StoreCardNameEffect; polarity: Pipeline(ChosenTargets|FromMultipleZones→exile); polarity: StoreCardNameEffect
 Surgical Precision
 Surgical Skullbomb
 Surgical Suite // Hospital Room
@@ -21164,6 +21175,7 @@ Unhinge
 Unholy Annex // Ritual Chamber
 Unholy Citadel
 Unholy Grotto
+Unholy Heat
 Unholy Hunger
 Unholy Indenture	polarity: Aura>MoveToZoneEffect
 Unholy Officiant
@@ -21712,6 +21724,7 @@ Vision of Love
 Visionary Augmenter
 Visionary's Dance
 Visions	intent: Pipeline(TopOfLibrary→?); polarity: Pipeline(TopOfLibrary→?)
+Visions of Beyond
 Visions of Brutality
 Visions of Phyrexia
 Visions of Villainy
