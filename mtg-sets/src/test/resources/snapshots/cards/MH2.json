@@ -1,3 +1,114 @@
+// Abundant Harvest
+{
+    "name": "Abundant Harvest",
+    "manaCost": "{G}",
+    "typeLine": "Sorcery",
+    "oracleText": "Choose land or nonland. Reveal cards from the top of your library until you reveal a card of the chosen kind. Put that card into your hand and the rest on the bottom of your library in a random order.",
+    "script": {
+        "spellEffect": {
+            "type": "ChooseAction",
+            "choices": [
+                {
+                    "label": "Land",
+                    "effect": {
+                        "type": "Composite",
+                        "effects": [
+                            {
+                                "type": "GatherUntilMatch",
+                                "filter": "land",
+                                "storeMatch": "ignored",
+                                "storeRevealed": "revealed"
+                            },
+                            {
+                                "type": "RevealCollection",
+                                "from": "revealed"
+                            },
+                            {
+                                "type": "FilterCollection",
+                                "from": "revealed",
+                                "filter": "land",
+                                "storeMatching": "matchedToHand",
+                                "storeNonMatching": "rest"
+                            },
+                            {
+                                "type": "MoveCollection",
+                                "from": "matchedToHand",
+                                "destination": {
+                                    "type": "ToZone",
+                                    "zone": "Hand"
+                                },
+                                "revealed": true
+                            },
+                            {
+                                "type": "MoveCollection",
+                                "from": "rest",
+                                "destination": {
+                                    "type": "ToZone",
+                                    "zone": "Library",
+                                    "placement": "Bottom"
+                                },
+                                "order": "Random"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "label": "Nonland",
+                    "effect": {
+                        "type": "Composite",
+                        "effects": [
+                            {
+                                "type": "GatherUntilMatch",
+                                "filter": "nonland",
+                                "storeMatch": "ignored",
+                                "storeRevealed": "revealed"
+                            },
+                            {
+                                "type": "RevealCollection",
+                                "from": "revealed"
+                            },
+                            {
+                                "type": "FilterCollection",
+                                "from": "revealed",
+                                "filter": "nonland",
+                                "storeMatching": "matchedToHand",
+                                "storeNonMatching": "rest"
+                            },
+                            {
+                                "type": "MoveCollection",
+                                "from": "matchedToHand",
+                                "destination": {
+                                    "type": "ToZone",
+                                    "zone": "Hand"
+                                },
+                                "revealed": true
+                            },
+                            {
+                                "type": "MoveCollection",
+                                "from": "rest",
+                                "destination": {
+                                    "type": "ToZone",
+                                    "zone": "Library",
+                                    "placement": "Bottom"
+                                },
+                                "order": "Random"
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    },
+    "metadata": {
+        "collectorNumber": "147",
+        "artist": "Iris Compiet",
+        "imageUri": "https://cards.scryfall.io/normal/front/5/a/5ad86b17-3fed-418a-938c-c49adb409531.jpg?1783926837"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Academy Manufactor
 {
     "name": "Academy Manufactor",

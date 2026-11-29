@@ -695,6 +695,35 @@
     ]
 }
 
+// Collector Ouphe
+{
+    "name": "Collector Ouphe",
+    "manaCost": "{1}{G}",
+    "typeLine": "Creature — Ouphe",
+    "oracleText": "Activated abilities of artifacts can't be activated.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "PreventActivatedAbilities",
+                "filter": "artifact"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "158",
+        "rarity": "RARE",
+        "artist": "Filip Burburan",
+        "imageUri": "https://cards.scryfall.io/normal/front/0/8/085107a2-a5fd-4f44-96a1-5448eee228c4.jpg?1783933099"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Cordial Vampire
 {
     "name": "Cordial Vampire",
@@ -4161,6 +4190,127 @@
     },
     "colorIdentityOverride": [
         "BLACK"
+    ]
+}
+
+// Scale Up
+{
+    "name": "Scale Up",
+    "manaCost": "{G}",
+    "typeLine": "Sorcery",
+    "oracleText": "Until end of turn, target creature you control becomes a green Wurm with base power and toughness 6/4.\nOverload {4}{G}{G} (You may cast this spell for its overload cost. If you do, change \"target\" in its text to \"each.\")",
+    "keywords": [
+        "OVERLOAD"
+    ],
+    "keywordAbilities": [
+        {
+            "type": "Overload",
+            "cost": "{4}{G}{G}"
+        }
+    ],
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "SetCreatureSubtypes",
+                    "subtypes": [
+                        "Wurm"
+                    ],
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "duration": "EndOfTurn"
+                },
+                {
+                    "type": "ChangeColor",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "colors": [
+                        "GREEN"
+                    ]
+                },
+                {
+                    "type": "SetBaseStats",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "power": {
+                        "type": "Fixed",
+                        "amount": 6
+                    },
+                    "toughness": {
+                        "type": "Fixed",
+                        "amount": 4
+                    },
+                    "duration": "EndOfTurn"
+                }
+            ]
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": "creature ctrl:you"
+                },
+                "id": "t0"
+            }
+        ],
+        "overloadSpellEffect": {
+            "type": "ForEach",
+            "space": {
+                "type": "IterationSpace.Group",
+                "filter": {
+                    "baseFilter": "creature ctrl:you"
+                }
+            },
+            "body": {
+                "type": "Composite",
+                "effects": [
+                    {
+                        "type": "SetCreatureSubtypes",
+                        "subtypes": [
+                            "Wurm"
+                        ],
+                        "target": "IterationEntity",
+                        "duration": "EndOfTurn"
+                    },
+                    {
+                        "type": "ChangeColor",
+                        "target": "IterationEntity",
+                        "colors": [
+                            "GREEN"
+                        ]
+                    },
+                    {
+                        "type": "SetBaseStats",
+                        "target": "IterationEntity",
+                        "power": {
+                            "type": "Fixed",
+                            "amount": 6
+                        },
+                        "toughness": {
+                            "type": "Fixed",
+                            "amount": 4
+                        },
+                        "duration": "EndOfTurn"
+                    }
+                ]
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "179",
+        "rarity": "UNCOMMON",
+        "artist": "Suzanne Helmigh",
+        "imageUri": "https://cards.scryfall.io/normal/front/3/f/3f2d9bae-2753-486c-be79-2438208ac353.jpg?1783933093"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
     ]
 }
 
