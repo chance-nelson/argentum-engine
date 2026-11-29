@@ -38,6 +38,7 @@ val UnholyHeat = card("Unholy Heat") {
         rarity = Rarity.COMMON
         collectorNumber = "145"
         artist = "Kari Christensen"
+        flavorText = "\"The devils use fire. Why shouldn't we?\""
         imageUri = "https://cards.scryfall.io/normal/front/2/b/2b73d294-6ab1-4051-9b0f-d8e335d37674.jpg?1783926838"
     }
 }

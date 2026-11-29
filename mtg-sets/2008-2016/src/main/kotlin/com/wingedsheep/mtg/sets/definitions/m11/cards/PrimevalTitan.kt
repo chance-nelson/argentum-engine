@@ -74,7 +74,7 @@ val PrimevalTitan = card("Primeval Titan") {
         rarity = Rarity.MYTHIC
         collectorNumber = "192"
         artist = "Aleksi Briclot"
-        flavorText = "It never ceases to amaze me: the natural world really is quite dead."
+        flavorText = "When nature calls, *run*."
         imageUri = "https://cards.scryfall.io/normal/front/f/e/feee9327-b937-46ba-a2aa-6c015ab6cdd5.jpg?1783941794"
     }
 }

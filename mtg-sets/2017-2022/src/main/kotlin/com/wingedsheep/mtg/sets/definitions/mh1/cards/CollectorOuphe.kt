@@ -35,6 +35,7 @@ val CollectorOuphe = card("Collector Ouphe") {
         rarity = Rarity.RARE
         collectorNumber = "158"
         artist = "Filip Burburan"
-        imageUri = "https://cards.scryfall.io/normal/front/0/8/085107a2-a5fd-4f44-96a1-5448eee228c4.jpg?1783933099"
+        flavorText = "\"He steals power from treasure after treasure, and what does it do for the ouphe? Nothing.\"\n—Jhoira"
+        imageUri = "https://cards.scryfall.io/normal/front/0/8/085107a2-c1ec-473c-81d8-23e5a7197776.jpg?1783933099"
     }
 }

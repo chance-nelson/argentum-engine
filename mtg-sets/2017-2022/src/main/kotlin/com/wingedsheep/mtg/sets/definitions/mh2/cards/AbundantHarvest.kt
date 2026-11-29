@@ -53,6 +53,7 @@ val AbundantHarvest = card("Abundant Harvest") {
         rarity = Rarity.COMMON
         collectorNumber = "147"
         artist = "Iris Compiet"
+        flavorText = "\"Gaea knows what you need. Do you?\""
         imageUri = "https://cards.scryfall.io/normal/front/5/a/5ad86b17-3fed-418a-938c-c49adb409531.jpg?1783926837"
     }
 }

@@ -56,7 +56,7 @@ val GoblinGuide = card("Goblin Guide") {
         rarity = Rarity.RARE
         collectorNumber = "126"
         artist = "Warren Mahy"
-        flavorText = "\"Goblins don't plan ahead. They just run faster than you can react.\""
+        flavorText = "\"I've been all over this world. I even remember some of those places.\""
         imageUri = "https://cards.scryfall.io/normal/front/b/2/b2e2a777-0705-4a37-937d-c6e020ebc0f0.jpg?1783942145"
     }
 }

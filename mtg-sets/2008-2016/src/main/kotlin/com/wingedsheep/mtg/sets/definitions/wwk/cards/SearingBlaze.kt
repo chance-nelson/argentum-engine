@@ -73,7 +73,6 @@ val SearingBlaze = card("Searing Blaze") {
         rarity = Rarity.COMMON
         collectorNumber = "90"
         artist = "James Paick"
-        flavorText = "\"The goblins call it 'second breakfast' — they eat it after the first one is already on fire.\""
         imageUri = "https://cards.scryfall.io/normal/front/3/0/301f13dd-39b8-4a93-9c05-3dc4fa1f1c75.jpg?1783942047"
     }
 }
