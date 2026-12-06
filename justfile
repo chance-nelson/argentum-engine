@@ -224,6 +224,19 @@ match-series-report DIR:
     scripts/gradle-locked :ai:test --tests "*.MatchSeriesBenchmark" -Dbenchmark=true \
         -DmatchSeriesReport="$(cd "{{invocation_directory()}}" && realpath "{{DIR}}")"
 
+# Candidate-vs-pool series: every BOTS deck plays every POOL deck, and nothing else — the shape a
+# deck-evolution loop measures fitness with. Seeds key on the pool deck alone, so every candidate
+# faces the same shuffled games against the same opponent: candidate comparisons are paired and
+# seed noise cancels. e.g.
+#   just match-series-vs-pool "cand1=d1.dck,cand2=d2.dck" "ref1=r1.dck,ref2=r2.json" 6 7
+[group: 'ai']
+match-series-vs-pool BOTS POOL GAMES="4" SEED="20260101" AGENT="live" OUT="ai/build/match-series" MAX_TURNS="50" THREADS="8" TIMEOUT_SEC="900":
+    scripts/gradle-locked :ai:test --tests "*.MatchSeriesBenchmark" -Dbenchmark=true -DmatchSeries=true \
+        -DmatchSeriesVsPool=true -DmatchSeriesBots={{BOTS}} -DmatchSeriesPool={{POOL}} \
+        -DmatchSeriesGames={{GAMES}} -DmatchSeriesSeed={{SEED}} \
+        -DmatchSeriesAgent={{AGENT}} -DmatchSeriesMaxTurns={{MAX_TURNS}} -DmatchSeriesThreads={{THREADS}} \
+        -DmatchSeriesGameTimeoutSec={{TIMEOUT_SEC}} -DmatchSeriesDir={{justfile_directory()}}/{{OUT}}
+
 # The match-series machinery's own tests: deck-file parsing and the reproducibility guarantee.
 [group: 'ai']
 test-match-series:

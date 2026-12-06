@@ -69,7 +69,7 @@ tasks.withType<Test>().configureEach {
         // deck-file bot-vs-bot series with per-action logs (ai/.../arena/MatchSeriesBenchmark).
         "matchSeries", "matchSeriesBots", "matchSeriesGames", "matchSeriesSeed", "matchSeriesAgent",
         "matchSeriesMaxTurns", "matchSeriesThreads", "matchSeriesDir", "matchSeriesGameTimeoutSec",
-        "matchSeriesReport",
+        "matchSeriesReport", "matchSeriesVsPool", "matchSeriesPool",
         // game-server's ReplayLogExport (`just ai-replay-logs`): server replays → AI-review logs.
         "replayLog", "replayLogDir",
         // `just ai-reading-audit`: the AI card-reading audit (ai/.../audit/AiReadingAuditBenchmark);

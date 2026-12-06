@@ -39,21 +39,57 @@ data class MatchSeriesConfig(
     /** Wall-clock cap per game; null for none. A game the cap ends is NOT reproducible from its
      *  seed (the same trade-off the arena makes — see [TableGameRunner.play]'s `gameTimeout`). */
     val gameTimeout: Duration?,
+    /**
+     * Candidate-vs-pool mode: every [bots] deck plays every [poolBots] deck, and nothing else.
+     * The shape a deck-evolution loop wants — each candidate measured against a fixed reference
+     * field, never against its siblings. Seeds then key on the *pool* deck alone
+     * ([poolSeedFor]), so every candidate faces the same shuffled games against the same
+     * opponent: comparisons between candidates are paired, and seed noise cancels out.
+     */
+    val vsPool: Boolean = false,
+    val poolBots: List<DeckList> = emptyList(),
 ) {
     val agent: ArenaAgent get() = ArenaAgents.resolve(agentName)
 
-    /** Every unordered bot pair, in supply order. A single bot plays itself (a mirror series). */
+    /** Candidates first, then the pool — matchup indices address this combined list. */
+    val allBots: List<DeckList> get() = bots + poolBots
+
+    /**
+     * Round robin: every unordered bot pair, in supply order (a single bot plays itself, a mirror
+     * series). In [vsPool] mode: every candidate x pool deck, candidate-major.
+     */
     val matchups: List<Pair<Int, Int>> = run {
-        val n = bots.size
-        if (n == 1) listOf(0 to 0) else (0 until n).flatMap { i -> (i + 1 until n).map { j -> i to j } }
+        if (vsPool) {
+            require(poolBots.isNotEmpty()) { "vsPool mode needs at least one pool deck." }
+            (bots.indices).flatMap { i -> poolBots.indices.map { p -> i to (bots.size + p) } }
+        } else {
+            val n = bots.size
+            if (n == 1) listOf(0 to 0) else (0 until n).flatMap { i -> (i + 1 until n).map { j -> i to j } }
+        }
     }
 
     val plannedGames: Int get() = matchups.size * gamesPerMatchup
+
+    /**
+     * The seed of matchup [matchupIndex], game [game]. Round robin keys on both seats; vs-pool
+     * keys on the *pool deck* alone, so two candidates play the same games against the same
+     * opponent — the pairing an evolution loop compares fitness with.
+     */
+    fun seedForGame(matchupIndex: Int, game: Int): Long = if (vsPool) {
+        poolSeedFor(seed, matchupIndex % poolBots.size, game)
+    } else {
+        val (i, j) = matchups[matchupIndex]
+        seedFor(seed, i, j, game)
+    }
 
     companion object {
         /** Injective-per-(i,j,g) derivation, so two games of one series never share a seed. */
         fun seedFor(base: Long, i: Int, j: Int, game: Int): Long =
             base * 31 + i.toLong() * 7919 + j.toLong() * 104729 + game.toLong()
+
+        /** Vs-pool derivation: no candidate index, so every candidate meets the same games. */
+        fun poolSeedFor(base: Long, poolIndex: Int, game: Int): Long =
+            base * 131 + poolIndex.toLong() * 7919 + game.toLong() * 17 + 3
     }
 }
 
@@ -100,7 +136,13 @@ object MatchSeries {
         onGameDone: (done: Int, total: Int, row: String) -> Unit = { _, _, _ -> },
     ) {
         val registry = registry ?: harnessRegistry(MtgSetCatalog.all)
-        config.bots.forEach { DeckFiles.validate(registry, it) }
+        config.allBots.forEach { DeckFiles.validate(registry, it) }
+        val nameCounts = config.allBots.groupingBy { it.name }.eachCount()
+        val duplicates = nameCounts.filterValues { it > 1 }.keys
+        require(duplicates.isEmpty()) {
+            "Duplicate bot name(s): ${duplicates.joinToString(", ")}. " +
+                "Results attribute wins by name, and two decks sharing one would merge their records."
+        }
 
         val out = config.outDir.apply { mkdirs() }
         File(out, GAMES_DIR).mkdirs()
@@ -119,7 +161,7 @@ object MatchSeries {
                     // Seats swap on odd games: neither deck is systematically on the play.
                     val seat0 = if (g % 2 == 0) i else j
                     val seat1 = if (g % 2 == 0) j else i
-                    val seed = MatchSeriesConfig.seedFor(config.seed, i, j, g)
+                    val seed = config.seedForGame(matchupIndex, g)
                     futures.add(
                         pool.submit {
                             val row = playOneGame(config, registry, matchupIndex, seat0, seat1, seed, g)
@@ -150,8 +192,8 @@ object MatchSeries {
         seed: Long,
         gameIndex: Int,
     ): String {
-        val bot0 = config.bots[seat0]
-        val bot1 = config.bots[seat1]
+        val bot0 = config.allBots[seat0]
+        val bot1 = config.allBots[seat1]
         val logName = "game-%02d-%s-vs-%s-%d.jsonl".format(
             matchupIndex, safe(bot0.name), safe(bot1.name), gameIndex
         )
@@ -179,6 +221,7 @@ object MatchSeries {
                     put("agent", config.agentName)
                     put("maxTurns", config.maxTurns)
                     put("gameTimeoutSec", config.gameTimeout?.inWholeSeconds ?: 0)
+                    put("mode", if (config.vsPool) "vsPool" else "roundRobin")
                 }.toString()
             )
             val observer = JsonlGameLogWriter(writer, bot0.name, bot1.name)
@@ -239,8 +282,13 @@ object MatchSeries {
     private fun writeMeta(config: MatchSeriesConfig) {
         val props = Properties().apply {
             setProperty("kind", "match-series")
+            setProperty("mode", if (config.vsPool) "vs-pool" else "round-robin")
             setProperty("bots", config.bots.joinToString("|") { it.name })
             setProperty("deckFiles", config.bots.joinToString("|") { it.source.path })
+            if (config.vsPool) {
+                setProperty("poolBots", config.poolBots.joinToString("|") { it.name })
+                setProperty("poolDeckFiles", config.poolBots.joinToString("|") { it.source.path })
+            }
             setProperty("gamesPerMatchup", config.gamesPerMatchup.toString())
             setProperty("seed", config.seed.toString())
             setProperty("agent", config.agentName)

@@ -27,6 +27,10 @@ import kotlin.time.TimeSource
  * - `matchSeriesSeed` — base seed; game seeds derive from it, so a rerun replays exactly
  *   (default 20260101)
  * - `matchSeriesAgent` — arena agent every seat plays (default `live`, what players face)
+ * - `matchSeriesVsPool=true` — candidate-vs-pool mode: every `matchSeriesBots` deck plays every
+ *   `matchSeriesPool` deck, and nothing else. Seeds key on the pool deck alone, so every
+ *   candidate faces the same shuffled games — the paired comparison a deck-evolution loop wants.
+ * - `matchSeriesPool` — `name=path` pairs for the reference field (required in vs-pool mode)
  * - `matchSeriesMaxTurns` — turns per seat before a draw (default 50)
  * - `matchSeriesThreads` — concurrent games (default min(8, cores))
  * - `matchSeriesDir` — output directory (default `build/match-series` under `:ai`, i.e.
@@ -45,21 +49,20 @@ class MatchSeriesBenchmark : FunSpec({
         enabled = runSeries,
         timeout = 8.hours,
     ) {
-        val botSpecs = System.getProperty("matchSeriesBots")?.trim().orEmpty()
-            .split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        require(botSpecs.isNotEmpty()) { "matchSeriesBots is empty — supply at least one name=path deck file." }
-        val bots = botSpecs.map { spec ->
-            val eq = spec.indexOf('=')
-            require(eq > 0) {
-                "Bot spec \"$spec\" must be name=path (or just a path to a .dck/.json file)."
-            }
-            val name = spec.substring(0, eq).trim()
-            val path = spec.substring(eq + 1).trim()
-            require(name.isNotEmpty() && path.isNotEmpty()) { "Bot spec \"$spec\" has an empty name or path." }
-            BotSpec(name, path)
-        }
+        val bots = parseBotSpecs(
+            requireProperty("matchSeriesBots"),
+            "matchSeriesBots is empty — supply at least one name=path deck file.",
+        )
+        val vsPool = System.getProperty("matchSeriesVsPool") == "true"
+        val poolSpecs = if (vsPool) {
+            parseBotSpecs(
+                requireProperty("matchSeriesPool"),
+                "vs-pool mode needs matchSeriesPool — supply at least one name=path pool deck.",
+            )
+        } else emptyList()
         // Names must be unique before any game is played — results attribute wins by name.
-        val dupes = bots.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+        val allNames = (bots + poolSpecs).map { it.name }
+        val dupes = allNames.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
         require(dupes.isEmpty()) { "Duplicate bot name(s): ${dupes.joinToString(", ")}." }
 
         val games = System.getProperty("matchSeriesGames")?.toIntOrNull() ?: 4
@@ -76,14 +79,15 @@ class MatchSeriesBenchmark : FunSpec({
         // Load through the harness registry the games will run on, so a deck naming a card the
         // engine does not implement fails here — a configuration error, not a game result.
         val registry = harnessRegistry(com.wingedsheep.mtg.sets.MtgSetCatalog.all)
-        val deckLists = bots.map { spec ->
-            val file = File(spec.path)
-            val deck = runCatching { DeckFiles.load(registry, file) }.getOrElse {
+        fun loadSpecs(specs: List<BotSpec>): List<DeckList> = specs.map { spec ->
+            val deck = runCatching { DeckFiles.load(registry, File(spec.path)) }.getOrElse {
                 throw IllegalArgumentException("Bot \"${spec.name}\": ${it.message}", it)
             }
             // The explicit name wins over the file's metadata.
             deck.copy(name = spec.name)
         }
+        val deckLists = loadSpecs(bots)
+        val poolDeckLists = loadSpecs(poolSpecs)
 
         val config = MatchSeriesConfig(
             bots = deckLists,
@@ -94,9 +98,22 @@ class MatchSeriesBenchmark : FunSpec({
             threads = threads,
             outDir = outDir,
             gameTimeout = gameTimeout,
+            vsPool = vsPool,
+            poolBots = poolDeckLists,
         )
 
-        println("=== MATCH SERIES: ${deckLists.joinToString(" / ") { "${it.name} (${it.size} cards, ${it.source.name})" }} ===")
+        val header = buildString {
+            append("=== MATCH SERIES")
+            if (vsPool) append(" (vs pool)")
+            append(": ")
+            append(deckLists.joinToString(" / ") { "${it.name} (${it.size} cards, ${it.source.name})" })
+            if (vsPool) {
+                append("  vs  ")
+                append(poolDeckLists.joinToString(" / ") { "${it.name} (${it.size} cards, ${it.source.name})" })
+            }
+            append(" ===")
+        }
+        println(header)
         println("  ${config.plannedGames} games (${config.matchups.size} matchups x $games), agent $agentName, " +
             "seed $seed, $threads threads, maxTurns $maxTurns, " +
             "game timeout ${gameTimeout?.inWholeSeconds ?: "off"}s")
@@ -129,3 +146,21 @@ class MatchSeriesBenchmark : FunSpec({
 })
 
 private data class BotSpec(val name: String, val path: String)
+
+/** `name=path` pairs, comma-separated; the name may be omitted (the file's metadata names it). */
+private fun parseBotSpecs(raw: String?, emptyMessage: String): List<BotSpec> {
+    val specs = raw?.trim().orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    require(specs.isNotEmpty()) { emptyMessage }
+    return specs.map { spec ->
+        val eq = spec.indexOf('=')
+        require(eq > 0) { "Bot spec \"$spec\" must be name=path (or just a path to a .dck/.json file)." }
+        val name = spec.substring(0, eq).trim()
+        val path = spec.substring(eq + 1).trim()
+        require(name.isNotEmpty() && path.isNotEmpty()) { "Bot spec \"$spec\" has an empty name or path." }
+        BotSpec(name, path)
+    }
+}
+
+private fun requireProperty(name: String): String =
+    System.getProperty(name)?.takeIf { it.isNotBlank() }
+        ?: error("Missing required system property: $name")

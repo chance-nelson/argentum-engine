@@ -95,6 +95,46 @@ class MatchSeriesTest : FunSpec({
         MatchSeriesConfig.seedFor(5, 2, 3, 1) shouldBe MatchSeriesConfig.seedFor(5, 2, 3, 1)
     }
 
+    test("vs-pool mode: candidates play only the pool, on paired seeds").config(timeout = 30.minutes) {
+        val aggro = deckDir.resolve("aggro.dck").let { DeckFiles.load(registry.value, it) }
+        val control = deckDir.resolve("control.dck").let { DeckFiles.load(registry.value, it) }
+        val pool = control.copy(name = "refpool")
+        val dir = runDir("match-series-vspool")
+        val cfg = MatchSeriesConfig(
+            bots = listOf(aggro, control),
+            gamesPerMatchup = 1,
+            seed = 5,
+            agentName = "v0",
+            maxTurns = 25,
+            threads = 1,
+            outDir = dir,
+            gameTimeout = null,
+            vsPool = true,
+            poolBots = listOf(pool),
+        )
+        // Every candidate x the pool — and nothing else, never candidate-vs-candidate.
+        cfg.matchups shouldBe listOf(0 to 2, 1 to 2)
+        cfg.plannedGames shouldBe 2
+        // Pairing: the same pool deck and game index give the same seed to every candidate, so
+        // both candidates face the same shuffled games; different games differ.
+        cfg.seedForGame(0, 0) shouldBe cfg.seedForGame(1, 0)
+        (cfg.seedForGame(0, 0) != cfg.seedForGame(0, 1)) shouldBe true
+
+        MatchSeries.run(cfg, registry = registry.value)
+
+        val rows = File(dir, MatchSeries.RESULTS).readLines().filter { it.isNotBlank() }.drop(1)
+        rows.size shouldBe 2
+        val matchups = rows.map { it.split(',')[0] }.toSortedSet()
+        matchups.toList() shouldBe listOf("aggro-vs-refpool", "control-vs-refpool")
+        // Both games ran on one seed — the pairing the evolution loop compares fitness with.
+        rows.map { it.split(',')[4] }.distinct().size shouldBe 1
+
+        val analysis = MatchSeriesReport.analyze(dir)
+        analysis.gamesPlayed shouldBe 2
+        analysis.bots.associate { it.name to it.games } shouldBe
+            mapOf("aggro" to 1, "control" to 1, "refpool" to 2)
+    }
+
     test("the same seed replays the same games — logs byte-identical, rows identical but for duration").config(
         timeout = 30.minutes,
     ) {

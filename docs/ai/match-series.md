@@ -16,6 +16,21 @@ just match-series "a=d1.dck,b=d2.dck,c=d3.json" 6
 just match-series-report ai/build/match-series
 ```
 
+## Candidate-vs-pool mode (`match-series-vs-pool`)
+
+```
+just match-series-vs-pool "cand1=d1.dck,cand2=d2.dck" "ref1=r1.dck,ref2=r2.json" 6 7
+```
+
+Every candidate plays every pool deck — and nothing else; candidates never meet each other, and
+pool decks never meet each other. This is the shape a deck-evolution loop measures fitness with:
+
+candidates = the generation's decks, pool = a fixed reference field kept constant across
+generations. Seeds key on the **pool deck alone**, so every candidate faces the same shuffled
+games against the same opponent — comparisons between candidates are paired, and seed noise
+cancels out of the difference. `results.csv` and the analyzer work unchanged; `run.properties`
+records `mode=vs-pool` plus the pool names and paths.
+
 Both entry points are `MatchSeriesBenchmark` (`ai/src/test/.../arena/`); the `just` recipes map
 flags onto the system properties documented in its KDoc. Beyond `GAMES` and `SEED`, the recipe
 takes `AGENT` (any arena agent; `live` by default — the profile real players face), `OUT` (run
