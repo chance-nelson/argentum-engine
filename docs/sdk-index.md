@@ -649,7 +649,7 @@ Families:
 - `DynamicAmount.CardTypeEnteredUnderControlLastTurn(player: Player, cardType: CardType, excludeSource: Boolean)` — The number of cardType permanents that entered the battlefield under player's control **last turn** — the immediately preceding turn, whoever's it was — the last-turn sibling of CardTypeEnteredUnde…
 - `DynamicAmount.CardTypeEnteredUnderControlThisTurn(player: Player, cardType: CardType)` — The number of cardType permanents that entered the battlefield under player's control this turn — the card-type sibling of SubtypeEnteredUnderControlThisTurn over the same per-player entry log (Mal…
 - `DynamicAmount.CardsCycledThisGame(player: Player, cardName: String?)` — How many times a player has cycled a card this game — every cycling activation, typecycling included (CR 702.29f), counted when the card is discarded to pay the cost.
-- `DynamicAmount.CastChoice(slot: ChoiceSlot)` — A *numeric* value locked in for a com.wingedsheep.sdk.scripting.ChoiceSlot as this object was cast, read off the *current object* regardless of zone — the sibling of CastX for the other cast-choice…
+- `DynamicAmount.CastChoice(slot: ChoiceSlot, filter: GameObjectFilter?)` — A *numeric* value locked in for a com.wingedsheep.sdk.scripting.ChoiceSlot as this object was cast, read off the *current object* regardless of zone — the sibling of CastX for the other cast-choice…
 - `DynamicAmount.CastX` — The value of `{X}` this object was cast with, read off the *current object* regardless of what zone it is in.
 - `DynamicAmount.CombatDamageSourcesThisTurn(player: Player, sourceFilter: GameObjectFilter)` — How many distinct sources matching sourceFilter dealt *combat* damage to player this turn, each judged as it stood **when it dealt the damage** — "a player who was dealt combat damage by three or m…
 - `DynamicAmount.CommanderColorIdentityCount(player: Player)` — The number of colors (0–5) in player's commanders' color identity — the union of the color identities of all their commanders, so a Partner / Background pair counts both (CR 903.4).
@@ -1943,7 +1943,7 @@ Families:
 - `GrantAdditionalLandDrop(count: Int?, affected: Player)` — You may play additional lands on each of your turns (CR 305.2 — a continuous effect that increases the number of lands a player can play).
 - `GrantAdditionalTypesToGroup(filter: GroupFilter, addCardTypes: List<String>, addSubtypes: List<String>)` — Adds card types and subtypes to a group of permanents, in addition to their existing types.
 - `GrantAlternativeCastingCost(cost: String, additionalCosts: List<AdditionalCost>, spellFilter: GameObjectFilter, asThoughFlash: Boolean)` — Grants an alternative casting cost for spells cast by this permanent's controller.
-- `GrantCantBeCountered(filter: GameObjectFilter, includesAbilities: Boolean)` — Spells matching a filter can't be countered.
+- `GrantCantBeCountered(filter: GameObjectFilter, includesAbilities: Boolean, counteredBy: GameObjectFilter?)` — Spells matching a filter can't be countered.
 - `GrantCantLoseGame` — You can't lose the game.
 - `GrantCantLoseGameFromLife` — Grants the controller "you don't lose the game for having 0 or less life" — the *narrow* sibling of GrantCantLoseGame.
 - `GrantCardType(cardType: String, filter: GroupFilter, includeControlledSpells: Boolean, includeOwnedCardsOutsideBattlefield: Boolean)` — Adds a card type (e.g., "CREATURE") to the target permanent, in addition to its other types.
