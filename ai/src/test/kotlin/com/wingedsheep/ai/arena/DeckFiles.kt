@@ -86,10 +86,35 @@ object DeckFiles {
             parseDck(text)
         }
         val name = parsed.name?.takeIf { it.isNotBlank() } ?: file.nameWithoutExtension
-        val deck = DeckList(name = name, source = file, mainboard = parsed.main, sideboard = parsed.side)
+        val deck = DeckList(
+            name = name,
+            source = file,
+            mainboard = resolveNames(registry, parsed.main),
+            sideboard = resolveNames(registry, parsed.side),
+        )
         require(deck.mainboard.isNotEmpty()) { "${file.name}: deck has no mainboard cards." }
         validate(registry, deck)
         return deck
+    }
+
+    /**
+     * Printed deck exports name double-faced cards "Questing Druid // Seek the Beast"; the
+     * registry knows the definition under one of its faces. Resolve each entry the way
+     * tools/argentum_coverage.py matches printed cards — full name first, then any face —
+     * and sum entries that resolve to the same card. An unresolvable name passes through
+     * and [validate] reports it.
+     */
+    private fun resolveNames(registry: CardRegistry, counts: Map<String, Int>): Map<String, Int> {
+        val out = linkedMapOf<String, Int>()
+        for ((card, count) in counts) {
+            val resolved = when {
+                registry.hasCard(card) -> card
+                "//" in card -> card.split("//").map { it.trim() }.firstOrNull { registry.hasCard(it) } ?: card
+                else -> card
+            }
+            out[resolved] = (out[resolved] ?: 0) + count
+        }
+        return out
     }
 
     /** Every mainboard and sideboard name must exist in the registry the games run on. */

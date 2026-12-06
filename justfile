@@ -208,13 +208,15 @@ ai-replay-logs DIR:
 # Each game writes games/game-*.jsonl (every action, decision response, and engine event) plus a
 # results.csv row appended as it finishes; a killed run keeps what it finished.
 # e.g. just match-series "aggro=decks/aggro.dck,control=decks/control.json" 10 7
-#      (positional: BOTS GAMES SEED — then AGENT OUT MAX_TURNS THREADS TIMEOUT_SEC in order)
+#      (positional: BOTS GAMES SEED — then AGENT OUT MAX_TURNS THREADS TIMEOUT_SEC in order.
+#       OUT is passed through as-is: relative paths resolve under :ai (ai/), so the default
+#       lands in ai/build/match-series; an absolute path lands exactly where you point it.)
 [group: 'ai']
-match-series BOTS GAMES="4" SEED="20260101" AGENT="live" OUT="ai/build/match-series" MAX_TURNS="50" THREADS="8" TIMEOUT_SEC="900":
+match-series BOTS GAMES="4" SEED="20260101" AGENT="live" OUT="build/match-series" MAX_TURNS="50" THREADS="8" TIMEOUT_SEC="900":
     scripts/gradle-locked :ai:test --tests "*.MatchSeriesBenchmark" -Dbenchmark=true -DmatchSeries=true \
         -DmatchSeriesBots={{BOTS}} -DmatchSeriesGames={{GAMES}} -DmatchSeriesSeed={{SEED}} \
         -DmatchSeriesAgent={{AGENT}} -DmatchSeriesMaxTurns={{MAX_TURNS}} -DmatchSeriesThreads={{THREADS}} \
-        -DmatchSeriesGameTimeoutSec={{TIMEOUT_SEC}} -DmatchSeriesDir={{justfile_directory()}}/{{OUT}}
+        -DmatchSeriesGameTimeoutSec={{TIMEOUT_SEC}} -DmatchSeriesDir={{OUT}}
 
 # Analyse a match-series run directory (finished or killed): per-bot win rates, game length,
 # draw reasons, and an action histogram read back from the game logs. Writes analysis.json beside
@@ -230,12 +232,12 @@ match-series-report DIR:
 # seed noise cancels. e.g.
 #   just match-series-vs-pool "cand1=d1.dck,cand2=d2.dck" "ref1=r1.dck,ref2=r2.json" 6 7
 [group: 'ai']
-match-series-vs-pool BOTS POOL GAMES="4" SEED="20260101" AGENT="live" OUT="ai/build/match-series" MAX_TURNS="50" THREADS="8" TIMEOUT_SEC="900":
+match-series-vs-pool BOTS POOL GAMES="4" SEED="20260101" AGENT="live" OUT="build/match-series" MAX_TURNS="50" THREADS="8" TIMEOUT_SEC="900":
     scripts/gradle-locked :ai:test --tests "*.MatchSeriesBenchmark" -Dbenchmark=true -DmatchSeries=true \
         -DmatchSeriesVsPool=true -DmatchSeriesBots={{BOTS}} -DmatchSeriesPool={{POOL}} \
         -DmatchSeriesGames={{GAMES}} -DmatchSeriesSeed={{SEED}} \
         -DmatchSeriesAgent={{AGENT}} -DmatchSeriesMaxTurns={{MAX_TURNS}} -DmatchSeriesThreads={{THREADS}} \
-        -DmatchSeriesGameTimeoutSec={{TIMEOUT_SEC}} -DmatchSeriesDir={{justfile_directory()}}/{{OUT}}
+        -DmatchSeriesGameTimeoutSec={{TIMEOUT_SEC}} -DmatchSeriesDir={{OUT}}
 
 # The match-series machinery's own tests: deck-file parsing and the reproducibility guarantee.
 [group: 'ai']

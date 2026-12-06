@@ -91,6 +91,23 @@ class DeckFilesTest : FunSpec({
         deck.mainboard["Mountain"] shouldBe 20
     }
 
+    test("DFC export names resolve to the registered face, and merge with it") {
+        // "Questing Druid" is a declared double-faced card; exports name it "Front // Back".
+        val file = tempFile(
+            "dfc.dck",
+            """
+            [Main]
+            4 Questing Druid // Seek the Beast
+            2 Questing Druid
+            4 Forest
+            """.trimIndent(),
+        )
+        val deck = DeckFiles.load(catalogRegistry.value, file)
+        deck.mainboard["Questing Druid"] shouldBe 6 // the export name and the face name merge
+        deck.mainboard.containsKey("Questing Druid // Seek the Beast") shouldBe false
+        deck.mainboard["Forest"] shouldBe 4
+    }
+
     test("A card the engine does not implement fails the load, naming every offender") {
         val file = tempFile(
             "broken.dck",

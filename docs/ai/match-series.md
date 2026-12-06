@@ -34,8 +34,10 @@ records `mode=vs-pool` plus the pool names and paths.
 Both entry points are `MatchSeriesBenchmark` (`ai/src/test/.../arena/`); the `just` recipes map
 flags onto the system properties documented in its KDoc. Beyond `GAMES` and `SEED`, the recipe
 takes `AGENT` (any arena agent; `live` by default — the profile real players face), `OUT` (run
-directory, default `ai/build/match-series`), `MAX_TURNS`, `THREADS` (concurrent games), and
-`TIMEOUT_SEC` (per-game wall-clock cap, 0 to disable).
+directory; relative paths resolve under `:ai`, so the default lands in `ai/build/match-series`;
+an absolute path is passed through as-is — `tools/deck_ga.py` in mtg-bot relies on that),
+`MAX_TURNS`, `THREADS` (concurrent games), and `TIMEOUT_SEC` (per-game wall-clock cap, 0 to
+disable).
 
 ## Deck files
 
