@@ -1,5 +1,7 @@
 package com.wingedsheep.engine.mechanics.layers
 
+import com.wingedsheep.engine.state.components.battlefield.GrantsDamageToYouAsThoughInfectComponent
+import com.wingedsheep.sdk.scripting.DamageToYouAsThoughInfect
 import com.wingedsheep.sdk.scripting.SpendManaAsColor
 import com.wingedsheep.sdk.scripting.SetColors
 import com.wingedsheep.sdk.scripting.conditions.Condition
@@ -11,7 +13,7 @@ import com.wingedsheep.engine.mechanics.targeting.UntargetableByRules
 import com.wingedsheep.engine.state.components.battlefield.CantBeTargetedByOpponentAbilitiesComponent
 import com.wingedsheep.engine.state.components.battlefield.ClassLevelComponent
 import com.wingedsheep.engine.state.components.battlefield.GrantsCantLoseGameComponent
-import com.wingedsheep.engine.state.components.battlefield.GrantsOpponentsCantWinGameComponent
+import com.wingedsheep.engine.state.components.battlefield.GrantsCantWinGameComponent
 import com.wingedsheep.engine.state.components.battlefield.GrantsCantLoseGameFromLifeComponent
 import com.wingedsheep.engine.state.components.battlefield.GrantsControllerHexproofComponent
 import com.wingedsheep.engine.state.components.battlefield.GrantsDiscardImmunityComponent
@@ -89,7 +91,7 @@ import com.wingedsheep.sdk.scripting.CantBeSacrificed
 import com.wingedsheep.sdk.scripting.CantReceiveCounters
 import com.wingedsheep.sdk.scripting.GrantCantLoseGameFromLife
 import com.wingedsheep.sdk.scripting.GrantHexproofToController
-import com.wingedsheep.sdk.scripting.GrantOpponentsCantWinGame
+import com.wingedsheep.sdk.scripting.GrantCantWinGame
 import com.wingedsheep.sdk.scripting.GrantProtectionToController
 import com.wingedsheep.sdk.scripting.GrantShroudToController
 import com.wingedsheep.sdk.scripting.CompelledAction
@@ -365,14 +367,21 @@ class StaticAbilityHandler(
         }
         compelledGate(CompelledAction.SACRIFICE)?.let { result = result.with(GrantsSacrificeImmunityComponent(it.condition)) }
         compelledGate(CompelledAction.DISCARD)?.let { result = result.with(GrantsDiscardImmunityComponent(it.condition)) }
-        allStaticAbilities.controllerGrant<GrantCantLoseGame>()?.let {
-            result = result.with(GrantsCantLoseGameComponent(it.condition))
+        // One marker per scope-bearing grant: a bare instance wins over a gated one, as in
+        // controllerGrant; the marker keeps the instance's scope ("you" / "your opponents").
+        allStaticAbilities.controllerGrants<GrantCantLoseGame>().preferBare()?.let { (ability, condition) ->
+            result = result.with(GrantsCantLoseGameComponent(condition, ability.affected))
         }
-        allStaticAbilities.controllerGrant<GrantOpponentsCantWinGame>()?.let {
-            result = result.with(GrantsOpponentsCantWinGameComponent(it.condition))
+        allStaticAbilities.controllerGrants<GrantCantWinGame>().preferBare()?.let { (ability, condition) ->
+            result = result.with(GrantsCantWinGameComponent(condition, ability.affected))
         }
         allStaticAbilities.controllerGrant<GrantCantLoseGameFromLife>()?.let {
             result = result.with(GrantsCantLoseGameFromLifeComponent(it.condition))
+        }
+        allStaticAbilities.controllerGrant<DamageToYouAsThoughInfect>()?.let {
+            result = result.with(
+                GrantsDamageToYouAsThoughInfectComponent(it.condition)
+            )
         }
         allStaticAbilities.controllerGrant<StationUsingToughness>()?.let {
             result = result.with(GrantsStationUsingToughnessComponent(it.condition))
@@ -403,6 +412,14 @@ class StaticAbilityHandler(
             .takeIf { it.isNotEmpty() }?.let {
                 result = result.with(
                     com.wingedsheep.engine.state.components.battlefield.ForbidsPlayerCountersComponent(it)
+                )
+            }
+
+        // "You can't lose life" (Platinum Emperion) — read by GameState.isLifeLossLocked.
+        allStaticAbilities.filterIsInstance<com.wingedsheep.sdk.scripting.PlayersCantLoseLife>()
+            .takeIf { it.isNotEmpty() }?.let {
+                result = result.with(
+                    com.wingedsheep.engine.state.components.battlefield.ForbidsLifeLossComponent(it)
                 )
             }
 
@@ -545,6 +562,10 @@ class StaticAbilityHandler(
                 .firstOrNull { it.ability is A }
                 ?.let { ControllerGrant(it.condition) }
         }
+
+    /** The bare grant if there is one, else the first gated one — [controllerGrant]'s precedence. */
+    private fun <A> List<Pair<A, Condition?>>.preferBare(): Pair<A, Condition?>? =
+        firstOrNull { it.second == null } ?: firstOrNull()
 
     /**
      * Every static ability of type [A] the permanent carries, each paired with the gate it sits
@@ -824,7 +845,7 @@ class StaticAbilityHandler(
                 modification = Modification.GrantStaticAbility(ability),
                 affectsFilter = AffectsFilter.Self,
             )
-            is com.wingedsheep.sdk.scripting.GrantOpponentsCantWinGame -> ContinuousEffectData(
+            is com.wingedsheep.sdk.scripting.GrantCantWinGame -> ContinuousEffectData(
                 modification = Modification.GrantStaticAbility(ability),
                 affectsFilter = AffectsFilter.Self,
             )
@@ -835,11 +856,16 @@ class StaticAbilityHandler(
                 affectsFilter = AffectsFilter.Self,
             )
             // A point-of-use ability is read off the holder's projected statics; any other kind
-            // must lower, and the holder generates its effects (StateProjector step 1).
+            // must lower, and the holder generates its effects (StateProjector step 1). A granted
+            // GrantActivatedAbility is read off projection too — CastPermissionUtils's
+            // getStaticGrantedAbilitiesWithGranter scans each permanent's projected statics for it
+            // (Bludgeon Brawl's "is an Equipment with equip {X}").
             is com.wingedsheep.sdk.scripting.GrantStaticAbility -> ContinuousEffectData(
                 modification = Modification.GrantStaticAbility(
                     ability.ability,
-                    holderEffects = if (ability.ability is com.wingedsheep.sdk.scripting.ProjectedStaticAbility) {
+                    holderEffects = if (ability.ability is com.wingedsheep.sdk.scripting.ProjectedStaticAbility ||
+                        ability.ability is GrantActivatedAbility
+                    ) {
                         emptyList()
                     } else {
                         lowerToContinuousEffectData(listOf(ability.ability)).also {
@@ -1022,7 +1048,7 @@ class StaticAbilityHandler(
             is MustBeBlocked -> null
             is CanBlockAdditionalForCreatureGroup -> {
                 ContinuousEffectData(
-                    modification = Modification.CanBlockAdditional(ability.count),
+                    modification = Modification.CanBlockAdditional(ability.count, ability.dynamicCount),
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
             }
@@ -1050,6 +1076,8 @@ class StaticAbilityHandler(
                 // Whether it binds a creature depends on who is declaring attackers, so it is
                 // enforced at declaration (DirectedAttackRequirements), never projected.
                 MustAttackDefender.EnchantedCreatureController -> null
+                // Rejected by MustAttack's init: only a resolved group effect names its source.
+                MustAttackDefender.Source -> null
             }
             is ControlEnchantedPermanent -> {
                 // "You control enchanted permanent" - Layer 2 control-changing effect
@@ -1486,9 +1514,11 @@ class StaticAbilityHandler(
             is com.wingedsheep.sdk.scripting.PlayersCantPayLifeForCosts,
             is com.wingedsheep.sdk.scripting.PlayersCantSearchLibraries,
             is com.wingedsheep.sdk.scripting.PlayersCantGetCounters,
+            is com.wingedsheep.sdk.scripting.PlayersCantLoseLife,
             is com.wingedsheep.sdk.scripting.ControlOpponentsLibrarySearches,
             is com.wingedsheep.sdk.scripting.ModifyDevotion,
             is com.wingedsheep.sdk.scripting.GrantCantLoseGameFromLife,
+            is DamageToYouAsThoughInfect,
             is GrantHexproofToController,
             is GrantProtectionToController,
             is GrantShroudToController,

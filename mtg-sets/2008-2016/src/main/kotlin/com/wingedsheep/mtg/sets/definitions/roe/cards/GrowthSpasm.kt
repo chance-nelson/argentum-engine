@@ -8,29 +8,25 @@ import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.effects.SearchDestination
 
 /**
- * Growth Spasm — Rise of the Eldrazi #186 (canonical / earliest real printing, 2010)
+ * Growth Spasm — Rise of the Eldrazi #186
  * {2}{G} · Sorcery
  *
  * Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.
  * Create a 0/1 colorless Eldrazi Spawn creature token. It has "Sacrifice this token: Add {C}."
- *
- * Bad River's fetch body with [entersTapped] on, then the predefined Spawn. Both halves develop the
- * board, so the card is a two-for-one on the stack and shuffles only when the search actually happens.
  */
 val GrowthSpasm = card("Growth Spasm") {
     manaCost = "{2}{G}"
     colorIdentity = "G"
     typeLine = "Sorcery"
-    oracleText = "Search your library for a basic land card, put it onto the battlefield tapped, " +
-        "then shuffle. Create a 0/1 colorless Eldrazi Spawn creature token. " +
-        "It has \"Sacrifice this token: Add {C}.\""
+    oracleText = "Search your library for a basic land card, put it onto the battlefield tapped, then shuffle. " +
+        "Create a 0/1 colorless Eldrazi Spawn creature token. It has \"Sacrifice this token: Add {C}.\""
 
     spell {
         effect = Patterns.Library.searchLibrary(
             filter = GameObjectFilter.BasicLand,
             destination = SearchDestination.BATTLEFIELD,
-            entersTapped = true,
-        ) then Effects.CreateEldraziSpawn()
+            entersTapped = true
+        ) then Effects.CreateEldraziSpawn(1)
     }
 
     metadata {

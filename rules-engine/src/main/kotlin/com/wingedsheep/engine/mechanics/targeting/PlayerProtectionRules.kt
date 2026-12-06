@@ -137,9 +137,9 @@ object PlayerProtectionRules {
             is ProtectionScope.NonColor -> scope.color.name !in colors()
             ProtectionScope.Multicolored -> colors().size >= 2
             ProtectionScope.Monocolored -> colors().size == 1
-            is ProtectionScope.Subtype -> (if (sourceSnapshot != null) sourceSnapshot.subtypes.any { it.equals(scope.subtype, ignoreCase = true) } else if (onBattlefield)
+            is ProtectionScope.Subtype -> ((if (sourceSnapshot != null) sourceSnapshot.subtypes.any { it.equals(scope.subtype, ignoreCase = true) } else if (onBattlefield)
                 projected.getSubtypes(sourceId).any { it.equals(scope.subtype, ignoreCase = true) }
-                else card?.typeLine?.subtypes?.any { it.value.equals(scope.subtype, ignoreCase = true) } == true) &&
+                else card?.typeLine?.subtypes?.any { it.value.equals(scope.subtype, ignoreCase = true) } == true) != scope.negated) &&
                 (scope.cardType?.let { hasCardType(it) } ?: true)
             is ProtectionScope.Supertype -> (if (sourceSnapshot != null) sourceSnapshot.supertypes.any { it.equals(scope.supertype, ignoreCase = true) } else if (onBattlefield)
                 projected.getSupertypes(sourceId).any { it.equals(scope.supertype, ignoreCase = true) }
@@ -151,6 +151,7 @@ object PlayerProtectionRules {
             is ProtectionScope.EachOpponent -> sourceControlledByOpponent(state, protectedPlayerId, sourceId, casterId, sourceSnapshot)
             ProtectionScope.Everything -> true
             ProtectionScope.Spells -> sourceSnapshot == null && SourceKindProtection.isSpell(state, sourceId)
+            ProtectionScope.ColoredSpells -> sourceSnapshot == null && SourceKindProtection.isColoredSpell(state, sourceId)
             ProtectionScope.PermanentsCastThisTurn -> if (sourceSnapshot != null) sourceSnapshot.wasCast && sourceSnapshot.enteredOnTurn == state.turnNumber else SourceKindProtection.isPermanentCastThisTurn(state, sourceId)
             ProtectionScope.RingBearers -> if (sourceSnapshot != null) sourceSnapshot.wasRingBearer else SourceKindProtection.isRingBearer(state, sourceId)
             is ProtectionScope.ManaValueParity ->

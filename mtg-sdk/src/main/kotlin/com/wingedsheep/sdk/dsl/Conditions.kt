@@ -886,16 +886,26 @@ object Conditions {
         )
 
     /**
-     * If you have more life than an opponent.
+     * If you have more life than an opponent — any single opponent, so it compares against the
+     * fewest life among opponents.
      */
     val MoreLifeThanOpponent: ConditionInterface =
-        Compare(DynamicAmount.LifeTotal(Player.You), ComparisonOperator.GT, DynamicAmount.LifeTotal(Player.EachOpponent))
+        Compare(
+            DynamicAmount.LifeTotal(Player.You),
+            ComparisonOperator.GT,
+            DynamicAmount.LeastAmongPlayers(Player.EachOpponent, DynamicAmount.LifeTotal(Player.You))
+        )
 
     /**
-     * If you have less life than an opponent.
+     * If you have less life than an opponent — any single opponent, so it compares against the
+     * greatest life among opponents.
      */
     val LessLifeThanOpponent: ConditionInterface =
-        Compare(DynamicAmount.LifeTotal(Player.You), ComparisonOperator.LT, DynamicAmount.LifeTotal(Player.EachOpponent))
+        Compare(
+            DynamicAmount.LifeTotal(Player.You),
+            ComparisonOperator.LT,
+            DynamicAmount.GreatestAmongPlayers(Player.EachOpponent, DynamicAmount.LifeTotal(Player.You))
+        )
 
     // =========================================================================
     // Hand Conditions (via Compare / Exists)
@@ -2156,6 +2166,13 @@ object Conditions {
      */
     val OpponentLostLifeThisTurn: ConditionInterface =
         trackerAtLeast(com.wingedsheep.sdk.scripting.values.TurnTracker.LIFE_LOST, player = Player.EachOpponent)
+
+    /**
+     * If an opponent was dealt damage this turn, combat or noncombat — bloodthirst's condition
+     * (CR 702.54a). Damage, not life loss: Blood Seeker's life loss doesn't count.
+     */
+    val OpponentWasDealtDamageThisTurn: ConditionInterface =
+        trackerAtLeast(com.wingedsheep.sdk.scripting.values.TurnTracker.DAMAGE_RECEIVED, player = Player.EachOpponent)
 
     /**
      * If an opponent lost life last turn — the turn before this one, whoever's it was (Feast on

@@ -13,7 +13,7 @@ val NestInvaderReprint = Printing(
     collectorNumber = "69",
     scryfallId = "3592a974-a1a5-4ff6-9c35-59d6373dd239",
     artist = "Trevor Claxton",
-    imageUri = "https://cards.scryfall.io/normal/front/3/5/3592a974-a1a5-4ff6-9c35-59d6373dd239.jpg",
+    imageUri = "https://cards.scryfall.io/normal/front/3/5/3592a974-a1a5-4ff6-9c35-59d6373dd239.jpg?1783940609",
     releaseDate = "2012-06-01",
     rarity = Rarity.COMMON,
 )

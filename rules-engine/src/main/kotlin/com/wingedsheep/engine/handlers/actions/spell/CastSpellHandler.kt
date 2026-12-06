@@ -62,6 +62,7 @@ import com.wingedsheep.engine.mechanics.layers.addFloatingEffect
 import com.wingedsheep.engine.mechanics.mana.AlternativePaymentHandler
 import com.wingedsheep.engine.mechanics.mana.TapForGeneric
 import com.wingedsheep.engine.mechanics.mana.CostCalculator
+import com.wingedsheep.engine.mechanics.mana.LifePayableMana
 import com.wingedsheep.engine.mechanics.mana.ManaPool
 import com.wingedsheep.engine.mechanics.mana.ManaSolver
 import com.wingedsheep.engine.mechanics.stack.StackResolver
@@ -319,7 +320,8 @@ class CastSpellHandler(
     ): ((String) -> com.wingedsheep.engine.core.ChooseNumberDecision)? {
         if (action.xValue != null || cardDef == null) return null
         val cost = unannouncedXCost(state, action, cardDef) ?: return null
-        val maxX = ((manaSolver.getAvailableManaCount(state, action.playerId) - cost.withXAs(0).cmc) /
+        val maxX = ((manaSolver.getAvailableManaCount(state, action.playerId) -
+            manaSolver.leastManaOwed(state, action.playerId, LifePayableMana.apply(state, cardRegistry, action.playerId, cost))) /
             cost.xCount.coerceAtLeast(1)).coerceAtLeast(0)
         val cardName = state.getEntity(action.cardId)?.get<CardComponent>()?.name ?: "the spell"
         return { id -> com.wingedsheep.engine.core.ChooseNumberDecision(
@@ -1399,7 +1401,9 @@ class CastSpellHandler(
         requirement: TargetRequirement,
         casterId: EntityId,
         cardId: EntityId,
-        xValue: Int?
+        xValue: Int?,
+        declaredCostSlot: com.wingedsheep.sdk.scripting.ChoiceSlot?,
+        declaredCostTimes: Int,
     ): DynamicTargetCount.Bounds {
         val unboundedFallback = if (requirement.unlimited) Int.MAX_VALUE else requirement.count
         val distributed = if (DynamicTargetCount.objectOf(requirement)?.ownerDistribution != null) {
@@ -1410,7 +1414,8 @@ class CastSpellHandler(
         } else null
         val bounds = distributed ?: DynamicTargetCount.bounds(requirement, xValue) { amount ->
             conditionEvaluator.amounts.evaluate(
-                state, amount, EffectContext(sourceId = cardId, controllerId = casterId, xValue = xValue)
+                state, amount, EffectContext(sourceId = cardId, controllerId = casterId, xValue = xValue,
+                    declaredCostSlot = declaredCostSlot, declaredCostTimes = declaredCostTimes)
             )
         }
         return bounds.copy(max = bounds.max ?: unboundedFallback)
@@ -1471,7 +1476,8 @@ class CastSpellHandler(
                     )
             }
             val modeCounts = modeTargetReqs.map { req ->
-                resolveModeTargetCounts(state, req, casterId, cardId, baseCastAction.xValue)
+                resolveModeTargetCounts(state, req, casterId, cardId, baseCastAction.xValue,
+                    baseCastAction.declaredCostSlot, baseCastAction.declaredCostTimes)
             }
             // A requirement needing more distinct objects than are legal can't be satisfied (CR
             // 601.2c, 115.3) — "X target creatures" at X = 3 with two creatures on the battlefield.

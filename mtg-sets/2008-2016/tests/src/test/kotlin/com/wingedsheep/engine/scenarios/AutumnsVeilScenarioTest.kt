@@ -1,232 +1,211 @@
 package com.wingedsheep.engine.scenarios
 
-import com.wingedsheep.engine.state.ZoneKey
-import com.wingedsheep.engine.support.GameTestDriver
-import com.wingedsheep.engine.support.TestCards
-import com.wingedsheep.mtg.sets.definitions.m11.cards.AutumnsVeil
-import com.wingedsheep.sdk.core.Color
-import com.wingedsheep.sdk.core.ManaCost
+import com.wingedsheep.engine.core.ActivateAbility
+import com.wingedsheep.engine.core.CastSpell
+import com.wingedsheep.engine.core.PassPriority
+import com.wingedsheep.engine.state.components.identity.CardComponent
+import com.wingedsheep.engine.state.components.stack.ChosenTarget
+import com.wingedsheep.engine.support.ScenarioTestBase
+import com.wingedsheep.sdk.core.Phase
 import com.wingedsheep.sdk.core.Step
-import com.wingedsheep.sdk.core.Subtype
-import com.wingedsheep.sdk.core.Zone
-import com.wingedsheep.sdk.dsl.Costs
-import com.wingedsheep.sdk.dsl.Effects
-import com.wingedsheep.sdk.dsl.card
-import com.wingedsheep.sdk.model.CardDefinition
-import com.wingedsheep.sdk.model.CardScript
-import com.wingedsheep.sdk.model.Deck
 import com.wingedsheep.sdk.model.EntityId
-import com.wingedsheep.sdk.scripting.effects.CounterEffect
-import com.wingedsheep.sdk.scripting.filters.unified.TargetFilter
-import com.wingedsheep.sdk.scripting.targets.TargetObject
+import com.wingedsheep.sdk.scripting.AdditionalCostPayment
 import io.kotest.assertions.withClue
-import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 
 /**
- * Autumn's Veil (M11 #162) — {G} Instant.
+ * Autumn's Veil — {G} Instant (M11 #162, reprinted M12 #164).
  *
  * "Spells you control can't be countered by blue or black spells this turn, and creatures you
  * control can't be the targets of blue or black spells this turn."
  *
- * The counter half is the new vocabulary: [com.wingedsheep.sdk.scripting.GrantCantBeCountered]
- * with its `counteredBy` axis, granted to the caster for the turn. Three facts pin the axis, and
- * each test breaks a different wrong implementation:
- *
- * 1. A **blue counter spell** fails against your spell, and the countering spell still resolves
- *    (the card's fourth ruling: only the counter part does nothing) — test 1.
- * 2. A **red counter spell** still counters — an implementation that read the *countered* spell's
- *    colour, or ignored the filter entirely, fails here — test 2.
- * 3. A **blue ability** still counters — the card says "spells", and the 2010-08-15 ruling says
- *    the veil "has no effect on abilities"; the shield narrows to counter *spells*, never to
- *    abilities of matching-colour sources — test 3.
- *
- * Test 4 is the "you control" half of the filter: the shield covers your spells, so the opponent's
- * spells stay counterable by your own blue spells.
+ * Per the rulings: a blue counterspell still resolves but its counter does nothing; a counter of
+ * another colour, or an ability from a blue source, still counters; the targeting half binds every
+ * player's blue or black spells, reaches creatures you get later that turn, and leaves other
+ * colours alone.
  */
-class AutumnsVeilScenarioTest : FunSpec({
+class AutumnsVeilScenarioTest : ScenarioTestBase() {
 
-    /** {R} Instant — "Counter target spell." The red counter the veil must not stop. */
-    val redCounter = CardDefinition.instant(
-        name = "Veil Test Red Counter",
-        manaCost = ManaCost.parse("{R}"),
-        oracleText = "Counter target spell.",
-        script = CardScript.spell(
-            effect = CounterEffect(),
-            TargetObject(filter = TargetFilter.SpellOnStack)
-        )
-    )
+    private fun TestGame.stackObject(name: String): EntityId =
+        state.stack.first { state.getEntity(it)?.get<CardComponent>()?.name == name }
 
-    /**
-     * A blue source whose {U} ability counters a spell — the ruling-7 shape: an ability, never a
-     * spell, so the shield (which names blue or black *spells*) leaves it standing.
-     */
-    val blueAbilityCounter = card("Veil Test Blue Ability") {
-        manaCost = "{1}{U}"
-        typeLine = "Creature — Test"
-        power = 2
-        toughness = 2
-        oracleText = "{U}: Counter target spell."
-        activatedAbility {
-            cost = Costs.Mana("{U}")
-            target(TargetFilter.SpellOnStack)
-            effect = Effects.CounterSpell()
-            description = "{U}: Counter target spell."
-        }
+    private fun TestGame.cardInHand(playerId: EntityId, name: String): EntityId =
+        state.getHand(playerId).first { state.getEntity(it)?.get<CardComponent>()?.name == name }
+
+    /** Player 1 resolves Autumn's Veil, casts Giant Growth on the Bears and passes priority to player 2. */
+    private fun TestGame.veilThenGrowth() {
+        castSpell(1, "Autumn's Veil").error shouldBe null
+        resolveStack()
+        castSpell(1, "Giant Growth", findPermanent("Grizzly Bears")!!).error shouldBe null
+        execute(PassPriority(player1Id))
     }
 
-    fun newDriver(): GameTestDriver {
-        val driver = GameTestDriver()
-        driver.registerCards(TestCards.all + listOf(AutumnsVeil, redCounter, blueAbilityCounter))
-        driver.initMirrorMatch(deck = Deck.of("Forest" to 40), skipMulligans = true, startingPlayer = 0)
-        driver.passPriorityUntil(Step.PRECOMBAT_MAIN)
-        return driver
+    private fun counterGame(vararg answers: String) = scenario()
+        .withPlayers("Veiled", "Opponent")
+        .withCardInHand(1, "Autumn's Veil")
+        .withCardInHand(1, "Giant Growth")
+        .withCardOnBattlefield(1, "Grizzly Bears")
+        .withLandsOnBattlefield(1, "Forest", 2)
+        .apply { answers.forEach { withCardInHand(2, it) } }
+        .withLandsOnBattlefield(2, "Island", 3)
+        .withActivePlayer(1)
+        .inPhase(Phase.PRECOMBAT_MAIN, Step.PRECOMBAT_MAIN)
+        .build()
+
+    private fun TestGame.bearsPower(): Int =
+        state.projectedState.getPower(findPermanent("Grizzly Bears")!!)!!
+
+    init {
+        test("a blue counterspell resolves but doesn't counter your spell") {
+            val game = counterGame("Counterspell")
+            game.veilThenGrowth()
+            val growth = game.stackObject("Giant Growth")
+            withClue("Counterspell may still target the spell (ruling)") {
+                game.execute(CastSpell(game.player2Id, game.cardInHand(game.player2Id, "Counterspell"),
+                    listOf(ChosenTarget.Spell(growth)))).error shouldBe null
+            }
+            game.resolveStack()
+            game.isInGraveyard(2, "Counterspell") shouldBe true
+            game.bearsPower() shouldBe 5
+        }
+
+        test("a declined Mana Leak doesn't counter your spell either") {
+            val game = scenario()
+                .withPlayers("Veiled", "Opponent")
+                .withCardInHand(1, "Autumn's Veil")
+                .withCardInHand(1, "Giant Growth")
+                .withCardOnBattlefield(1, "Grizzly Bears")
+                .withLandsOnBattlefield(1, "Forest", 5)
+                .withCardInHand(2, "Mana Leak")
+                .withLandsOnBattlefield(2, "Island", 2)
+                .withActivePlayer(1)
+                .inPhase(Phase.PRECOMBAT_MAIN, Step.PRECOMBAT_MAIN)
+                .build()
+            game.veilThenGrowth()
+            val growth = game.stackObject("Giant Growth")
+            game.execute(CastSpell(game.player2Id, game.cardInHand(game.player2Id, "Mana Leak"),
+                listOf(ChosenTarget.Spell(growth)))).error shouldBe null
+            game.execute(PassPriority(game.player2Id))
+            game.execute(PassPriority(game.player1Id))
+            withClue("with three Forests spare, Mana Leak asks whether to pay") {
+                game.hasPendingDecision() shouldBe true
+            }
+            game.answerYesNo(false).error shouldBe null
+            game.resolveStack()
+            game.bearsPower() shouldBe 5
+        }
+
+        test("a red counterspell still counters your blue spell") {
+            val game = scenario()
+                .withPlayers("Veiled", "Opponent")
+                .withCardInHand(1, "Autumn's Veil")
+                .withCardInHand(1, "Divination")
+                .withLandsOnBattlefield(1, "Forest", 1)
+                .withLandsOnBattlefield(1, "Island", 3)
+                .withCardInLibrary(1, "Forest")
+                .withCardInLibrary(1, "Forest")
+                .withCardInHand(2, "Red Elemental Blast")
+                .withLandsOnBattlefield(2, "Mountain", 1)
+                .withActivePlayer(1)
+                .inPhase(Phase.PRECOMBAT_MAIN, Step.PRECOMBAT_MAIN)
+                .build()
+            game.castSpell(1, "Autumn's Veil").error shouldBe null
+            game.resolveStack()
+            game.castSpell(1, "Divination").error shouldBe null
+            game.execute(PassPriority(game.player1Id))
+            val divination = game.stackObject("Divination")
+            val blastTargets = listOf(ChosenTarget.Spell(divination))
+            game.execute(CastSpell(game.player2Id, game.cardInHand(game.player2Id, "Red Elemental Blast"),
+                blastTargets, chosenModes = listOf(0), modeTargetsOrdered = listOf(blastTargets))).error shouldBe null
+            game.resolveStack()
+            withClue("Divination was countered, so nothing was drawn") {
+                game.isInGraveyard(1, "Divination") shouldBe true
+                game.handSize(1) shouldBe 0
+            }
+        }
+
+        test("an ability from a blue source still counters your spell") {
+            val game = scenario()
+                .withPlayers("Veiled", "Opponent")
+                .withCardInHand(1, "Autumn's Veil")
+                .withCardInHand(1, "Giant Growth")
+                .withCardOnBattlefield(1, "Grizzly Bears")
+                .withLandsOnBattlefield(1, "Forest", 2)
+                .withCardOnBattlefield(2, "Voidmage Prodigy")
+                .withLandsOnBattlefield(2, "Island", 2)
+                .withActivePlayer(1)
+                .inPhase(Phase.PRECOMBAT_MAIN, Step.PRECOMBAT_MAIN)
+                .build()
+            game.veilThenGrowth()
+            val growth = game.stackObject("Giant Growth")
+            val prodigy = game.findPermanent("Voidmage Prodigy")!!
+            val abilityId = cardRegistry.getCard("Voidmage Prodigy")!!.script.activatedAbilities[0].id
+            game.execute(
+                ActivateAbility(
+                    playerId = game.player2Id,
+                    sourceId = prodigy,
+                    abilityId = abilityId,
+                    targets = listOf(ChosenTarget.Spell(growth)),
+                    costPayment = AdditionalCostPayment(sacrificedPermanents = listOf(prodigy))
+                )
+            ).error shouldBe null
+            game.resolveStack()
+            game.isInGraveyard(1, "Giant Growth") shouldBe true
+            game.bearsPower() shouldBe 2
+        }
+
+        test("blue and black spells — yours too — can't target your creatures; red ones can") {
+            val game = scenario()
+                .withPlayers("Veiled", "Opponent")
+                .withCardInHand(1, "Autumn's Veil")
+                .withCardInHand(1, "Unsummon")
+                .withCardOnBattlefield(1, "Grizzly Bears")
+                .withLandsOnBattlefield(1, "Forest", 1)
+                .withLandsOnBattlefield(1, "Island", 1)
+                .withCardInHand(2, "Doom Blade")
+                .withCardInHand(2, "Shock")
+                .withLandsOnBattlefield(2, "Swamp", 2)
+                .withLandsOnBattlefield(2, "Mountain", 1)
+                .withActivePlayer(1)
+                .inPhase(Phase.PRECOMBAT_MAIN, Step.PRECOMBAT_MAIN)
+                .build()
+            game.castSpell(1, "Autumn's Veil").error shouldBe null
+            game.resolveStack()
+            val bears = game.findPermanent("Grizzly Bears")!!
+            withClue("your own blue Unsummon can't target your creature") {
+                game.castSpell(1, "Unsummon", bears).error shouldNotBe null
+            }
+            game.passPriority()
+            withClue("an opponent's black Doom Blade can't target it") {
+                game.castSpell(2, "Doom Blade", bears).error shouldNotBe null
+            }
+            withClue("a red Shock still can") {
+                game.castSpell(2, "Shock", bears).error shouldBe null
+            }
+            game.resolveStack()
+            game.isOnBattlefield("Grizzly Bears") shouldBe false
+        }
+
+        test("it covers a creature that comes under your control later that turn") {
+            val game = scenario()
+                .withPlayers("Veiled", "Opponent")
+                .withCardInHand(1, "Autumn's Veil")
+                .withCardInHand(1, "Grizzly Bears")
+                .withLandsOnBattlefield(1, "Forest", 3)
+                .withCardInHand(2, "Doom Blade")
+                .withLandsOnBattlefield(2, "Swamp", 2)
+                .withActivePlayer(1)
+                .inPhase(Phase.PRECOMBAT_MAIN, Step.PRECOMBAT_MAIN)
+                .build()
+            game.castSpell(1, "Autumn's Veil").error shouldBe null
+            game.resolveStack()
+            game.castSpell(1, "Grizzly Bears").error shouldBe null
+            game.resolveStack()
+            game.passPriority()
+            val bears = game.findPermanent("Grizzly Bears").shouldNotBeNull()
+            game.castSpell(2, "Doom Blade", bears).error shouldNotBe null
+        }
     }
-
-    fun castVeil(driver: GameTestDriver, player: EntityId) {
-        val veil = driver.putCardInHand(player, "Autumn's Veil")
-        driver.giveMana(player, Color.GREEN, 1)
-        driver.castSpell(player, veil).error shouldBe null
-        var rounds = 0
-        while (veil in driver.state.stack && rounds < 6) {
-            driver.bothPass()
-            rounds++
-        }
-        driver.findCardInHand(player, "Autumn's Veil") shouldBe null
-    }
-
-    fun inGraveyard(driver: GameTestDriver, owner: EntityId, card: EntityId): Boolean =
-        card in driver.state.getZone(ZoneKey(owner, Zone.GRAVEYARD))
-
-    /**
-     * Cast the lions for player1, let [counter] answer from the opponent's hand while the lions
-     * are on the stack, then resolve both. Priority travels the way the rules send it: the caster
-     * passes, the responder casts, everyone passes.
-     */
-    fun castLionsIntoAnswer(driver: GameTestDriver, counter: EntityId): EntityId {
-        val me = driver.player1
-        val lions = driver.putCardInHand(me, "Savannah Lions")
-        driver.giveMana(me, Color.WHITE, 1)
-        driver.castSpell(me, lions).error shouldBe null
-        driver.passPriority(me)
-
-        driver.submit(
-            com.wingedsheep.engine.core.CastSpell(
-                playerId = driver.player2,
-                cardId = counter,
-                targets = listOf(com.wingedsheep.engine.state.components.stack.ChosenTarget.Spell(lions)),
-                paymentStrategy = com.wingedsheep.engine.core.PaymentStrategy.FromPool,
-            )
-        ).error shouldBe null
-
-        var rounds = 0
-        while (driver.state.stack.isNotEmpty() && rounds < 8) {
-            driver.bothPass()
-            rounds++
-        }
-        return lions
-    }
-
-    test("a blue counter spell cannot counter your spell, and still resolves") {
-        val driver = newDriver()
-        castVeil(driver, driver.player1)
-        val counterspell = driver.putCardInHand(driver.player2, "Counterspell")
-        driver.giveMana(driver.player2, Color.BLUE, 2)
-
-        val lions = castLionsIntoAnswer(driver, counterspell)
-
-        withClue("the veil stops the counter, not the countering spell") {
-            driver.findPermanent(driver.player1, "Savannah Lions") shouldNotBe null
-            inGraveyard(driver, driver.player1, lions) shouldBe false
-            // The blue Counterspell resolved — only its counter part did nothing.
-            inGraveyard(driver, driver.player2, counterspell) shouldBe true
-        }
-    }
-
-    test("a red counter spell still counters your spell") {
-        val driver = newDriver()
-        castVeil(driver, driver.player1)
-        val red = driver.putCardInHand(driver.player2, "Veil Test Red Counter")
-        driver.giveMana(driver.player2, Color.RED, 1)
-
-        val lions = castLionsIntoAnswer(driver, red)
-
-        withClue("the shield names blue and black; a red counter lands") {
-            driver.findPermanent(driver.player1, "Savannah Lions") shouldBe null
-            inGraveyard(driver, driver.player1, lions) shouldBe true
-        }
-    }
-
-    test("an ability of a blue source still counters your spell") {
-        val driver = newDriver()
-        castVeil(driver, driver.player1)
-        driver.putCreatureOnBattlefield(driver.player2, "Veil Test Blue Ability")
-        driver.giveMana(driver.player2, Color.BLUE, 1)
-
-        val me = driver.player1
-        val lions = driver.putCardInHand(me, "Savannah Lions")
-        driver.giveMana(me, Color.WHITE, 1)
-        driver.castSpell(me, lions).error shouldBe null
-        driver.passPriority(me)
-
-        val source = driver.findPermanent(driver.player2, "Veil Test Blue Ability")!!
-        val abilityId = driver.cardRegistry.requireCard("Veil Test Blue Ability")
-            .activatedAbilities.first().id
-        driver.submit(
-            com.wingedsheep.engine.core.ActivateAbility(
-                playerId = driver.player2,
-                sourceId = source,
-                abilityId = abilityId,
-                targets = listOf(
-                    com.wingedsheep.engine.state.components.stack.ChosenTarget.Spell(lions)
-                ),
-                paymentStrategy = com.wingedsheep.engine.core.PaymentStrategy.FromPool,
-            )
-        ).error shouldBe null
-        var rounds = 0
-        while (driver.state.stack.isNotEmpty() && rounds < 8) {
-            driver.bothPass()
-            rounds++
-        }
-
-        withClue("the 2010-08-15 ruling: the veil has no effect on abilities") {
-            driver.findPermanent(driver.player1, "Savannah Lions") shouldBe null
-            inGraveyard(driver, me, lions) shouldBe true
-        }
-    }
-
-    test("the shield covers your spells only — an opponent's spell stays counterable") {
-        val driver = newDriver()
-        castVeil(driver, driver.player1)
-
-        // Move to the opponent's main phase: they cast, you answer with your own blue spell.
-        driver.passPriorityUntil(Step.PRECOMBAT_MAIN, driver.player2)
-        val theirLions = driver.putCardInHand(driver.player2, "Savannah Lions")
-        driver.giveMana(driver.player2, Color.WHITE, 1)
-        driver.castSpell(driver.player2, theirLions).error shouldBe null
-        driver.passPriority(driver.player2)
-
-        val counterspell = driver.putCardInHand(driver.player1, "Counterspell")
-        driver.giveMana(driver.player1, Color.BLUE, 2)
-        driver.submit(
-            com.wingedsheep.engine.core.CastSpell(
-                playerId = driver.player1,
-                cardId = counterspell,
-                targets = listOf(com.wingedsheep.engine.state.components.stack.ChosenTarget.Spell(theirLions)),
-                paymentStrategy = com.wingedsheep.engine.core.PaymentStrategy.FromPool,
-            )
-        ).error shouldBe null
-
-        var rounds = 0
-        while (driver.state.stack.isNotEmpty() && rounds < 8) {
-            driver.bothPass()
-            rounds++
-        }
-
-        withClue("\"Spells you control\" — the opponent's lions are not covered") {
-            driver.findPermanent(driver.player2, "Savannah Lions") shouldBe null
-            inGraveyard(driver, driver.player2, theirLions) shouldBe true
-        }
-    }
-})
+}

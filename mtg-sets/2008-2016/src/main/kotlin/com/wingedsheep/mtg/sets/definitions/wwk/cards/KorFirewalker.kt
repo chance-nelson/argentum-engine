@@ -10,14 +10,15 @@ import com.wingedsheep.sdk.scripting.KeywordAbility
 import com.wingedsheep.sdk.scripting.ProtectionScope
 
 /**
- * Kor Firewalker — Worldwake #11 (canonical / earliest real printing, 2009)
- * {W}{W} · Creature — Kor Soldier · 2/2
- *
+ * Kor Firewalker
+ * {W}{W}
+ * Creature — Kor Soldier
+ * 2/2
  * Protection from red
  * Whenever a player casts a red spell, you may gain 1 life.
  *
- * Hazerider Drake's protection wording, plus the Cycle land's pay-per-red-spell life gain. The trigger
- * watches every player's casts, so the Kor pays its owner back for the opponent's burn as it lands.
+ * Canonical printing lives in Worldwake (the earliest real printing). The life-gain trigger is
+ * Dragon's Claw's, carried on a pro-red body: any player's red spell, including your own.
  */
 val KorFirewalker = card("Kor Firewalker") {
     manaCost = "{W}{W}"
@@ -40,6 +41,7 @@ val KorFirewalker = card("Kor Firewalker") {
         rarity = Rarity.UNCOMMON
         collectorNumber = "11"
         artist = "Matt Stewart"
-        imageUri = "https://cards.scryfall.io/normal/front/b/c/bc3b88ad-9d65-4873-8527-8f420570aad3.jpg?1783942067"
+        flavorText = "\"A river of lava is just another river to cross.\""
+        imageUri = "https://cards.scryfall.io/normal/front/b/c/bc3b88ad-9d65-4873-8527-8f420570aad3.jpg"
     }
 }

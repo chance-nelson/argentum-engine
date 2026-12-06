@@ -257,6 +257,8 @@ export interface ManaSourceInfo {
   readonly producesColors?: readonly string[]
   readonly producesColorless?: boolean
   readonly manaAmount?: number
+  /** Mana the tap adds on top of [manaAmount] (Wild Growth). */
+  readonly bonusMana?: number
 }
 
 /**
@@ -775,6 +777,14 @@ export interface SelectManaSourcesDecision extends PendingDecisionBase {
    * Waterbend (e.g. Ward—Waterbend). Empty for ordinary mana-only costs.
    */
   readonly waterbendPermanents?: readonly WaterbendPermanentChoice[]
+  /**
+   * Colours (server enum names, e.g. "WHITE") of the Phyrexian pips the server suggests paying with
+   * 2 life each — the fewest that leave the rest payable by `autoPaySuggestion` (Norn's Annex's
+   * {W/P} attack tax). Seeds the prompt's per-pip Mana | 2 Life toggles.
+   */
+  readonly suggestedPhyrexianLifePayments?: readonly string[]
+  /** Whether this payment accepts 2 life for each Phyrexian pip (only combat taxes today). */
+  readonly phyrexianLifePayable?: boolean
 }
 
 /**
@@ -1193,8 +1203,9 @@ export interface LegalActionInfo {
   readonly isAffordable?: boolean
   /**
    * Why taking this action right now would do nothing — its resolution-time choice has no eligible
-   * option yet (Forcefield's "unblocked creature" before blockers are declared). The card doesn't
-   * glow and the menu greys the option out with this line under it.
+   * option yet (Forcefield's "unblocked creature" before blockers are declared), or its "if this
+   * creature is a Scout" gate is unmet (Figure of Fable). Still legal: the card doesn't glow for it,
+   * and the menu keeps the option clickable but muted, with this line as a warning under it.
    */
   readonly inertReason?: string
   /** Additional cost info (sacrifice, etc.) */
@@ -2620,10 +2631,9 @@ export interface PrintingRef {
 
 /**
  * One card in a deck-submission payload, optionally pinned to a specific [PrintingRef].
- * Mirrors `com.wingedsheep.gameserver.protocol.DeckEntryDTO`. When the rich `cardEntries`
- * list is non-empty on a deck-carrying message, the server treats it as authoritative
- * over `deckList`. When `printing` is undefined the server resolves the card's default
- * printing — identical to the legacy name-only path.
+ * Mirrors `com.wingedsheep.gameserver.protocol.DeckEntryDTO`. Lobby and game submissions deal
+ * `deckList` and take only each card's art from here; a card without a `printing` shows its
+ * default one.
  */
 export interface DeckEntry {
   readonly name: string
@@ -3645,6 +3655,8 @@ export type AiDeckSpec =
       readonly deckList: Record<string, number>
       readonly label?: string
       readonly commander?: string | null
+      /** The printings picked for the deck and its commander, card name → printing. */
+      readonly printings?: Readonly<Record<string, PrintingRef>>
     }
 
 /**

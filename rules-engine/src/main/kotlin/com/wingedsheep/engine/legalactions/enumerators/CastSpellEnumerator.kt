@@ -161,6 +161,20 @@ class CastSpellEnumerator(
             // Look up card definition for target requirements and cast restrictions
             val cardDef = context.cardRegistry.getCard(cardComponent.name) ?: continue
 
+            // "Spend only mana produced by <sources> to cast this spell" (Myr Superion): every
+            // affordability check and auto-tap preview for this card runs inside the same restricted
+            // view the handler validates and pays in (CastCostPayer.manaSourceRestriction). The view
+            // only adds a mana-source frame and sets aside non-matching floating mana, so the target
+            // and cast-restriction checks below read it unchanged.
+            @Suppress("NAME_SHADOWING")
+            val state = cardDef.script.castManaSources?.let { sources ->
+                com.wingedsheep.engine.mechanics.mana.ManaSourceRestrictedPayment.open(
+                    state, playerId, sources,
+                    com.wingedsheep.engine.handlers.EffectContext(sourceId = cardId, controllerId = playerId),
+                    context.predicateEvaluator,
+                ).state
+            } ?: state
+
             // Check cast restrictions first
             val castRestrictions = cardDef.script.castRestrictions
             if (!context.legality.castRestrictionsMet(state, playerId, castRestrictions)) {
@@ -689,7 +703,7 @@ class CastSpellEnumerator(
                     val manaSourceIds = cachedSources.mapTo(HashSet()) { it.entityId }
                     improviseArtifacts.count { it.entityId !in manaSourceIds }
                 } else 0
-                val fixedCost = effectiveCost.cmc  // X contributes 0 to CMC
+                val fixedCost = context.manaSolver.leastManaOwed(state, playerId, effectiveCost)
                 val xSymbolCount = effectiveCost.xCount.coerceAtLeast(1)
                 // A modifier keyed to mana value starts or stops matching as the X grows (CR
                 // 202.3e) — Spectacle Mage's discount reaches an X the X-blind price can't.
@@ -1074,7 +1088,7 @@ class CastSpellEnumerator(
                                     validTargets = firstInfo.validTargets,
                                     requiresTargets = true,
                                     targetCount = firstInfo.maxTargets,
-                                    minTargets = firstReq.effectiveMinCount,
+                                    minTargets = firstInfo.minTargets,
                                     targetDescription = firstReq.description,
                                     targetRequirements = modeTargetInfos.surfacedRequirements(),
                                     xConstrainsTargetManaValue = firstInfo.xConstrainsManaValue,
@@ -1318,7 +1332,7 @@ class CastSpellEnumerator(
                                 validTargets = firstReqInfo.validTargets,
                                 requiresTargets = true,
                                 targetCount = firstReqInfo.maxTargets,
-                                minTargets = firstReq.effectiveMinCount,
+                                minTargets = firstReqInfo.minTargets,
                                 targetDescription = firstReq.description,
                                 targetRequirements = targetReqInfos.surfacedRequirements(),
                                 xConstrainsTargetManaValue = firstReqInfo.xConstrainsManaValue,
@@ -1352,7 +1366,7 @@ class CastSpellEnumerator(
                                 validTargets = firstReqInfo.validTargets,
                                 requiresTargets = true,
                                 targetCount = firstReqInfo.maxTargets,
-                                minTargets = firstReq.effectiveMinCount,
+                                minTargets = firstReqInfo.minTargets,
                                 targetDescription = firstReq.description,
                                 targetRequirements = targetReqInfos.surfacedRequirements(),
                                 xConstrainsTargetManaValue = firstReqInfo.xConstrainsManaValue,
@@ -1379,7 +1393,7 @@ class CastSpellEnumerator(
                                 validTargets = firstReqInfo.validTargets,
                                 requiresTargets = true,
                                 targetCount = firstReqInfo.maxTargets,
-                                minTargets = firstReq.effectiveMinCount,
+                                minTargets = firstReqInfo.minTargets,
                                 targetDescription = firstReq.description,
                                 targetRequirements = targetReqInfos.surfacedRequirements(),
                                 xConstrainsTargetManaValue = firstReqInfo.xConstrainsManaValue,
@@ -1406,7 +1420,7 @@ class CastSpellEnumerator(
                                 validTargets = firstReqInfo.validTargets,
                                 requiresTargets = true,
                                 targetCount = firstReqInfo.maxTargets,
-                                minTargets = firstReq.effectiveMinCount,
+                                minTargets = firstReqInfo.minTargets,
                                 targetDescription = firstReq.description,
                                 targetRequirements = targetReqInfos.surfacedRequirements(),
                                 xConstrainsTargetManaValue = firstReqInfo.xConstrainsManaValue,
@@ -1428,7 +1442,7 @@ class CastSpellEnumerator(
                                 validTargets = firstReqInfo.validTargets,
                                 requiresTargets = true,
                                 targetCount = firstReqInfo.maxTargets,
-                                minTargets = firstReq.effectiveMinCount,
+                                minTargets = firstReqInfo.minTargets,
                                 targetDescription = firstReq.description,
                                 targetRequirements = targetReqInfos.surfacedRequirements(),
                                 xConstrainsTargetManaValue = firstReqInfo.xConstrainsManaValue,
@@ -1449,7 +1463,7 @@ class CastSpellEnumerator(
                                 validTargets = firstReqInfo.validTargets,
                                 requiresTargets = true,
                                 targetCount = firstReqInfo.maxTargets,
-                                minTargets = firstReq.effectiveMinCount,
+                                minTargets = firstReqInfo.minTargets,
                                 targetDescription = firstReq.description,
                                 targetRequirements = targetReqInfos.surfacedRequirements(),
                                 xConstrainsTargetManaValue = firstReqInfo.xConstrainsManaValue,
@@ -1475,7 +1489,7 @@ class CastSpellEnumerator(
                                 validTargets = firstReqInfo.validTargets,
                                 requiresTargets = true,
                                 targetCount = firstReqInfo.maxTargets,
-                                minTargets = firstReq.effectiveMinCount,
+                                minTargets = firstReqInfo.minTargets,
                                 targetDescription = firstReq.description,
                                 targetRequirements = targetReqInfos.surfacedRequirements(),
                                 xConstrainsTargetManaValue = firstReqInfo.xConstrainsManaValue,
@@ -2044,7 +2058,7 @@ class CastSpellEnumerator(
                     validTargets = firstReqInfo.validTargets,
                     requiresTargets = true,
                     targetCount = firstReqInfo.maxTargets,
-                    minTargets = firstReq.effectiveMinCount,
+                    minTargets = firstReqInfo.minTargets,
                     targetDescription = firstReq.description,
                     targetRequirements = targetReqInfos.surfacedRequirements(),
                     affordable = canAfford,
@@ -2159,7 +2173,7 @@ class CastSpellEnumerator(
                     validTargets = firstReqInfo.validTargets,
                     requiresTargets = true,
                     targetCount = firstReqInfo.maxTargets,
-                    minTargets = firstReq.effectiveMinCount,
+                    minTargets = firstReqInfo.minTargets,
                     targetDescription = firstReq.description,
                     targetRequirements = targetReqInfos.surfacedRequirements(),
                     affordable = canAfford,
@@ -2307,7 +2321,7 @@ class CastSpellEnumerator(
                     validTargets = firstReqInfo.validTargets,
                     requiresTargets = true,
                     targetCount = firstReqInfo.maxTargets,
-                    minTargets = firstReq.effectiveMinCount,
+                    minTargets = firstReqInfo.minTargets,
                     targetDescription = firstReq.description,
                     targetRequirements = targetReqInfos.surfacedRequirements(),
                     affordable = canAfford,
@@ -2412,7 +2426,7 @@ class CastSpellEnumerator(
                         // moves a mana-value modifier (CR 202.3e).
                         context.costCalculator.maxAffordableX(
                             state, cardDef, playerId, cardId,
-                            payable = availableSources - kickedCost.cmc, xCount = kickedCost.xCount,  // X contributes 0 to CMC
+                            payable = availableSources - context.manaSolver.leastManaOwed(state, playerId, kickedCost), xCount = kickedCost.xCount,
                         )
                     } else null
                     // "Kicker {X}. X can't be 0" (Thieving Skydiver): the kicked cast floors X, so a
@@ -2591,7 +2605,12 @@ class CastSpellEnumerator(
                     }
 
                     if (targetReqs.isNotEmpty()) {
-                        val targetReqInfos = context.targetUtils.buildSpellTargetInfos(state, playerId, targetReqs, cardId)
+                        // The declaration — and its count — is announced before targets (CR 601.2b,
+                        // 601.2c), so a count reading it ("another target for each time this spell
+                        // was kicked") is offered for *this* variant's count.
+                        val targetReqInfos = context.targetUtils.buildSpellTargetInfos(
+                            state, playerId, targetReqs, cardId, declaredCostSlot = declaredSlot, declaredCostTimes = times
+                        )
                         val allRequirementsSatisfied = context.targetUtils.allRequirementsSatisfied(targetReqInfos)
                         if (allRequirementsSatisfied) {
                             val firstReq = targetReqs.first()
@@ -2626,7 +2645,7 @@ class CastSpellEnumerator(
                                     validTargets = firstReqInfo.validTargets,
                                     requiresTargets = true,
                                     targetCount = firstReqInfo.maxTargets,
-                                    minTargets = firstReq.effectiveMinCount,
+                                    minTargets = firstReqInfo.minTargets,
                                     targetDescription = firstReq.description,
                                     targetRequirements = targetReqInfos.surfacedRequirements(),
                                     affordable = canAffordKickedX,
@@ -2804,7 +2823,7 @@ class CastSpellEnumerator(
                 val availableSources = context.manaSolver.getAvailableManaCount(
                     state, playerId, precomputedSources = context.availableManaSources, spellContext = spellContext
                 )
-                val fixedCost = altCost.cmc  // X contributes 0 to CMC
+                val fixedCost = context.manaSolver.leastManaOwed(state, playerId, altCost)
                 val xSymbolCount = altCost.xCount.coerceAtLeast(1)
                 ((availableSources - fixedCost) / xSymbolCount).coerceAtLeast(0)
             } else null
@@ -2839,7 +2858,7 @@ class CastSpellEnumerator(
                         validTargets = firstReqInfo.validTargets,
                         requiresTargets = true,
                         targetCount = firstReqInfo.maxTargets,
-                        minTargets = firstReq.effectiveMinCount,
+                        minTargets = firstReqInfo.minTargets,
                         targetDescription = firstReq.description,
                         targetRequirements = targetReqInfos.surfacedRequirements(),
                         affordable = canAffordVariant,
@@ -3417,7 +3436,7 @@ class CastSpellEnumerator(
                 validTargets = firstInfo.validTargets,
                 requiresTargets = true,
                 targetCount = firstInfo.maxTargets,
-                minTargets = firstReq.effectiveMinCount,
+                minTargets = firstInfo.minTargets,
                 targetDescription = firstReq.description,
                 targetRequirements = targetInfos.surfacedRequirements(),
                 manaCostString = costString,
@@ -3522,7 +3541,7 @@ class CastSpellEnumerator(
             )
             context.costCalculator.maxAffordableX(
                 state, context.costCalculator.faceCharacteristics(cardDef, face), playerId, cardId,
-                payable = availableSources - effectiveCost.cmc, xCount = effectiveCost.xCount, // X contributes 0 to CMC
+                payable = availableSources - context.manaSolver.leastManaOwed(state, playerId, effectiveCost), xCount = effectiveCost.xCount,
             )
         } else null
 
@@ -3555,7 +3574,7 @@ class CastSpellEnumerator(
                 validTargets = firstInfo.validTargets,
                 requiresTargets = true,
                 targetCount = firstInfo.maxTargets,
-                minTargets = firstReq.effectiveMinCount,
+                minTargets = firstInfo.minTargets,
                 targetDescription = firstReq.description,
                 targetRequirements = targetInfos.surfacedRequirements(),
                 xConstrainsTargetManaValue = firstInfo.xConstrainsManaValue,

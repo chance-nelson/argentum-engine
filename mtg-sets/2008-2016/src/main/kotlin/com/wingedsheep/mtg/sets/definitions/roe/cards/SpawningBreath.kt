@@ -6,26 +6,25 @@ import com.wingedsheep.sdk.dsl.card
 import com.wingedsheep.sdk.model.Rarity
 
 /**
- * Spawning Breath — Rise of the Eldrazi #164 (canonical / earliest real printing, 2010)
+ * Spawning Breath — Rise of the Eldrazi #164
  * {1}{R} · Instant
  *
- * Spawning Breath deals 1 damage to any target. Create a 0/1 colorless Eldrazi Spawn creature token.
- * It has "Sacrifice this token: Add {C}."
+ * Spawning Breath deals 1 damage to any target. Create a 0/1 colorless Eldrazi Spawn creature
+ * token. It has "Sacrifice this token: Add {C}."
  *
- * Searing Spear's any-target damage plus the predefined Spawn: [Targets.Any] is the engine's
- * "any target" so the burn reaches players and planeswalkers as printed, and the token brings its own
- * mana sac ability.
+ * "Any target" is [Targets.Any]; the Spawn is created as part of the same resolution, so if the
+ * only target is illegal on resolution the whole spell fizzles and no token is made.
  */
 val SpawningBreath = card("Spawning Breath") {
     manaCost = "{1}{R}"
     colorIdentity = "R"
     typeLine = "Instant"
-    oracleText = "Spawning Breath deals 1 damage to any target. Create a 0/1 colorless Eldrazi Spawn " +
-        "creature token. It has \"Sacrifice this token: Add {C}.\""
+    oracleText = "Spawning Breath deals 1 damage to any target. Create a 0/1 colorless Eldrazi Spawn creature " +
+        "token. It has \"Sacrifice this token: Add {C}.\""
 
     spell {
         val t = target(Targets.Any)
-        effect = Effects.DealDamage(1, t) then Effects.CreateEldraziSpawn()
+        effect = Effects.DealDamage(1, t) then Effects.CreateEldraziSpawn(1)
     }
 
     metadata {

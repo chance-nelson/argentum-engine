@@ -737,7 +737,8 @@
                                     "amount": 1
                                 }
                             },
-                            "storeAs": "gathered0"
+                            "storeAs": "gathered0",
+                            "lookAudience": "None"
                         },
                         {
                             "type": "MoveCollection",
@@ -17863,7 +17864,11 @@
                                             "type": "LoseGame",
                                             "target": {
                                                 "type": "PlayerRef",
-                                                "player": "OwnerOfTriggeringEntity"
+                                                "player": {
+                                                    "type": "OwnerOf",
+                                                    "targetDescription": "that creature",
+                                                    "entity": "TriggeringEntity"
+                                                }
                                             }
                                         },
                                         "trigger": {

@@ -139,7 +139,9 @@ enum class SkipDuration {
     /**
      * A one-shot marker consumed by the next instance of the part — "you skip your next draw step"
      * (Elfhame Sanctuary, Fasting), "that player skips their next untap step" (Shisato, Whispering
-     * Hunter; Yosei, the Morning Star). Only [TurnPart.UNTAP_STEP] and [TurnPart.DRAW_STEP] have one.
+     * Hunter; Yosei, the Morning Star), "target opponent skips their next combat phase" (Stonehorn
+     * Dignitary — one combat phase, natural or additional, never every combat of a turn). Every part
+     * but [TurnPart.MAIN_PHASE] has one.
      */
     NEXT,
 
@@ -192,7 +194,7 @@ data class SkipStepOrPhaseEffect(
 
     companion object {
         /** The parts that have a one-shot "skip your next …" marker in the engine. */
-        val NEXT_SUPPORTED: Set<TurnPart> = setOf(TurnPart.UNTAP_STEP, TurnPart.DRAW_STEP)
+        val NEXT_SUPPORTED: Set<TurnPart> = setOf(TurnPart.UNTAP_STEP, TurnPart.DRAW_STEP, TurnPart.COMBAT_PHASE)
     }
 }
 
@@ -257,10 +259,11 @@ data class PlayAdditionalLandsEffect(
 @Serializable
 data class AddCombatPhaseEffect(
     val attackerRestriction: GameObjectFilter? = null,
-    val atBeginningOfThatCombat: Effect? = null
+    val atBeginningOfThatCombat: Effect? = null,
+    val after: ExtraPhaseAnchor = ExtraPhaseAnchor.ThisPhase
 ) : Effect {
     override val description: String = buildString {
-        append("After this phase, there is an additional combat phase")
+        append("${after.description.replaceFirstChar { it.uppercase() }}, there is an additional combat phase")
         if (attackerRestriction != null) {
             append(". Only ${attackerRestriction.description} can attack during that combat phase")
         }
@@ -289,9 +292,57 @@ data class AddCombatPhaseEffect(
  */
 @SerialName("AddMainPhase")
 @Serializable
-data object AddMainPhaseEffect : Effect {
+data class AddMainPhaseEffect(
+    val after: ExtraPhaseAnchor = ExtraPhaseAnchor.ThisPhase
+) : Effect {
     override val description: String =
-        "There is an additional main phase after this phase"
+        "There is an additional main phase ${after.description}"
+}
+
+/**
+ * The point in the turn an extra phase is added after (CR 500.8: "Some effects can add phases to a
+ * turn. They do this by adding the phases directly after the specified phase."). The `after` axis of
+ * [AddCombatPhaseEffect] and [AddMainPhaseEffect].
+ */
+@Serializable
+sealed interface ExtraPhaseAnchor {
+    val description: String
+
+    /**
+     * "After this phase" — directly after the phase in progress when the effect resolves (Relentless
+     * Assault, Aurelia, Aggravated Assault). The default.
+     */
+    @SerialName("ThisPhase")
+    @Serializable
+    data object ThisPhase : ExtraPhaseAnchor {
+        override val description: String get() = "after this phase"
+    }
+
+    /**
+     * "After the [ordinal]th main phase this turn" — World at War: "After the second main phase this
+     * turn, there's an additional combat phase followed by an additional main phase." The phases are
+     * held until that main phase of the turn ends (precombat or postcombat, natural or inserted —
+     * CR 505.1a counts every main phase after the first as postcombat), then inserted directly after
+     * it. If that main phase has already ended when the effect resolves, no phase is added; a turn
+     * that never reaches it adds none either.
+     */
+    @SerialName("MainPhaseOfTurn")
+    @Serializable
+    data class MainPhaseOfTurn(val ordinal: Int) : ExtraPhaseAnchor {
+        init { require(ordinal >= 1) { "ordinal must be at least 1, was $ordinal" } }
+        override val description: String get() = "after the ${ordinalWord(ordinal)} main phase this turn"
+    }
+}
+
+private fun ordinalWord(n: Int): String = when (n) {
+    1 -> "first"; 2 -> "second"; 3 -> "third"; 4 -> "fourth"
+    else -> "$n" + when {
+        n % 100 in 11..13 -> "th"
+        n % 10 == 1 -> "st"
+        n % 10 == 2 -> "nd"
+        n % 10 == 3 -> "rd"
+        else -> "th"
+    }
 }
 
 /**
@@ -1315,20 +1366,28 @@ data class GrantFlashToSpellsEffect(
  * @property target Whose spells gain the protection (default: controller).
  * @property spellFilter Which spell types are protected (defaults to creature spells).
  * @property duration How long the protection lasts (default: end of turn).
+ * @property counteredBy When set, the protection only stops counters from *spells* matching this
+ *   filter — "can't be countered by blue or black spells" (Autumn's Veil). The countering spell is
+ *   judged as it resolves; abilities (from any source) can still counter. Null (the default)
+ *   stops every counter.
  */
 @SerialName("GrantSpellsCantBeCountered")
 @Serializable
 data class GrantSpellsCantBeCounteredEffect(
     val target: EffectTarget = EffectTarget.Controller,
     val spellFilter: GameObjectFilter = GameObjectFilter.Creature,
-    val duration: Duration = Duration.EndOfTurn
+    val duration: Duration = Duration.EndOfTurn,
+    val counteredBy: GameObjectFilter? = null
 ) : Effect {
     override val description: String =
-        "${if (spellFilter == GameObjectFilter.Any) "" else "${spellFilter.description} "}spells ${target.description} cast${if (duration == Duration.Permanent) "" else " ${duration.description}"} can't be countered"
+        "${if (spellFilter == GameObjectFilter.Any) "" else "${spellFilter.description} "}spells ${target.description} cast${if (duration == Duration.Permanent) "" else " ${duration.description}"} can't be countered" +
+            (counteredBy?.let { " by ${it.description} spells" } ?: "")
 
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
         val newFilter = spellFilter.applyTextReplacement(replacer)
-        return if (newFilter !== spellFilter) copy(spellFilter = newFilter) else this
+        val newCounteredBy = counteredBy?.applyTextReplacement(replacer)
+        return if (newFilter !== spellFilter || newCounteredBy !== counteredBy)
+            copy(spellFilter = newFilter, counteredBy = newCounteredBy) else this
     }
 }
 

@@ -764,12 +764,14 @@ internal class PermanentEntry(
         counterEvents: MutableList<GameEvent>
     ): GameState {
         var newState = state
-        if (cardDef != null && !spellComponent.castFaceDown) {
+        if (cardDef != null) {
             val totalManaSpent = spellComponent.manaSpentWhite + spellComponent.manaSpentBlue +
                 spellComponent.manaSpentBlack + spellComponent.manaSpentRed +
                 spellComponent.manaSpentGreen + spellComponent.manaSpentColorless
             val (counterState, events) = applyEntersWithReplacements(
-                newState, spellId, cardDef, controllerId, spellComponent.xValue, totalManaSpent
+                newState, spellId, cardDef, controllerId, spellComponent.xValue, totalManaSpent,
+                grantedReplacements = spellComponent.entryReplacementGrants,
+                faceDown = spellComponent.castFaceDown
             )
             newState = counterState
             counterEvents.addAll(events)
@@ -967,7 +969,9 @@ internal class PermanentEntry(
             return com.wingedsheep.engine.handlers.effects.EnterTappedReplacements
                 .enterTappedAndAttacking(newState, spellId, controllerId)
         }
-        if (cardDef != null && !spellComponent.castFaceDown && !spellComponent.wasSneaked) {
+        // A face-down spell enters as a 2/2 creature (CR 708.2a) and is matched as one: Authority of
+        // the Consuls taps an opponent's morph like any other creature.
+        if (cardDef != null && !spellComponent.wasSneaked) {
             val alreadyTapped = newState.getEntity(spellId)?.has<TappedComponent>() == true
             val entersUntapped = com.wingedsheep.engine.handlers.effects.EnterUntappedReplacements
                 .entersUntapped(newState, spellId, controllerId, predicateEvaluator = conditionEvaluator.predicates)
@@ -1175,21 +1179,27 @@ internal class PermanentEntry(
         cardDef: com.wingedsheep.sdk.model.CardDefinition,
         controllerId: EntityId,
         xValue: Int? = null,
-        totalManaSpent: Int = 0
+        totalManaSpent: Int = 0,
+        grantedReplacements: List<com.wingedsheep.sdk.scripting.ReplacementEffect> = emptyList(),
+        faceDown: Boolean = false
     ): Pair<GameState, List<GameEvent>> {
         var newState = state
         val events = mutableListOf<GameEvent>()
 
-        val (ownState, ownEvents) = EntersWithReplacements.applyFromDefinition(
-            newState, entityId, cardDef, controllerId, xValue, totalManaSpent,
-            predicateEvaluator = conditionEvaluator.predicates
-        )
-        newState = ownState
-        events.addAll(ownEvents)
+        // A face-down permanent has no abilities of its own (CR 708.2a); other permanents' still apply.
+        if (!faceDown) {
+            val (ownState, ownEvents) = EntersWithReplacements.applyFromDefinition(
+                newState, entityId, cardDef, controllerId, xValue, totalManaSpent,
+                predicateEvaluator = conditionEvaluator.predicates,
+                grantedReplacements = grantedReplacements
+            )
+            newState = ownState
+            events.addAll(ownEvents)
 
-        val (sunburstState, sunburstEvents) = applySunburst(newState, entityId, cardDef, controllerId)
-        newState = sunburstState
-        events.addAll(sunburstEvents)
+            val (sunburstState, sunburstEvents) = applySunburst(newState, entityId, cardDef, controllerId)
+            newState = sunburstState
+            events.addAll(sunburstEvents)
+        }
 
         val (globalState, globalEvents) = EntersWithReplacements.applyGlobal(
             newState, entityId, controllerId, cardRegistry,

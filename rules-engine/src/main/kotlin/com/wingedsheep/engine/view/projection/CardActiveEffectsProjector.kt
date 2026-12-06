@@ -6,6 +6,7 @@ import com.wingedsheep.sdk.scripting.MustAttackDefender
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.handlers.effects.DamageUtils
+import com.wingedsheep.engine.mechanics.combat.CombatDamageUtils
 import com.wingedsheep.engine.mechanics.combat.GoadRules
 import com.wingedsheep.engine.mechanics.combat.rules.DefenderBypass
 import com.wingedsheep.engine.mechanics.combat.rules.TappedBlockBypass
@@ -21,6 +22,7 @@ import com.wingedsheep.engine.state.components.combat.*
 import com.wingedsheep.engine.state.components.identity.*
 import com.wingedsheep.engine.state.components.player.*
 import com.wingedsheep.engine.view.ClientCardEffect
+import com.wingedsheep.engine.view.ClientToughnessCombatDamage
 import com.wingedsheep.engine.view.Visibility
 import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.Keyword
@@ -82,6 +84,37 @@ internal class CardActiveEffectsProjector(
         effects += defenderBypassBadges(state, entityId, seenDescriptions)
         effects += tappedBlockBypassBadges(state, entityId)
         return effects
+    }
+
+    /**
+     * The combat damage [entityId] assigns because it uses its toughness rather than its power
+     * (Tapestry Warden's "each creature you control with toughness greater than its power"), and
+     * which permanent makes it — read through [CombatDamageUtils.toughnessDamageSource], the same
+     * rule combat applies, so the readout can't disagree with the damage dealt. `null` when it
+     * assigns by power, or when the substitution doesn't change the number.
+     */
+    fun toughnessCombatDamage(
+        state: GameState,
+        entityId: EntityId,
+        projectedState: ProjectedState,
+    ): ClientToughnessCombatDamage? {
+        if (!projectedState.isCreature(entityId)) return null
+        val source = CombatDamageUtils.toughnessDamageSource(
+            state, projectedState, entityId, cardRegistry, predicateEvaluator
+        ) ?: return null
+        val amount = (projectedState.getToughness(entityId) ?: return null).coerceAtLeast(0)
+        // Compare against what it would deal by power (a power of 0 or less deals nothing; Loot's
+        // absolute-power flag reads a negative power as positive), not the raw power figure.
+        val power = projectedState.getPower(entityId) ?: return null
+        val byPower = CombatDamageUtils.powerForAssignment(projectedState, entityId, power).coerceAtLeast(0)
+        if (amount == byPower) return null
+        // Never name a face-down permanent: its card is hidden information (CR 708.2).
+        val sourceName = source.sourceId?.let { id ->
+            val container = state.getEntity(id)
+            if (container == null || container.has<FaceDownComponent>()) null
+            else projectedState.getName(id) ?: container.get<CardComponent>()?.name
+        }
+        return ClientToughnessCombatDamage(amount = amount, sourceName = sourceName)
     }
 
     /**
@@ -207,10 +240,15 @@ internal class CardActiveEffectsProjector(
         return when (val mod = floating.effect.modification) {
             is SerializableModification.SetCantBlock -> projectedState.cantBlock(entityId) && inGroup()
             is SerializableModification.SetCantAttack -> projectedState.cantAttack(entityId) && inGroup()
+            is SerializableModification.SetCantBeBlocked ->
+                projectedState.hasKeyword(entityId, com.wingedsheep.sdk.core.AbilityFlag.CANT_BE_BLOCKED) && inGroup()
             is SerializableModification.SetAttacksWithoutTapping -> projectedState.attacksWithoutTapping(entityId)
             is SerializableModification.SetMustAttack -> when (mod.defender) {
                 MustAttackDefender.PlayerOtherThanYou -> mod.otherThan in projectedState.mustAttackOtherThan(entityId)
                 MustAttackDefender.APlayer -> projectedState.mustAttackPlayer(entityId)
+                // Projection keeps the ref after the source leaves; only a current object binds.
+                MustAttackDefender.Source -> mod.defenderRef?.let(state::isCurrentObject) == true &&
+                    mod.defenderRef in projectedState.mustAttackDefenders(entityId)
                 else -> projectedState.mustAttack(entityId)
             }
             else -> false
@@ -316,6 +354,7 @@ internal class CardActiveEffectsProjector(
         is SerializableModification.SwitchPowerToughness -> "power and toughness switched"
         is SerializableModification.GrantKeyword -> keywordName(modification.keyword)
         is SerializableModification.RemoveKeyword -> "loses ${keywordName(modification.keyword)}"
+        is SerializableModification.SetCantBeBlocked -> "can't be blocked"
         // A prevent-all shield's temporary badge says what it shields against (Indestructible
         // Aura, Fleeting Flight, Silhouette's targeted-cause form).
         is SerializableModification.PreventAllDamageTo -> when {
@@ -497,7 +536,7 @@ internal class CardActiveEffectsProjector(
         // the attacking player sees whom to send it at before declaring. One id per requirement
         // shape, so two of them on one creature stay two badges.
         is SerializableModification.SetMustAttack -> ClientCardEffect(
-            effectId = "must_attack_group_${modification.otherThan?.value ?: modification.defender.name}",
+            effectId = "must_attack_group_${modification.otherThan?.value ?: modification.defenderRef?.entityId?.value ?: modification.defender.name}",
             name = "Must Attack",
             description = when (modification.defender) {
                 MustAttackDefender.APlayer -> "This creature attacks a player each combat if able"
@@ -505,6 +544,11 @@ internal class CardActiveEffectsProjector(
                     val name = modification.otherThan
                         ?.let { state.getEntity(it)?.get<PlayerComponent>()?.name } ?: "the player who created this requirement"
                     "This creature attacks each combat if able and attacks a player other than $name if able"
+                }
+                MustAttackDefender.Source -> {
+                    val name = modification.defenderRef
+                        ?.let { state.getEntity(it.entityId)?.get<CardComponent>()?.name } ?: "the permanent that created this requirement"
+                    "This creature attacks $name if able"
                 }
                 else -> "This creature attacks each combat if able"
             },

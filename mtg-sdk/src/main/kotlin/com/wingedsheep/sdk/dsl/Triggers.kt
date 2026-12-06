@@ -545,13 +545,15 @@ class ObjectTriggerSubject internal constructor(
      * "one or more [type] counters are removed from" it. [lastRemoved] is "when the last [type]
      * counter is removed" (CR 310.12b and the other countdown mechanics); [byDamagePrevention] is a
      * removal made to prevent damage; [by] is the player who must have removed them ("when **you**
-     * remove the last intervention counter").
+     * remove the last intervention counter"); [perCounter] is "whenever **a** [type] counter is
+     * removed" — once per counter (Protean Hydra), see [CountersRemovedEvent.perCounter].
      */
     fun losesCounters(
         type: CounterType? = null,
         lastRemoved: Boolean = false,
         byDamagePrevention: Boolean = false,
         by: Player? = null,
+        perCounter: Boolean = false,
     ): TriggerSpec = spec(
         CountersRemovedEvent(
             counterType = type,
@@ -559,6 +561,7 @@ class ObjectTriggerSubject internal constructor(
             lastRemoved = lastRemoved,
             byDamagePrevention = byDamagePrevention,
             removedBy = by,
+            perCounter = perCounter,
         )
     )
 
@@ -853,10 +856,22 @@ class BatchTriggerSubject internal constructor(
      * [perSourceController] fires once per player controlling matching creatures that hit you,
      * binding that player as `Player.TriggeringPlayer` — "whenever one or more creatures an
      * opponent controls deal combat damage to you, that opponent …" (Norn's Decree).
+     *
+     * [orPlaneswalkersYouControl] — "… to you or a planeswalker you control": one firing for you
+     * and one for each planeswalker you control dealt combat damage (Vengeful Pharaoh).
      */
-    fun dealCombatDamageToYou(perSourceController: Boolean = false): TriggerSpec {
+    fun dealCombatDamageToYou(
+        perSourceController: Boolean = false,
+        orPlaneswalkersYouControl: Boolean = false,
+    ): TriggerSpec {
         noOther("dealCombatDamageToYou")
-        return spec(OneOrMoreDealCombatDamageToYouEvent(sourceFilter = filter, perSourceController = perSourceController))
+        return spec(
+            OneOrMoreDealCombatDamageToYouEvent(
+                sourceFilter = filter,
+                perSourceController = perSourceController,
+                orPlaneswalkersYouControl = orPlaneswalkersYouControl,
+            )
+        )
     }
 
     /**

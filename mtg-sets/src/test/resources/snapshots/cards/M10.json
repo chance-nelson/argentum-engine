@@ -107,6 +107,67 @@
     ]
 }
 
+// Alluring Siren
+{
+    "name": "Alluring Siren",
+    "manaCost": "{1}{U}",
+    "typeLine": "Creature — Siren",
+    "oracleText": "{T}: Target creature an opponent controls attacks you this turn if able.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 1
+    },
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Alluring Siren:1",
+                "cost": "CostTap",
+                "effect": {
+                    "type": "MarkMustAttack",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "defender": "Controller"
+                },
+                "targetRequirements": [
+                    {
+                        "type": "TargetObject",
+                        "filter": {
+                            "baseFilter": "creature ctrl:opponent"
+                        },
+                        "id": "t0"
+                    }
+                ]
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "43",
+        "rarity": "UNCOMMON",
+        "artist": "Chippy",
+        "flavorText": "\"The ground polluted floats with human gore,\nAnd human carnage taints the dreadful shore\nFly swift the dangerous coast: let every ear\nBe stopp'd against the song! 'tis death to hear!\"\n—Homer, *The Odyssey*, trans. Pope",
+        "imageUri": "https://cards.scryfall.io/normal/front/d/f/df4e1cc3-4e47-4eff-9047-c6d1cc84d635.jpg?1783942395",
+        "rulings": [
+            {
+                "date": "2009-10-01",
+                "text": "After the ability resolves, the targeted creature attacks you only if it's able to do so as that turn's declare attackers step begins. If, at that time, the creature is tapped, is affected by a spell or ability that says it can't attack, or is affected by \"summoning sickness,\" it can't attack. If there's a cost associated with having that creature attack, its controller isn't forced to pay that cost, so the creature doesn't have to attack in that case either."
+            },
+            {
+                "date": "2009-10-01",
+                "text": "If the targeted creature would be able to attack either you or a planeswalker you control, it must attack you, not the planeswalker."
+            },
+            {
+                "date": "2009-10-01",
+                "text": "Activating the ability during your opponent's turn after attackers have been declared will have no effect. The same is true if you activate the ability during your own turn."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
 // Angel's Mercy
 {
     "name": "Angel's Mercy",
@@ -180,6 +241,91 @@
     ]
 }
 
+// Awakener Druid
+{
+    "name": "Awakener Druid",
+    "manaCost": "{2}{G}",
+    "typeLine": "Creature — Human Druid",
+    "oracleText": "When this creature enters, target Forest becomes a 4/5 green Treefolk creature for as long as this creature remains on the battlefield. It's still a land.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 1
+    },
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Awakener Druid:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "to": "Battlefield"
+                },
+                "effect": {
+                    "type": "BecomeCreature",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "power": {
+                        "type": "Fixed",
+                        "amount": 4
+                    },
+                    "toughness": {
+                        "type": "Fixed",
+                        "amount": 5
+                    },
+                    "creatureTypes": [
+                        "Treefolk"
+                    ],
+                    "colors": [
+                        "GREEN"
+                    ],
+                    "duration": {
+                        "type": "WhileSourceOnBattlefield",
+                        "sourceDescription": "Awakener Druid"
+                    }
+                },
+                "targetRequirement": {
+                    "type": "TargetObject",
+                    "filter": {
+                        "baseFilter": "land Forest"
+                    },
+                    "id": "t0"
+                },
+                "descriptionOverride": "When this creature enters, target Forest becomes a 4/5 green Treefolk creature for as long as this creature remains on the battlefield. It's still a land."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "167",
+        "rarity": "UNCOMMON",
+        "artist": "Jason Chan",
+        "flavorText": "The druids of Mazar treat each seedcone with respect for the warrior it will become.",
+        "imageUri": "https://cards.scryfall.io/normal/front/8/2/821bd93c-e25e-4a8d-b4ec-b459ef37f6c8.jpg?1783942366",
+        "rulings": [
+            {
+                "date": "2009-10-01",
+                "text": "Awakener Druid's ability affects a land with the land type Forest, not necessarily a land with the name Forest."
+            },
+            {
+                "date": "2009-10-01",
+                "text": "Awakener Druid's ability is mandatory. When it enters, you must target a Forest (if there is one), even if you don't control that Forest."
+            },
+            {
+                "date": "2009-10-01",
+                "text": "If Awakener Druid leaves the battlefield before its \"enters\" ability resolves, nothing happens to the targeted Forest when that ability resolves. It won't become a creature."
+            },
+            {
+                "date": "2009-10-01",
+                "text": "If the targeted Forest entered this turn, it will be affected by \"summoning sickness\" once it becomes a Treefolk. You won't be able to attack with it or use its activated abilities that have {T} in the cost (including its mana ability)."
+            },
+            {
+                "date": "2009-10-01",
+                "text": "If Awakener Druid and the Treefolk are dealt lethal damage at the same time, both will be destroyed. However, if Awakener Druid leaves the battlefield before the Treefolk is dealt damage, it will immediately revert to being just a land and thus can't be dealt damage."
+            }
+        ]
+    }
+}
+
 // Baneslayer Angel
 {
     "name": "Baneslayer Angel",
@@ -220,6 +366,32 @@
     },
     "colorIdentityOverride": [
         "WHITE"
+    ]
+}
+
+// Berserkers of Blood Ridge
+{
+    "name": "Berserkers of Blood Ridge",
+    "manaCost": "{4}{R}",
+    "typeLine": "Creature — Human Berserker",
+    "oracleText": "This creature attacks each combat if able.",
+    "creatureStats": {
+        "power": 4,
+        "toughness": 4
+    },
+    "script": {
+        "staticAbilities": [
+            "MustAttack"
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "126",
+        "artist": "Karl Kopinski",
+        "flavorText": "They take a blood oath to die in battle. So far none have failed to fulfill the promise.",
+        "imageUri": "https://cards.scryfall.io/normal/front/4/8/485ebe59-0fdb-463f-a6ad-51881cfde3da.jpg"
+    },
+    "colorIdentityOverride": [
+        "RED"
     ]
 }
 
@@ -1593,6 +1765,91 @@
     ]
 }
 
+// Ice Cage
+{
+    "name": "Ice Cage",
+    "manaCost": "{1}{U}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant creature\nEnchanted creature can't attack or block, and its activated abilities can't be activated.\nWhen enchanted creature becomes the target of a spell or ability, destroy this Aura.",
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Ice Cage:1",
+                "trigger": {
+                    "type": "BecomesTargetEvent",
+                    "targetFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "statePredicates": [
+                            "IsAttachedToBySource"
+                        ]
+                    }
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "MoveToZone",
+                    "target": "Self",
+                    "destination": "Graveyard",
+                    "byDestruction": true
+                },
+                "descriptionOverride": "When enchanted creature becomes the target of a spell or ability, destroy this Aura."
+            }
+        ],
+        "staticAbilities": [
+            {
+                "type": "CantAttack",
+                "filter": {
+                    "baseFilter": "permanent",
+                    "scope": "AttachedTo"
+                }
+            },
+            {
+                "type": "CantBlock",
+                "filter": {
+                    "baseFilter": "permanent",
+                    "scope": "AttachedTo"
+                }
+            },
+            {
+                "type": "PreventActivatedAbilities",
+                "filter": {
+                    "cardPredicates": [
+                        "IsPermanent"
+                    ],
+                    "statePredicates": [
+                        "IsAttachedToBySource"
+                    ]
+                }
+            }
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "creature"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "56",
+        "artist": "Mike Bierek",
+        "imageUri": "https://cards.scryfall.io/normal/front/4/d/4d18c4d7-c779-473b-9b41-f22b439bb501.jpg?1783942392",
+        "rulings": [
+            {
+                "date": "2016-06-08",
+                "text": "Activated abilities contain a colon. They're generally written \"[Cost]: [Effect].\" Some keywords are activated abilities and will have colons in their reminder text."
+            },
+            {
+                "date": "2009-10-01",
+                "text": "If the enchanted creature becomes the target of a spell or ability, Ice Cage's ability triggers and is put on the stack on top of that spell or ability. Ice Cage's ability will resolve (causing Ice Cage to be destroyed) first."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
 // Indestructibility
 {
     "name": "Indestructibility",
@@ -1628,6 +1885,37 @@
                 "text": "If an effect would simultaneously destroy Indestructibility and the creature it's enchanting, only Indestructibility is destroyed."
             }
         ]
+    },
+    "colorIdentityOverride": [
+        "WHITE"
+    ]
+}
+
+// Lifelink
+{
+    "name": "Lifelink",
+    "manaCost": "{W}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant creature\nEnchanted creature has lifelink. (Damage dealt by the creature also causes its controller to gain that much life.)",
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "GrantKeyword",
+                "keyword": "LIFELINK"
+            }
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "creature"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "18",
+        "artist": "Terese Nielsen",
+        "flavorText": "The spoils of war are not measured only in gold and silver.",
+        "imageUri": "https://cards.scryfall.io/normal/front/f/0/f0d881c1-24e7-4ce7-8ab1-474cb040ddd7.jpg"
     },
     "colorIdentityOverride": [
         "WHITE"
@@ -1905,6 +2193,35 @@
     ]
 }
 
+// Mind Control
+{
+    "name": "Mind Control",
+    "manaCost": "{3}{U}{U}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant creature\nYou control enchanted creature.",
+    "script": {
+        "staticAbilities": [
+            "ControlEnchantedPermanent"
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "creature"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "63",
+        "rarity": "UNCOMMON",
+        "artist": "Mark Tedin",
+        "flavorText": "\"Why fight the body when you can dominate the mind that rules it?\"\n—Jace Beleren",
+        "imageUri": "https://cards.scryfall.io/normal/front/3/7/37151305-e489-4df1-9b0a-c5e11c77d2f1.jpg?1783942390"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
 // Mold Adder
 {
     "name": "Mold Adder",
@@ -2060,6 +2377,32 @@
     ]
 }
 
+// Palace Guard
+{
+    "name": "Palace Guard",
+    "manaCost": "{2}{W}",
+    "typeLine": "Creature — Human Soldier",
+    "oracleText": "This creature can block any number of creatures.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 4
+    },
+    "script": {
+        "staticAbilities": [
+            "CanBlockAnyNumber"
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "23",
+        "artist": "Volkan Baǵa",
+        "flavorText": "\"I'm not nearly as bothered by being outnumbered as I am by their foul stench.\"",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/c/ccaa60be-f989-4aa8-a3fb-a95143d32131.jpg?1783942399"
+    },
+    "colorIdentityOverride": [
+        "WHITE"
+    ]
+}
+
 // Planar Cleansing
 {
     "name": "Planar Cleansing",
@@ -2135,6 +2478,60 @@
                 "text": "If more than one Prized Unicorn is attacking, creatures that could block must block one Prized Unicorn, but they don't all have to block the same Prized Unicorn."
             }
         ]
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
+// Protean Hydra
+{
+    "name": "Protean Hydra",
+    "manaCost": "{X}{G}",
+    "typeLine": "Creature — Hydra",
+    "oracleText": "This creature enters with X +1/+1 counters on it.\nIf damage would be dealt to this creature, prevent that damage and remove that many +1/+1 counters from it.\nWhenever a +1/+1 counter is removed from this creature, put two +1/+1 counters on it at the beginning of the next end step.",
+    "creatureStats": {
+        "power": 0,
+        "toughness": 0
+    },
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Protean Hydra:1",
+                "trigger": {
+                    "type": "CountersRemovedEvent",
+                    "counterType": "PLUS_ONE_PLUS_ONE",
+                    "perCounter": true
+                },
+                "effect": {
+                    "type": "CreateDelayedTrigger",
+                    "step": "END",
+                    "effect": {
+                        "type": "AddCounters",
+                        "counterType": "PLUS_ONE_PLUS_ONE",
+                        "count": 2,
+                        "target": "Self"
+                    }
+                },
+                "descriptionOverride": "Whenever a +1/+1 counter is removed from this creature, put two +1/+1 counters on it at the beginning of the next end step."
+            }
+        ],
+        "replacementEffects": [
+            {
+                "type": "EntersWithDynamicCounters",
+                "count": "XValue"
+            },
+            {
+                "type": "PreventDamageByRemovingCounter",
+                "removalAmount": "EqualToDamage"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "200",
+        "rarity": "MYTHIC",
+        "artist": "Jim Murray",
+        "imageUri": "https://cards.scryfall.io/normal/front/8/a/8a530d1e-2aff-4684-8f21-743a73f285ff.jpg"
     },
     "colorIdentityOverride": [
         "GREEN"
@@ -2687,6 +3084,30 @@
     },
     "colorIdentityOverride": [
         "WHITE"
+    ]
+}
+
+// Stampeding Rhino
+{
+    "name": "Stampeding Rhino",
+    "manaCost": "{4}{G}",
+    "typeLine": "Creature — Rhino",
+    "oracleText": "Trample (This creature can deal excess combat damage to the player or planeswalker it's attacking.)",
+    "creatureStats": {
+        "power": 4,
+        "toughness": 4
+    },
+    "keywords": [
+        "TRAMPLE"
+    ],
+    "metadata": {
+        "collectorNumber": "204",
+        "artist": "Steven Belledin",
+        "flavorText": "\"Sometimes I wonder if our weapons and armor are a step backward.\"\n—Soron, rhox pikemaster",
+        "imageUri": "https://cards.scryfall.io/normal/front/f/5/f5a33394-d26c-4dcd-948c-e7d370059b11.jpg"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
     ]
 }
 

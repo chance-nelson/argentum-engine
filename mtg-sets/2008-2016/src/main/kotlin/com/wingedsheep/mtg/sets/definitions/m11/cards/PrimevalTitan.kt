@@ -1,11 +1,12 @@
 package com.wingedsheep.mtg.sets.definitions.m11.cards
 
 import com.wingedsheep.sdk.core.Keyword
+import com.wingedsheep.sdk.dsl.Effects
+import com.wingedsheep.sdk.dsl.Filters
 import com.wingedsheep.sdk.dsl.Patterns
 import com.wingedsheep.sdk.dsl.Triggers
 import com.wingedsheep.sdk.dsl.card
 import com.wingedsheep.sdk.model.Rarity
-import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.effects.SearchDestination
 
 /**
@@ -13,21 +14,13 @@ import com.wingedsheep.sdk.scripting.effects.SearchDestination
  * {4}{G}{G}
  * Creature — Giant
  * 6/6
+ *
  * Trample
  * Whenever this creature enters or attacks, you may search your library for up to two land cards,
  * put them onto the battlefield tapped, then shuffle.
  *
- * Its own M11 cycle already ships: Sun Titan is the shape for "enters **or** attacks" (not one
- * trigger event but two triggered abilities sharing one effect, each declared separately), and
- * Titania's Command's second mode is this card's effect clause for word for word, down to
- * `entersTapped = true` and `shuffleAfter = true`. Landcarts and Fetch lands taught the engine
- * that a land put onto the battlefield by an effect enters tapped only when the text says so —
- * here it says so, and the card has no way to put one in untapped at all.
- *
- * What the templating does not say: you may search for one land, or none. "Up to two" is one
- * `choose` with a maximum, not two choices, so an empty library or a hand that wants no more
- * lands costs no interaction and no card. The shuffle follows whether or not you found anything,
- * because the search was made.
+ * - "Enters **or** attacks" is two triggered abilities sharing one effect, as on Grave Titan.
+ * - Any land cards may be found, not just basic ones.
  */
 val PrimevalTitan = card("Primeval Titan") {
     manaCost = "{4}{G}{G}"
@@ -36,38 +29,38 @@ val PrimevalTitan = card("Primeval Titan") {
     power = 6
     toughness = 6
     oracleText = "Trample\n" +
-        "Whenever this creature enters or attacks, you may search your library for up to two land " +
-        "cards, put them onto the battlefield tapped, then shuffle."
+        "Whenever this creature enters or attacks, you may search your library for up to two " +
+        "land cards, put them onto the battlefield tapped, then shuffle."
 
     keywords(Keyword.TRAMPLE)
 
-    val search = "Search your library for up to two land cards, put them onto the battlefield " +
-        "tapped, then shuffle"
+    val searchDescription = "Whenever this creature enters or attacks, you may search your library " +
+        "for up to two land cards, put them onto the battlefield tapped, then shuffle."
 
     triggeredAbility {
         trigger = Triggers.self.enters()
-        effect = Patterns.Library.searchLibrary(
-            filter = GameObjectFilter.Land,
-            count = 2,
-            destination = SearchDestination.BATTLEFIELD,
-            entersTapped = true,
-            shuffleAfter = true,
+        effect = Effects.May(
+            Patterns.Library.searchLibrary(
+                filter = Filters.Land,
+                count = 2,
+                destination = SearchDestination.BATTLEFIELD,
+                entersTapped = true,
+            )
         )
-        optional = true
-        description = "Whenever this creature enters, you may $search."
+        description = searchDescription
     }
 
     triggeredAbility {
         trigger = Triggers.self.attacks()
-        effect = Patterns.Library.searchLibrary(
-            filter = GameObjectFilter.Land,
-            count = 2,
-            destination = SearchDestination.BATTLEFIELD,
-            entersTapped = true,
-            shuffleAfter = true,
+        effect = Effects.May(
+            Patterns.Library.searchLibrary(
+                filter = Filters.Land,
+                count = 2,
+                destination = SearchDestination.BATTLEFIELD,
+                entersTapped = true,
+            )
         )
-        optional = true
-        description = "Whenever this creature attacks, you may $search."
+        description = searchDescription
     }
 
     metadata {
@@ -76,5 +69,6 @@ val PrimevalTitan = card("Primeval Titan") {
         artist = "Aleksi Briclot"
         flavorText = "When nature calls, *run*."
         imageUri = "https://cards.scryfall.io/normal/front/f/e/feee9327-b937-46ba-a2aa-6c015ab6cdd5.jpg?1783941794"
+        ruling("2017-11-17", "You may find any land cards, not just basic land cards.")
     }
 }

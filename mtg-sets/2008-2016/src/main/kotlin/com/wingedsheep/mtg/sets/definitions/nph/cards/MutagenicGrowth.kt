@@ -6,14 +6,11 @@ import com.wingedsheep.sdk.model.Rarity
 import com.wingedsheep.sdk.scripting.filters.unified.TargetFilter
 
 /**
- * Mutagenic Growth — New Phyrexia #116 (canonical / earliest real printing, 2011)
- * {G/P} · Instant
- *
+ * Mutagenic Growth
+ * {G/P}
+ * Instant
+ * ({G/P} can be paid with either {G} or 2 life.)
  * Target creature gets +2/+2 until end of turn.
- *
- * The phyrexis symbol in [manaCost] is parsed by the engine, so the same instant can be paid with
- * {G} or with 2 life; the body is a plain [Effects.ModifyStats] trick. That payment choice is why the
- * card is a legal kill-spell in a podfiler deck and not merely a pump.
  */
 val MutagenicGrowth = card("Mutagenic Growth") {
     manaCost = "{G/P}"

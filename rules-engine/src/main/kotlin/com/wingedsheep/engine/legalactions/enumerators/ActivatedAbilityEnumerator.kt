@@ -14,6 +14,7 @@ import com.wingedsheep.engine.mechanics.cost.SameNameDiscardCost
 import com.wingedsheep.engine.handlers.TargetingSourceType
 import com.wingedsheep.engine.handlers.costs.CostAtomAmounts
 import com.wingedsheep.engine.mechanics.cost.PlayerCounterPayment
+import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.core.ActivateAbility
 import com.wingedsheep.engine.handlers.effects.composite.asConditional
@@ -37,9 +38,14 @@ import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.*
+import com.wingedsheep.sdk.scripting.conditions.Condition
+import com.wingedsheep.sdk.scripting.conditions.EntityMatches
 import com.wingedsheep.sdk.scripting.costs.CostAtom
+import com.wingedsheep.sdk.scripting.predicates.CardPredicate
+import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import com.wingedsheep.sdk.scripting.costs.manaCostOrNull
+import com.wingedsheep.engine.mechanics.cost.ExiledCardManaCostPricing
 import com.wingedsheep.sdk.scripting.effects.*
 
 /**
@@ -238,7 +244,11 @@ class ActivatedAbilityEnumerator(
                 // Cards with an explicit descriptionOverride keep it (we can't safely splice a cost
                 // into custom text).
                 val displayDescription = AbilityCostReduction.describe(ability, effectiveCost, rawCost)
-                val abilityInertReason = inertReason(state, ability.effect, playerId, entityId, context.predicateEvaluator)
+                val abilityInertReason = inertReason(
+                    context,
+                    if (textReplacement != null) ability.effect.applyTextReplacement(textReplacement) else ability.effect,
+                    entityId
+                )
 
                 // Ability payment context — lets the solver consider restricted mana that's
                 // only spendable on this kind of activation (e.g., Steelswarm Operator's mana
@@ -952,6 +962,19 @@ class ActivatedAbilityEnumerator(
                                 else -> {}
                             }
                         }
+                        // "Exile a card … and pay its mana cost" (Back from the Brink): the card
+                        // picked sets the price, so the picker offers only the cards whose cost is
+                        // affordable, and with none the activation is unaffordable.
+                        if (costCanBePaid && exileTargets != null &&
+                            ExiledCardManaCostPricing.pricesByExiledCard(compositeCost)
+                        ) {
+                            exileTargets = ExiledCardManaCostPricing.affordable(
+                                state, playerId, compositeCost, exileTargets, context.manaSolver,
+                                excludeSources = excludeFromMana, spellContext = abilityContext,
+                                precomputedSources = context.availableManaSources,
+                            )
+                            if (exileTargets.size < (exileCost?.count ?: 1)) costCanBePaid = false
+                        }
                         if (!costCanBePaid) costAffordable = false
                     }
                     else -> {}
@@ -1306,7 +1329,7 @@ class ActivatedAbilityEnumerator(
                             validTargets = firstReqInfo.validTargets,
                             requiresTargets = true,
                             targetCount = firstReqInfo.maxTargets,
-                            minTargets = firstReq.effectiveMinCount,
+                            minTargets = firstReqInfo.minTargets,
                             targetDescription = firstReq.description,
                             targetRequirements = targetReqInfos.surfacedRequirements(),
                             xConstrainsTargetManaValue = targetReqInfos.size == 1 && firstReqInfo.xConstrainsManaValue,
@@ -1497,7 +1520,7 @@ class ActivatedAbilityEnumerator(
                         validTargets = firstReqInfo.validTargets,
                         requiresTargets = true,
                         targetCount = firstReqInfo.maxTargets,
-                        minTargets = firstReq.effectiveMinCount,
+                        minTargets = firstReqInfo.minTargets,
                         targetDescription = firstReq.description,
                         targetRequirements = targetReqInfos.surfacedRequirements(),
                         manaCostString = anyPlayerManaCostString,
@@ -1737,23 +1760,42 @@ class ActivatedAbilityEnumerator(
     }
 
     /**
-     * Why activating an ability with [effect] right now would do nothing: its resolution-time
-     * choice has no eligible option. Forcefield's "unblocked creature of your choice" has none
-     * until blockers are declared, so an activation in the declare attackers step only spends
-     * the mana. Null when the activation can matter.
+     * Why activating an ability with [effect] right now would do nothing. Null when it can matter.
+     * - Its resolution-time choice has no eligible option: Forcefield's "unblocked creature of your
+     *   choice" has none until blockers are declared.
+     * - The whole effect is gated on a subtype the source lacks: Figure of Fable's "If this creature
+     *   is a Scout, it becomes ..." before it is one.
      */
-    private fun inertReason(
-        state: com.wingedsheep.engine.state.GameState,
-        effect: Effect,
-        playerId: EntityId,
-        sourceId: EntityId,
-        predicates: PredicateEvaluator
-    ): String? = when (effect) {
+    private fun inertReason(context: EnumerationContext, effect: Effect, sourceId: EntityId): String? = when (effect) {
         is PreventNextDamageLeavingAmountEffect ->
-            if (eligibleLeavingAmountSources(state, effect, playerId, sourceId, predicates).isEmpty()) {
+            if (eligibleLeavingAmountSources(
+                    context.state, effect, context.playerId, sourceId, context.predicateEvaluator
+                ).isEmpty()
+            ) {
                 "No ${effect.eligibleSource.description.lowercase()} to choose yet"
             } else null
-        else -> null
+        else -> effect.asConditional()
+            ?.takeIf { it.otherwise == null }
+            ?.let { missingSourceSubtype(context, it.condition, sourceId) }
+    }
+
+    /**
+     * The "this isn't a Scout" text when [condition] asks only for a subtype of the source and the
+     * source lacks it. Other conditions are left alone on purpose: they may read what the activation
+     * itself changes (its targets, its cost, how often it has resolved), so being false now doesn't
+     * mean the ability does nothing.
+     */
+    private fun missingSourceSubtype(context: EnumerationContext, condition: Condition, sourceId: EntityId): String? {
+        if (condition !is EntityMatches || condition.entity != EffectTarget.Self) return null
+        val filter = condition.filter
+        if (filter.statePredicates.isNotEmpty() || filter.controllerPredicate != null || filter.anyOf.isNotEmpty()) return null
+        if (!filter.cardPredicates.all { it is CardPredicate.HasSubtype || it is CardPredicate.IsCreature }) return null
+        val subtype = filter.cardPredicates.filterIsInstance<CardPredicate.HasSubtype>().singleOrNull()?.subtype?.value
+            ?: return null
+        val effectContext = EffectContext(sourceId = sourceId, controllerId = context.playerId)
+        if (context.conditionEvaluator.evaluate(context.state, condition, effectContext)) return null
+        val article = if (subtype.first().lowercaseChar() in "aeiou") "an" else "a"
+        return "Does nothing right now: this isn't $article $subtype"
     }
 
     private fun effectStacksOnRepeat(effect: Effect): Boolean {

@@ -798,9 +798,7 @@ class DecisionResponder(
                 else -> {
                     val kinds = state.getEntity(id)?.get<CountersComponent>()?.counters
                         ?.filterValues { it > 0 }?.keys.orEmpty()
-                    val polarities = kinds.map { kind ->
-                        if (kind == CounterType.POISON) TargetPolarity.HARMFUL else TargetPolarityAnalyzer.counterPolarity(kind)
-                    }
+                    val polarities = kinds.map(TargetPolarityAnalyzer::counterPolarity)
                     val holder = if (id in state.turnOrder) id else projected.getController(id)
                     if (holder == playerId) polarities.none { it == TargetPolarity.HARMFUL }
                     else holder != null && state.isOpponentTo(holder, playerId) &&
@@ -1055,7 +1053,7 @@ class DecisionResponder(
 
     /** [respondManaSelection]'s decline: an optional payment with no auto-pay solution. */
     private fun declinesPayment(decision: SelectManaSourcesDecision): Boolean =
-        decision.autoPaySuggestion.isEmpty() && decision.canDecline
+        !decision.autoPayable && decision.canDecline
 
     /**
      * Whether saying yes buys nothing but end-of-turn grants on creatures that cannot use them —
@@ -1713,7 +1711,7 @@ class DecisionResponder(
         // autoPay=true would error inside the resumer ("Cannot pay mana cost with
         // auto-pay") and the engine would re-prompt the same decision, freezing the
         // AI in an infinite retry loop.
-        if (decision.autoPaySuggestion.isNotEmpty()) {
+        if (decision.autoPayable) {
             return ManaSourcesSelectedResponse(decision.id, autoPay = true)
         }
 

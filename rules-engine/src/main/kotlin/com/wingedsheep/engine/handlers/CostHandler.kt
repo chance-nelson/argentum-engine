@@ -123,11 +123,17 @@ class CostHandler(
                 (attachedManaCostAtom(state, sourceId)),
                 sourceId, controllerId, manaPool, lifePurpose, abilityContext
             )
-            // Likewise lowered against the source itself; un-lowered only when the source has no
-            // mana cost, which can't be paid (CR 118.6).
+            // Lowered against the chosen card once the payer picks it; until then its price is
+            // unknown, and the choice pause offers only the cards whose cost is affordable.
+            is AbilityCost.ExiledCardManaCost -> true
+            // Lowered against the source itself, like AttachedPermanentManaCost; un-lowered only
+            // when the source has no mana cost, which can't be paid (CR 118.6).
             is AbilityCost.OwnManaCost -> ownManaCostOrNull(state, sourceId)?.let {
                 canPayAtom(state, CostAtom.Mana(it), sourceId, controllerId, manaPool, lifePurpose, abilityContext)
             } ?: false
+            is AbilityCost.OwnManaValue -> canPayAtom(
+                state, CostAtom.Mana(ownManaValueCost(state, sourceId)), sourceId, controllerId, manaPool, lifePurpose, abilityContext
+            )
             is AbilityCost.Atom -> {
                 val atom = cost.atom
                 // "Unattach Toralf's Hammer" in an ability the Hammer grants gates on the *granter's*
@@ -316,9 +322,13 @@ class CostHandler(
             is AbilityCost.AttachedPermanentManaCost -> payAtom(
                 state, attachedManaCostAtom(state, sourceId), sourceId, controllerId, manaPool, choices, abilityContext
             )
+            is AbilityCost.ExiledCardManaCost ->
+                CostPaymentResult.failure("Choose the card to exile before paying its mana cost")
             is AbilityCost.OwnManaCost -> ownManaCostOrNull(state, sourceId)?.let {
                 payAtom(state, CostAtom.Mana(it), sourceId, controllerId, manaPool, choices, abilityContext)
             } ?: CostPaymentResult.failure("It has no mana cost to pay")
+            is AbilityCost.OwnManaValue ->
+                payAtom(state, CostAtom.Mana(ownManaValueCost(state, sourceId)), sourceId, controllerId, manaPool, choices, abilityContext)
             is AbilityCost.Atom -> payAtom(state, cost.atom, sourceId, controllerId, manaPool, choices, abilityContext)
             is AbilityCost.Tap -> {
                 // Route through the tap atom so the "{T}:" cost emits its TappedEvent — every
@@ -2233,3 +2243,11 @@ data class CostPaymentChoices(
  */
 internal fun ownManaCostOrNull(state: GameState, sourceId: EntityId): com.wingedsheep.sdk.core.ManaCost? =
     state.getEntity(sourceId)?.get<CardComponent>()?.manaCost?.takeIf { it.symbols.isNotEmpty() }?.withXAs(0)
+
+/**
+ * [sourceId]'s mana value as generic mana, as [AbilityCost.OwnManaValue] prices it — {0} for an
+ * object with no mana cost (CR 202.3a: its mana value is 0). On the battlefield an {X} counts as 0
+ * (CR 202.3e), which [com.wingedsheep.engine.mechanics.ManaValues] already applies off the stack.
+ */
+internal fun ownManaValueCost(state: GameState, sourceId: EntityId): com.wingedsheep.sdk.core.ManaCost =
+    com.wingedsheep.sdk.core.ManaCost.parse("{${com.wingedsheep.engine.mechanics.ManaValues.of(state, sourceId)}}")

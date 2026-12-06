@@ -534,7 +534,8 @@
         "collectorNumber": "5",
         "rarity": "UNCOMMON",
         "artist": "David Palumbo",
-        "imageUri": "https://cards.scryfall.io/normal/front/3/1/31c404e8-1241-4675-b259-fbbf1dba15c4.jpg?1783942494"
+        "flavorText": "\"This new chaos confounds us. We must fling it into our winds, our storms. These we can control.\"\n—Bezzit Plar, Esper stormcaller",
+        "imageUri": "https://cards.scryfall.io/normal/front/3/1/31c404e8-1241-4675-b259-fbbf1dba15c4.jpg"
     },
     "colorIdentityOverride": [
         "WHITE"

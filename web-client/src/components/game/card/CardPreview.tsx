@@ -14,7 +14,7 @@ import { useCombatFocusBounds } from '../../combat/combatFocusBounds'
 import { useHasHover } from '@/hooks/useHasHover.ts'
 import { usePreferences } from '@/store/preferencesStore'
 import { ManaCost, AbilityText } from '../../ui/ManaSymbols'
-import { buildActionOptions, playCostRange, playLadderOptions } from '@/utils/actionOptions.ts'
+import { buildActionOptions, handCostRange, playLadderOptions } from '@/utils/actionOptions.ts'
 import { parseManaCost, totalManaNeeded } from '@/utils/manaCost.ts'
 import { castOfferFace } from '@/utils/castFace.ts'
 
@@ -86,7 +86,7 @@ export function CardPreview() {
   // options differ". Only for cards in hand, where a price is something the player can act on.
   const manaCostInfo = useMemo(() => {
     if (!isInHand || !card?.manaCost) return null
-    const range = playCostRange(actionOptions)
+    const range = handCostRange(card, actionOptions)
     if (!range) return { cost: card.manaCost, floor: null, isReduced: false, isIncreased: false }
     // Tint judged on the cheapest way to play it — see the matching note in GameCard.
     const printedMana = totalManaNeeded(parseManaCost(card.manaCost))
@@ -425,6 +425,26 @@ export function CardPreview() {
               <span style={styles.cardPreviewKeywordName}>{AbilityFlagDisplayNames[flag] ?? flag}</span>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Combat damage by toughness (Tapestry Warden, Doran): the board chip shows the number,
+          this says where it comes from. Power is deliberately left alone — nothing but combat
+          damage assignment uses the toughness. */}
+      {card.toughnessCombatDamage && card.power !== null && (
+        <div style={styles.cardPreviewEffects}>
+          <div style={{ ...styles.cardPreviewEffect, borderLeft: '3px solid #ffb27a', paddingLeft: 6 }}>
+            <span style={{ ...styles.cardPreviewEffectName, color: '#ffb27a' }}>
+              Deals {card.toughnessCombatDamage.amount} combat damage
+            </span>
+            <span style={styles.cardPreviewEffectText}>
+              Assigns combat damage equal to its toughness ({card.toughnessCombatDamage.amount}) rather
+              than its power ({card.power})
+              {card.toughnessCombatDamage.sourceName && card.toughnessCombatDamage.sourceName !== card.name
+                ? ` — ${card.toughnessCombatDamage.sourceName}`
+                : ''}.
+            </span>
+          </div>
         </div>
       )}
 

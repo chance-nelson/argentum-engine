@@ -32,6 +32,8 @@ import com.wingedsheep.sdk.scripting.effects.ConniveEffect
 import com.wingedsheep.sdk.scripting.effects.LearnEffect
 import com.wingedsheep.sdk.scripting.effects.Effect
 import com.wingedsheep.sdk.scripting.effects.ForEachEffect
+import com.wingedsheep.sdk.scripting.effects.SecretChoice
+import com.wingedsheep.sdk.scripting.effects.SecretChoiceEffect
 import com.wingedsheep.sdk.scripting.effects.IterationSpace
 import com.wingedsheep.sdk.scripting.effects.GatedEffect
 import com.wingedsheep.sdk.scripting.effects.MoveToZoneEffect
@@ -307,6 +309,7 @@ object EffectWalker {
      * Events whose captured set the stand-in can't name are left as they were.
      */
     fun readableEffect(trigger: TriggeredAbility): Effect {
+        diedObjectReturn(trigger)?.let { return it }
         val standIn = capturedStandIn(trigger.trigger) ?: return trigger.effect
         if (leaves(trigger.effect).none(::readsCaptured)) return trigger.effect
         return CompositeEffect(
@@ -314,6 +317,21 @@ object EffectWalker {
             // The stand-in is the readers' spelling, not the card's: describe what the card says.
             descriptionOverride = trigger.effect.description,
         )
+    }
+
+    /**
+     * "When enchanted land dies, return that card to its owner's hand" (the Zendikons), "when this
+     * creature dies, return it to its owner's hand": a dies trigger's triggering object is already a
+     * card in the graveyard when the move resolves, so the move is a regrowth of it, not a bounce of
+     * a permanent. Spelled with its graveyard origin, the readers see [IntentTag.RECURSION] where
+     * the bare move ([MoveToZoneEffect] of [EffectTarget.TriggeringEntity]) read as removal.
+     */
+    private fun diedObjectReturn(trigger: TriggeredAbility): Effect? {
+        val dies = trigger.trigger as? EventPattern.ZoneChangeEvent ?: return null
+        if (dies.from != Zone.BATTLEFIELD || dies.to != Zone.GRAVEYARD) return null
+        val move = trigger.effect as? MoveToZoneEffect ?: return null
+        if (move.target != EffectTarget.TriggeringEntity || move.fromZone != null) return null
+        return move.copy(fromZone = Zone.GRAVEYARD)
     }
 
     /** What [pattern]'s captured collection holds, as a gather source; null when it can't say. */
@@ -368,7 +386,9 @@ object EffectWalker {
      * do-while ([RepeatWhileEffect], Ad Nauseam's "you may repeat this process"): whether it goes
      * round again is the loop's condition, what each round does is the card's payoff.
      * A coin flip ([FlipCoinEffect], Volatile Rig, Skittish Valesk) opens onto both its won and
-     * lost branches the same way: the coin only picks which one happens.
+     * lost branches the same way: the coin only picks which one happens. So does a secret number
+     * choice read in its own context ([SecretChoice.Number]'s matched and unmatched branches,
+     * Expert-Level Safe).
      *
      * The static readers that ask what a card is *for* ([CardIntentAnalyzer], [TargetPolarityAnalyzer])
      * read this walk. [leaves] keeps stopping at the gate, because widening it would move the rater's
@@ -384,12 +404,21 @@ object EffectWalker {
             leaf is RepeatDynamicTimesEffect -> payoffLeaves(leaf.body)
             leaf is RepeatWhileEffect -> payoffLeaves(leaf.body)
             leaf is FlipCoinEffect -> listOfNotNull(leaf.wonEffect, leaf.lostEffect).flatMap { payoffLeaves(it) }
+            leaf is SecretChoiceEffect && secretBranches(leaf).isNotEmpty() ->
+                secretBranches(leaf).flatMap { payoffLeaves(it) }
             leaf is ChooseActionEffect && choosesOwnBranch(leaf) ->
                 leaf.choices.flatMap { payoffLeaves(it.effect) }
             leaf !is GatedEffect || leaf.decisionMaker != null -> listOf(leaf)
             else -> listOfNotNull(leaf.then, leaf.otherwise).flatMap { payoffLeaves(it) }
         }
     }
+
+    /** The branches a secret number choice runs once for its controller, and what follows them. */
+    private fun secretBranches(choice: SecretChoiceEffect): List<Effect> =
+        (choice.choice as? SecretChoice.Number)?.let {
+            if (it.highestEffect != null || it.lowestEffect != null || it.tiedEffect != null) return emptyList()
+            listOfNotNull(it.matchedEffect, it.unmatchedEffect)
+        }.orEmpty().let { branches -> if (branches.isEmpty()) branches else branches + listOfNotNull(choice.then) }
 
     /**
      * [leaves] plus what every delayed trigger among them does when it fires, recursively — for a

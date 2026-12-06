@@ -8,14 +8,10 @@ import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.filters.unified.TargetFilter
 
 /**
- * Celestial Purge — Alara Reborn #5 (canonical / earliest real printing, 2009)
- * {1}{W} · Instant
- *
+ * Celestial Purge
+ * {1}{W}
+ * Instant
  * Exile target black or red permanent.
- *
- * [withAnyColor] is an OR over colors, which is the printed test — a black-and-red permanent such as a
- * Grixis creature passes on either half. Exile rather than destroy keeps it out of reach of regeneration
- * and destroy-shields.
  */
 val CelestialPurge = card("Celestial Purge") {
     manaCost = "{1}{W}"
@@ -24,14 +20,15 @@ val CelestialPurge = card("Celestial Purge") {
     oracleText = "Exile target black or red permanent."
 
     spell {
-        val t = target(TargetFilter(GameObjectFilter.Permanent.withAnyColor(Color.BLACK, Color.RED)))
-        effect = Effects.Exile(t)
+        val target = target(TargetFilter(GameObjectFilter.Permanent.withAnyColor(Color.BLACK, Color.RED)))
+        effect = Effects.Exile(target)
     }
 
     metadata {
         rarity = Rarity.UNCOMMON
         collectorNumber = "5"
         artist = "David Palumbo"
-        imageUri = "https://cards.scryfall.io/normal/front/3/1/31c404e8-1241-4675-b259-fbbf1dba15c4.jpg?1783942494"
+        flavorText = "\"This new chaos confounds us. We must fling it into our winds, our storms. These we can control.\"\n—Bezzit Plar, Esper stormcaller"
+        imageUri = "https://cards.scryfall.io/normal/front/3/1/31c404e8-1241-4675-b259-fbbf1dba15c4.jpg"
     }
 }

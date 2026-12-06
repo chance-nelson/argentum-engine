@@ -273,7 +273,8 @@ class GatherCardsExecutor(
             }
 
             is CardSource.AttachedTo -> {
-                // Permanents attached to the resolved host that match the filter (projected).
+                // Permanents attached to the resolved host — a permanent or a player — that match the
+                // filter (projected).
                 // Intersect the host's live attachments with the projected filter matches so
                 // type/control-changing effects are respected (e.g. "Equipment attached to that
                 // creature"). Empty when the host left play or has no matching attachments.
@@ -298,7 +299,11 @@ class GatherCardsExecutor(
                     lastKnownAttachmentsInZone(state, source, context)
                 } else {
                     val hostId = context.resolveTarget(source.host, state)
-                    val attachedIds = if (hostId != null && hostId in state.getBattlefield()) {
+                    // A player host ("all Curses attached to you", Witchbane Orb) carries its Auras on
+                    // the same AttachmentsComponent a permanent does (players are entities too).
+                    val attachedIds = if (hostId != null &&
+                        (hostId in state.getBattlefield() || hostId in state.turnOrder)
+                    ) {
                         state.getEntity(hostId)?.get<AttachmentsComponent>()?.attachedIds ?: emptyList()
                     } else if (source.host == com.wingedsheep.sdk.scripting.targets.EffectTarget.TriggeringEntity) {
                         context.triggerContext?.lastKnownAttachmentIds ?: emptyList()
@@ -556,7 +561,8 @@ class GatherCardsExecutor(
         val revealAudience: Set<EntityId> = when {
             effect.revealed -> state.turnOrder.toSet()
             isLibrarySource(effect.source) -> when (effect.lookAudience) {
-                LookAudience.Controller -> setOf(context.controllerId)
+                // A search is looked through by whoever searches ("target player searches their library").
+                LookAudience.Controller -> setOf(searcher ?: context.controllerId)
                 LookAudience.Opponent -> state.getOpponents(context.controllerId).toSet()
                 LookAudience.None -> emptySet()
             }
@@ -566,6 +572,15 @@ class GatherCardsExecutor(
             LibraryRevealUtils.markRevealed(state, cards, revealAudience)
         } else {
             state
+        }
+
+        // Remember who this pipeline told to look at which cards: exiling one face down leaves that
+        // player able to look at it (CR 406.3). A public reveal is not a look.
+        val lookedAtCollections = if (effect.revealed || cards.isEmpty()) emptyMap() else {
+            revealAudience.associate { playerId ->
+                val key = com.wingedsheep.engine.handlers.PipelineState.lookedAtKey(playerId)
+                key to (context.pipeline.storedCollections[key].orEmpty() + cards).distinct()
+            }
         }
 
         // A search marks itself with its searcher, so the pick that follows can say it is one (a
@@ -592,7 +607,7 @@ class GatherCardsExecutor(
             collections + com.wingedsheep.engine.handlers.effects.EffectDiscardDestinations.clearUnknown(context, effect.storeAs)
         }
         val hiddenMarks = HiddenPools.marks(listOf(effect.storeAs), poolDeciders, context.pipeline.storedCollections)
-        return EffectResult.success(newState, events).copy(updatedCollections = updatedCollections + hiddenMarks + searcherCollection + searchControlCollections)
+        return EffectResult.success(newState, events).copy(updatedCollections = updatedCollections + hiddenMarks + searcherCollection + searchControlCollections + lookedAtCollections)
     }
 
 

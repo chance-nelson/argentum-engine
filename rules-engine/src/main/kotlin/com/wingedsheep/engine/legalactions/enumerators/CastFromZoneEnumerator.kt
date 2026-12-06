@@ -150,12 +150,33 @@ class CastFromZoneEnumerator(
                 FlashbackGrants.effectiveFlashback(state, action.cardId, cardDef, playerId, context.cardRegistry, context.predicateEvaluator)
                     ?.minimumXValue ?: 0
             } else offer.minX
+            // "Spend only mana produced by <sources> to cast this spell" (Myr Superion): re-judge the
+            // offer's mana inside the restricted view the handler pays in, so a cast from another
+            // zone isn't offered on mana it can't spend.
+            val restrictedView = cardDef?.script?.castManaSources
+                ?.takeIf { !action.useWithoutPayingManaCost }
+                ?.let { sources ->
+                    com.wingedsheep.engine.mechanics.mana.ManaSourceRestrictedPayment.open(
+                        state, playerId, sources,
+                        com.wingedsheep.engine.handlers.EffectContext(sourceId = action.cardId, controllerId = playerId),
+                        context.predicateEvaluator,
+                    ).state
+                }
+            val restrictedCost = offer.manaCostString?.let { com.wingedsheep.sdk.core.ManaCost.parse(it) }
+                ?.takeIf { restrictedView != null && !it.isEmpty() }
+            val sourceRestrictedAffordable = restrictedCost == null ||
+                context.manaSolver.canPay(restrictedView!!, playerId, restrictedCost, precomputedSources = context.availableManaSources)
+            val restrictedPreview = if (restrictedCost == null || offer.autoTapPreview == null) offer.autoTapPreview
+                else context.manaSolver.solve(restrictedView!!, playerId, restrictedCost, precomputedSources = context.availableManaSources)
+                    ?.sources?.map { it.entityId }
             offer.copy(
-                affordable = offer.affordable && PlayerCounterPayment.canAffordSpell(state, playerId, owed, action.cardId) &&
+                affordable = offer.affordable && sourceRestrictedAffordable &&
+                    PlayerCounterPayment.canAffordSpell(state, playerId, owed, action.cardId) &&
                     (!hasXCost || (maxAffordableX ?: 0) >= minX),
                 hasXCost = hasXCost,
                 maxAffordableX = maxAffordableX,
                 minX = minX,
+                autoTapPreview = restrictedPreview,
             )
         }
     }
@@ -220,7 +241,7 @@ class CastFromZoneEnumerator(
                     state, playerId, precomputedSources = cachedSources,
                 )
                 context.costCalculator.maxAffordableX(
-                    state, cardDef, playerId, cardId, payable = availableSources - effectiveCost.cmc,
+                    state, cardDef, playerId, cardId, payable = availableSources - context.manaSolver.leastManaOwed(state, playerId, effectiveCost),
                     xCount = effectiveCost.xCount, fromZone = Zone.COMMAND,
                 )
             } else null
@@ -243,7 +264,7 @@ class CastFromZoneEnumerator(
                             validTargets = firstInfo.validTargets,
                             requiresTargets = true,
                             targetCount = firstInfo.maxTargets,
-                            minTargets = firstReq.effectiveMinCount,
+                            minTargets = firstInfo.minTargets,
                             targetDescription = firstReq.description,
                             targetRequirements = targetInfos.surfacedRequirements(),
                             xConstrainsTargetManaValue = firstInfo.xConstrainsManaValue,
@@ -459,7 +480,7 @@ class CastFromZoneEnumerator(
                             validTargets = firstInfo.validTargets,
                             requiresTargets = true,
                             targetCount = firstInfo.maxTargets,
-                            minTargets = firstReq.effectiveMinCount,
+                            minTargets = firstInfo.minTargets,
                             targetDescription = firstReq.description,
                             targetRequirements = targetInfos.surfacedRequirements(),
                             xConstrainsTargetManaValue = firstInfo.xConstrainsManaValue,
@@ -482,7 +503,7 @@ class CastFromZoneEnumerator(
                         val hasXCost = topEffectiveCost.hasX
                         val maxAffordableX: Int? = if (hasXCost) {
                             val availableSources = context.manaSolver.getAvailableManaCount(state, playerId, precomputedSources = cachedSources)
-                            val payable = availableSources - topEffectiveCost.cmc
+                            val payable = availableSources - context.manaSolver.leastManaOwed(state, playerId, topEffectiveCost)
                             // An alternative cost replaces the printed one the X-aware pricing reads.
                             if (topCardDef == null || topAltCost != null) {
                                 (payable / topEffectiveCost.xCount.coerceAtLeast(1)).coerceAtLeast(0)
@@ -772,7 +793,7 @@ class CastFromZoneEnumerator(
                         val hasXCost = !playForFree && effectiveCost.hasX
                         val maxAffordableX: Int? = if (hasXCost) {
                             val availableSources = context.manaSolver.getAvailableManaCount(state, playerId, precomputedSources = context.availableManaSources)
-                            val payable = availableSources - effectiveCost.cmc  // X contributes 0 to CMC
+                            val payable = availableSources - context.manaSolver.leastManaOwed(state, playerId, effectiveCost)
                             if (castDef == null || runtimeFixedAltCost != null) {
                                 (payable / effectiveCost.xCount.coerceAtLeast(1)).coerceAtLeast(0)
                             } else context.costCalculator.maxAffordableX(
@@ -839,7 +860,7 @@ class CastFromZoneEnumerator(
                                             validTargets = firstInfo.validTargets,
                                             requiresTargets = true,
                                             targetCount = firstInfo.maxTargets,
-                                            minTargets = firstReq.effectiveMinCount,
+                                            minTargets = firstInfo.minTargets,
                                             targetDescription = firstReq.description,
                                             targetRequirements = targetInfos.surfacedRequirements(),
                                             xConstrainsTargetManaValue = firstInfo.xConstrainsManaValue,
@@ -867,7 +888,7 @@ class CastFromZoneEnumerator(
                                                 validTargets = firstInfo.validTargets,
                                                 requiresTargets = true,
                                                 targetCount = firstInfo.maxTargets,
-                                                minTargets = firstReq.effectiveMinCount,
+                                                minTargets = firstInfo.minTargets,
                                                 targetDescription = firstReq.description,
                                                 targetRequirements = targetInfos.surfacedRequirements(),
                                                 manaCostString = costString,
@@ -962,7 +983,7 @@ class CastFromZoneEnumerator(
                                             validTargets = firstInfo.validTargets,
                                             requiresTargets = true,
                                             targetCount = firstInfo.maxTargets,
-                                            minTargets = firstReq.effectiveMinCount,
+                                            minTargets = firstInfo.minTargets,
                                             targetDescription = firstReq.description,
                                             targetRequirements = freeTargetInfos.surfacedRequirements(),
                                             manaCostString = freeCostString(freeFromExileCost),
@@ -1170,7 +1191,7 @@ class CastFromZoneEnumerator(
                                         validTargets = firstInfo.validTargets,
                                         requiresTargets = true,
                                         targetCount = firstInfo.maxTargets,
-                                        minTargets = firstReq.effectiveMinCount,
+                                        minTargets = firstInfo.minTargets,
                                         targetDescription = firstReq.description,
                                         targetRequirements = targetInfos.surfacedRequirements(),
                                         xConstrainsTargetManaValue = firstInfo.xConstrainsManaValue,
@@ -1295,10 +1316,11 @@ class CastFromZoneEnumerator(
                     }
                 ) continue
 
-                // Additional cost bundled with the permission (e.g. Alien Symbiosis: "by
-                // discarding a card in addition to paying its other costs").
+                // The card's own printed additional costs (Skaab Ruinator's "exile three creature
+                // cards from your graveyard") plus any cost bundled with the permission (Alien
+                // Symbiosis: "by discarding a card in addition to paying its other costs").
                 val (zoneAdditionalCostInfo, canPayZoneAdditionalCost) = presentOwedCosts(
-                    context, cardId, listOfNotNull(zoneCastAbility.additionalCost)
+                    context, cardId, cardDef.script.additionalCosts + listOfNotNull(zoneCastAbility.additionalCost)
                 )
 
                 val sourceZoneName = zone.name
@@ -1358,7 +1380,7 @@ class CastFromZoneEnumerator(
                                         validTargets = firstInfo.validTargets,
                                         requiresTargets = true,
                                         targetCount = firstInfo.maxTargets,
-                                        minTargets = firstReq.effectiveMinCount,
+                                        minTargets = firstInfo.minTargets,
                                         targetDescription = firstReq.description,
                                         targetRequirements = targetInfos.surfacedRequirements(),
                                         xConstrainsTargetManaValue = firstInfo.xConstrainsManaValue,
@@ -1484,7 +1506,7 @@ class CastFromZoneEnumerator(
                                     validTargets = firstInfo.validTargets,
                                     requiresTargets = true,
                                     targetCount = firstInfo.maxTargets,
-                                    minTargets = firstReq.effectiveMinCount,
+                                    minTargets = firstInfo.minTargets,
                                     targetDescription = firstReq.description,
                                     targetRequirements = targetInfos.surfacedRequirements(),
                                     manaCostString = costString,
@@ -1626,7 +1648,7 @@ class CastFromZoneEnumerator(
             val maxAffordableX: Int? = if (hasXCost) context.costCalculator.maxAffordableX(
                 state, cardDef, playerId, cardId,
                 payable = context.manaSolver.getAvailableManaCount(state, playerId,
-                    precomputedSources = context.availableManaSources) - effectiveCost.cmc,
+                    precomputedSources = context.availableManaSources) - context.manaSolver.leastManaOwed(state, playerId, effectiveCost),
                 xCount = effectiveCost.xCount, fromZone = Zone.GRAVEYARD
             ) else null
 
@@ -1679,7 +1701,7 @@ class CastFromZoneEnumerator(
                             validTargets = firstInfo.validTargets,
                             requiresTargets = true,
                             targetCount = firstInfo.maxTargets,
-                            minTargets = firstReq.effectiveMinCount,
+                            minTargets = firstInfo.minTargets,
                             targetDescription = firstReq.description,
                             targetRequirements = targetInfos.surfacedRequirements(),
                             manaCostString = costString,
@@ -1751,7 +1773,7 @@ class CastFromZoneEnumerator(
                 val maxX = if (mana.hasX) context.costCalculator.maxAffordableX(
                     state, definition, playerId, cardId,
                     payable = context.manaSolver.getAvailableManaCount(state, playerId,
-                        precomputedSources = context.availableManaSources) - mana.cmc,
+                        precomputedSources = context.availableManaSources) - context.manaSolver.leastManaOwed(state, playerId, mana),
                     xCount = mana.xCount, fromZone = Zone.GRAVEYARD
                 ) else null
                 result.add(LegalAction(
@@ -1763,7 +1785,7 @@ class CastFromZoneEnumerator(
                     validTargets = targets.firstOrNull()?.validTargets,
                     requiresTargets = requirements.isNotEmpty(),
                     targetCount = targets.firstOrNull()?.maxTargets ?: 1,
-                    minTargets = requirements.firstOrNull()?.effectiveMinCount ?: 1,
+                    minTargets = targets.firstOrNull()?.minTargets ?: requirements.firstOrNull()?.effectiveMinCount ?: 1,
                     targetDescription = requirements.firstOrNull()?.description,
                     targetRequirements = targets.surfacedRequirements(),
                     manaCostString = mana.toString(), manaCostByTargetCount = pricing.byCountStrings(),
@@ -1893,7 +1915,7 @@ class CastFromZoneEnumerator(
                             validTargets = firstInfo.validTargets,
                             requiresTargets = true,
                             targetCount = firstInfo.maxTargets,
-                            minTargets = firstReq.effectiveMinCount,
+                            minTargets = firstInfo.minTargets,
                             targetDescription = firstReq.description,
                             targetRequirements = targetInfos.surfacedRequirements(),
                             manaCostString = costString,
@@ -2020,7 +2042,7 @@ class CastFromZoneEnumerator(
                             validTargets = firstInfo.validTargets,
                             requiresTargets = true,
                             targetCount = firstInfo.maxTargets,
-                            minTargets = firstReq.effectiveMinCount,
+                            minTargets = firstInfo.minTargets,
                             targetDescription = firstReq.description,
                             targetRequirements = targetInfos.surfacedRequirements(),
                             autoTapPreview = autoTapPreview,
@@ -2158,7 +2180,7 @@ class CastFromZoneEnumerator(
                         validTargets = firstInfo.validTargets,
                         requiresTargets = true,
                         targetCount = firstInfo.maxTargets,
-                        minTargets = firstReq.effectiveMinCount,
+                        minTargets = firstInfo.minTargets,
                         targetDescription = firstReq.description,
                         targetRequirements = targetInfos.surfacedRequirements(),
                         manaCostString = costString,
@@ -2295,7 +2317,7 @@ class CastFromZoneEnumerator(
                             validTargets = firstInfo.validTargets,
                             requiresTargets = true,
                             targetCount = firstInfo.maxTargets,
-                            minTargets = firstReq.effectiveMinCount,
+                            minTargets = firstInfo.minTargets,
                             targetDescription = firstReq.description,
                             targetRequirements = targetInfos.surfacedRequirements(),
                             manaCostString = costString,
@@ -2462,7 +2484,7 @@ class CastFromZoneEnumerator(
                 val availableSources = context.manaSolver.getAvailableManaCount(
                     state, playerId, precomputedSources = context.availableManaSources
                 )
-                val fixedCost = effectiveCost.cmc  // X contributes 0 to CMC
+                val fixedCost = context.manaSolver.leastManaOwed(state, playerId, effectiveCost)
                 val xSymbolCount = effectiveCost.xCount.coerceAtLeast(1)
                 ((availableSources - fixedCost) / xSymbolCount).coerceAtLeast(0)
             } else null
@@ -2491,7 +2513,7 @@ class CastFromZoneEnumerator(
                             validTargets = firstInfo.validTargets,
                             requiresTargets = true,
                             targetCount = firstInfo.maxTargets,
-                            minTargets = firstReq.effectiveMinCount,
+                            minTargets = firstInfo.minTargets,
                             targetDescription = firstReq.description,
                             targetRequirements = targetInfos.surfacedRequirements(),
                             manaCostString = costString,
@@ -2715,7 +2737,7 @@ class CastFromZoneEnumerator(
             val availableSources = context.manaSolver.getAvailableManaCount(
                 state, playerId, precomputedSources = context.availableManaSources
             )
-            val fixedCost = effectiveCost.cmc  // X contributes 0 to CMC
+            val fixedCost = context.manaSolver.leastManaOwed(state, playerId, effectiveCost)
             val xSymbolCount = effectiveCost.xCount.coerceAtLeast(1)
             ((availableSources - fixedCost) / xSymbolCount).coerceAtLeast(0)
         } else null
@@ -2744,7 +2766,7 @@ class CastFromZoneEnumerator(
                         validTargets = firstInfo.validTargets,
                         requiresTargets = true,
                         targetCount = firstInfo.maxTargets,
-                        minTargets = firstReq.effectiveMinCount,
+                        minTargets = firstInfo.minTargets,
                         targetDescription = firstReq.description,
                         targetRequirements = targetInfos.surfacedRequirements(),
                         manaCostString = costString,
@@ -2867,7 +2889,7 @@ class CastFromZoneEnumerator(
                                 validTargets = firstInfo.validTargets,
                                 requiresTargets = true,
                                 targetCount = firstInfo.maxTargets,
-                                minTargets = firstReq.effectiveMinCount,
+                                minTargets = firstInfo.minTargets,
                                 targetDescription = firstReq.description,
                                 targetRequirements = targetInfos.surfacedRequirements(),
                                 manaCostString = costString,
@@ -3117,7 +3139,7 @@ class CastFromZoneEnumerator(
                                 validTargets = firstInfo.validTargets,
                                 requiresTargets = true,
                                 targetCount = firstInfo.maxTargets,
-                                minTargets = firstReq.effectiveMinCount,
+                                minTargets = firstInfo.minTargets,
                                 targetDescription = firstReq.description,
                                 targetRequirements = targetInfos.surfacedRequirements(),
                                 manaCostString = costString,
@@ -3262,7 +3284,7 @@ class CastFromZoneEnumerator(
                         val availableSources = context.manaSolver.getAvailableManaCount(state, playerId, precomputedSources = context.availableManaSources, spellContext = kickedSpellContext)
                         context.costCalculator.maxAffordableX(
                             state, cardDef, playerId, cardId,
-                            payable = availableSources - kickedCost.cmc, xCount = kickedCost.xCount,
+                            payable = availableSources - context.manaSolver.leastManaOwed(state, playerId, kickedCost), xCount = kickedCost.xCount,
                             fromZone = sourceZone?.let { zone -> Zone.entries.firstOrNull { it.name == zone } },
                         )
                     } else null
@@ -3362,7 +3384,8 @@ class CastFromZoneEnumerator(
                     val kickerMinDamagePerTarget = if (kickerDividedDamage != null) 1 else null
 
                     if (targetReqs.isNotEmpty()) {
-                        val targetReqInfos = context.targetUtils.buildTargetInfos(state, playerId, targetReqs, sourceId = cardId, targetingSourceType = TargetingSourceType.SPELL)
+                        val targetReqInfos = context.targetUtils.buildTargetInfos(state, playerId, targetReqs, sourceId = cardId, targetingSourceType = TargetingSourceType.SPELL,
+                            declaredCostSlot = declaredSlot, declaredCostTimes = times)
                         val allRequirementsSatisfied = context.targetUtils.allRequirementsSatisfied(targetReqInfos)
                         if (allRequirementsSatisfied) {
                             val firstReq = targetReqs.first()
@@ -3399,7 +3422,7 @@ class CastFromZoneEnumerator(
                                     validTargets = firstReqInfo.validTargets,
                                     requiresTargets = true,
                                     targetCount = firstReqInfo.maxTargets,
-                                    minTargets = firstReq.effectiveMinCount,
+                                    minTargets = firstReqInfo.minTargets,
                                     targetDescription = firstReq.description,
                                     targetRequirements = targetReqInfos.surfacedRequirements(),
                                     affordable = canAffordKicked && (!kickedHasXCost || (kickedMaxAffordableX ?: 0) >= kickedMinX),

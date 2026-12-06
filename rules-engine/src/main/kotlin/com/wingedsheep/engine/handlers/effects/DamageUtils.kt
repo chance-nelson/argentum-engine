@@ -1,5 +1,7 @@
 package com.wingedsheep.engine.handlers.effects
 
+import com.wingedsheep.engine.state.components.battlefield.GrantsDamageToYouAsThoughInfectComponent
+import com.wingedsheep.engine.mechanics.ControllerGrants
 import com.wingedsheep.engine.mechanics.targeting.TypeQualityProtection
 import com.wingedsheep.engine.mechanics.FaceUpInstead
 import com.wingedsheep.engine.mechanics.targeting.ColorProtection
@@ -252,7 +254,9 @@ object DamageUtils {
         isCombatDamage: Boolean = false,
         excessToController: Boolean = false,
         damageSourceRef: com.wingedsheep.engine.state.ObjectRef? = sourceId?.let(state::objectRef),
-        sourceSnapshot: EntitySnapshot? = null
+        sourceSnapshot: EntitySnapshot? = null,
+        /** Players whose Phyrexian Unlife gate held as this damage event began; null reads it live. */
+        damagedAsThoughInfect: Set<EntityId>? = null
     ): EffectResult {
         if (amount <= 0) return EffectResult.success(state)
         var effectiveAmount = amount
@@ -272,7 +276,10 @@ object DamageUtils {
             sourceHasInfect(state, projected, sourceId, sourceSnapshot) ||
                 (sourceSnapshot == null && sourceHasGrantedDamageKeyword(zones.cardRegistry, state, sourceId, Keyword.INFECT))
         )
-        if (lifeComponent != null && sourceId != null && hasInfect) {
+        if (lifeComponent != null && sourceId != null &&
+            (hasInfect || (damagedAsThoughInfect?.contains(targetId)
+                ?: playerDealtDamageAsThoughInfect(newState, targetId, zones.predicateEvaluator)))
+        ) {
             // CR 120.3b / 702.90b: damage to a player by a source with infect doesn't cause life
             // loss; its controller gives the player that many poison counters instead. It is
             // still damage dealt to the player, so the damage tallies (and lifelink below) apply.
@@ -816,6 +823,17 @@ object DamageUtils {
     ): Boolean =
         sourceHasKeyword(state, projected, sourceId, Keyword.INFECT, sourceSnapshot) ||
             (sourceSnapshot == null && state.getEntity(sourceId)?.get<SpellGrantedKeywordsComponent>()?.keywords?.contains(Keyword.INFECT.name) == true)
+
+    /**
+     * Whether damage dealt to [playerId] right now is dealt as though its source had infect,
+     * whatever the source — [playerId] controls a permanent granting
+     * [com.wingedsheep.sdk.scripting.DamageToYouAsThoughInfect] whose gate holds (Phyrexian
+     * Unlife). Only the damage-to-player result reads this; damage to permanents doesn't.
+     */
+    fun playerDealtDamageAsThoughInfect(state: GameState, playerId: EntityId, predicateEvaluator: PredicateEvaluator): Boolean =
+        ControllerGrants.anyGranting<GrantsDamageToYouAsThoughInfectComponent>(
+            state, predicateEvaluator = predicateEvaluator
+        ) { it == playerId }
 
     /**
      * [placerId] gives [playerId] [amount] poison counters as the result of damage — infect
@@ -3544,6 +3562,8 @@ object DamageUtils {
      * Preventable damage is replaced once: the first match prevents it, leaving nothing for a second
      * copy to replace (The Mindskinner's ruling). Damage that [cantBePrevented] is still dealt, so the
      * event survives every application — each matching effect mills, and the caller deals the damage.
+     * An "instead" effect ([ReplaceDamageWithMill.prevents] = false, Undead Alchemist) replaces even
+     * unpreventable damage.
      *
      * Mirrors [applyReplaceDamageWithCounters]; like it, damage-type filtering is not applied
      * (the modelled cards replace damage of any type).
@@ -3595,8 +3615,12 @@ object DamageUtils {
 
                 }
 
-                val millers = if (effect.miller == Player.You) listOf(sourceControllerId)
-                    else state.getOpponents(sourceControllerId)
+                val millers = when (effect.miller) {
+                    Player.You -> listOf(sourceControllerId)
+                    // "that player mills" — the damaged player; damage to a permanent has no one to mill.
+                    Player.TriggeringPlayer -> if (targetId in state.turnOrder) listOf(targetId) else continue
+                    else -> state.getOpponents(sourceControllerId)
+                }
                 // One mill instruction for every miller (CR 603.2c: a single milled event), its
                 // count resized by each miller's mill replacements (Bruvac) like any other mill.
                 val (milledState, millEvents) = millAsReplacementResult(
@@ -3606,7 +3630,9 @@ object DamageUtils {
                 newState = milledState
                 events += millEvents
                 applied = true
-                if (!cantBePrevented) return MillReplacement(newState, events, damagePrevented = true)
+                // An "instead" replacement (prevents = false) isn't prevention, so it replaces even
+                // damage that can't be prevented.
+                if (!cantBePrevented || !effect.prevents) return MillReplacement(newState, events, damagePrevented = true)
                 break
             }
         }

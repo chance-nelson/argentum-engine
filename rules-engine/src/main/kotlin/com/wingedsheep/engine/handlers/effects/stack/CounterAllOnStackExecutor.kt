@@ -60,9 +60,7 @@ class CounterAllOnStackExecutor(
             if (!currentState.stack.contains(entityId)) continue
 
             val result = when (kind) {
-                StackEntityKind.Spell -> EffectResult.from(
-                    counterer.counterSpell(currentState, entityId, context.controllerId, context.sourceId)
-                )
+                StackEntityKind.Spell -> EffectResult.from(counterer.counterSpell(currentState, entityId, context.controllerId, context.sourceId))
                 StackEntityKind.Ability -> EffectResult.from(counterer.counterAbility(currentState, entityId))
             }
 

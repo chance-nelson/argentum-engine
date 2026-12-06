@@ -13,7 +13,7 @@ val VisionsOfBeyondReprint = Printing(
     collectorNumber = "21",
     scryfallId = "42506388-0cde-413c-9fd3-b2a6f656ecfe",
     artist = "Viacom",
-    imageUri = "https://cards.scryfall.io/normal/front/4/2/42506388-0cde-413c-9fd3-b2a6f656ecfe.jpg",
+    imageUri = "https://cards.scryfall.io/normal/front/4/2/42506388-0cde-413c-9fd3-b2a6f656ecfe.jpg?1783904855",
     releaseDate = "2025-11-21",
     rarity = Rarity.MYTHIC,
 )

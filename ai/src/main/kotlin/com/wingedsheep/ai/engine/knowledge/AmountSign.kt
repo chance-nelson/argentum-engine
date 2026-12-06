@@ -111,9 +111,9 @@ internal enum class AmountSign {
             is DynamicAmount.SpellsCastThisTurn, is DynamicAmount.SpellsCastLastTurn,
             is DynamicAmount.CraftedMaterialsTotalPower, is DynamicAmount.CraftedMaterialsTotalManaValue,
             is DynamicAmount.CraftedMaterialsColorCount, is DynamicAmount.CreaturesThatCrewedOrSaddledThisTurn,
-            is DynamicAmount.CardTypeEnteredUnderControlThisTurn, is DynamicAmount.CardTypeEnteredUnderControlLastTurn,
+            is DynamicAmount.PermanentsEnteredUnderControlThisTurn, is DynamicAmount.CardTypeEnteredUnderControlLastTurn,
             is DynamicAmount.SubtypeEnteredUnderControlThisTurn,
-            is DynamicAmount.CreaturesWithSubtypeDiedThisTurn, is DynamicAmount.PermanentsSacrificedThisWay,
+            is DynamicAmount.CreaturesDiedThisTurnMatching, is DynamicAmount.PermanentsSacrificedThisWay,
             is DynamicAmount.CountersRemovedAsCost, is DynamicAmount.TotalPowerSacrificedThisWay,
             is DynamicAmount.LargestSharedCreatureTypeCount -> GAIN
             is DynamicAmount.PartySize -> GAIN
@@ -145,6 +145,7 @@ internal enum class AmountSign {
             ContextPropertyKey.LINKED_EXILE_DISTINCT_CARD_TYPE_COUNT, ContextPropertyKey.MODES_CHOSEN_ON_TRIGGERING_SPELL,
             ContextPropertyKey.MANA_SPENT_ON_TRIGGERING_SPELL, ContextPropertyKey.COLORS_SPENT_ON_TRIGGERING_SPELL,
             ContextPropertyKey.TRIGGERING_SPELL_MANA_VALUE, ContextPropertyKey.X_VALUE_OF_TRIGGERING_SPELL,
+            ContextPropertyKey.TIMES_TRIGGERING_SPELL_WAS_KICKED,
             ContextPropertyKey.TRIGGER_SCRY_COUNT, ContextPropertyKey.TRIGGER_SCRY_BOTTOM_COUNT,
             ContextPropertyKey.TRIGGER_EXCESS_DAMAGE_AMOUNT, ContextPropertyKey.TRIGGER_DISCOVER_VALUE,
             ContextPropertyKey.DIED_BATCH_TOTAL_POWER, ContextPropertyKey.TRIGGER_DISCARD_COUNT,
@@ -226,7 +227,12 @@ internal fun resolveStored(amount: DynamicAmount, stored: Map<String, DynamicAmo
         is DynamicAmount.Multiply -> r(amount.amount).let { if (it === amount.amount) amount else amount.copy(amount = it) }
         is DynamicAmount.IfPositive -> r(amount.amount).let { if (it === amount.amount) amount else amount.copy(amount = it) }
         is DynamicAmount.Add -> pair(amount.left, amount.right, ::r) { l, rt -> amount.copy(left = l, right = rt) } ?: amount
-        is DynamicAmount.Subtract -> pair(amount.left, amount.right, ::r) { l, rt -> amount.copy(left = l, right = rt) } ?: amount
+        // A number stored before a step, less the same number read after it, measures what the step
+        // took: "for each counter removed this way" (Hex Parasite). Read as how far it
+        // fell, which is never below zero: no card prints this shape for a number that can rise.
+        is DynamicAmount.Subtract ->
+            if ((amount.left as? DynamicAmount.VariableReference)?.let { stored[it.variableName] } == amount.right) DynamicAmount.IfPositive(amount)
+            else pair(amount.left, amount.right, ::r) { l, rt -> amount.copy(left = l, right = rt) } ?: amount
         is DynamicAmount.Max -> pair(amount.left, amount.right, ::r) { l, rt -> amount.copy(left = l, right = rt) } ?: amount
         is DynamicAmount.Min -> pair(amount.left, amount.right, ::r) { l, rt -> amount.copy(left = l, right = rt) } ?: amount
         is DynamicAmount.Divide -> pair(amount.numerator, amount.denominator, ::r) { n, d -> amount.copy(numerator = n, denominator = d) } ?: amount

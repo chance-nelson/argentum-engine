@@ -290,6 +290,67 @@
     }
 }
 
+// Condemn
+{
+    "name": "Condemn",
+    "manaCost": "{W}",
+    "typeLine": "Instant",
+    "oracleText": "Put target attacking creature on the bottom of its owner's library. Its controller gains life equal to its toughness.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "GainLife",
+                    "amount": {
+                        "type": "EntityProperty",
+                        "entity": {
+                            "type": "BoundVariable",
+                            "name": "t0"
+                        },
+                        "numericProperty": "Toughness"
+                    },
+                    "target": "TargetController"
+                },
+                {
+                    "type": "MoveToZone",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "destination": "Library",
+                    "placement": "Bottom"
+                }
+            ]
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": "creature attacking"
+                },
+                "id": "t0"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "8",
+        "rarity": "UNCOMMON",
+        "artist": "Daren Bader",
+        "flavorText": "\"No doubt the arbiters would put you away, after all the documents are signed. But I will have justice *now*!\"\n—Alovnek, Boros guildmage",
+        "imageUri": "https://cards.scryfall.io/normal/front/5/8/58d4f5a0-b2d0-4a60-b1e1-bb2140abfd6d.jpg?1783943447",
+        "rulings": [
+            {
+                "date": "2024-01-12",
+                "text": "Use the creature's toughness as it last existed on the battlefield to determine how much life its controller gains."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "WHITE"
+    ]
+}
+
 // Ghost Quarter
 {
     "name": "Ghost Quarter",
@@ -404,7 +465,22 @@
         "collectorNumber": "173",
         "rarity": "UNCOMMON",
         "artist": "Heather Hudson",
-        "imageUri": "https://cards.scryfall.io/normal/front/8/9/893eb7e4-5d8d-477b-aaa7-fb85ef2a54fc.jpg?1783943377"
+        "flavorText": "Where wasted life cries out to be reborn.",
+        "imageUri": "https://cards.scryfall.io/normal/front/8/9/893eb7e4-5d8d-477b-aaa7-fb85ef2a54fc.jpg?1783943377",
+        "rulings": [
+            {
+                "date": "2013-07-01",
+                "text": "The target land's controller gets to search for a basic land card even if that land wasn't destroyed by Ghost Quarter's ability. This may happen because the land has indestructible or because it was regenerated."
+            },
+            {
+                "date": "2011-09-22",
+                "text": "If the targeted land is an illegal target by the time Ghost Quarter's ability resolves, it won't resolve and none of its effects will happen. The land's controller won't get to search for a basic land card."
+            },
+            {
+                "date": "2006-05-01",
+                "text": "If you target Ghost Quarter with its own ability, the ability won't resolve because its target is no longer on the battlefield. You won't get to search for a land card."
+            }
+        ]
     },
     "colorIdentityOverride": []
 }

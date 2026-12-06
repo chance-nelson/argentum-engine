@@ -398,6 +398,19 @@ internal class PlayerActiveEffectsProjector(
             )
         }
 
+        // Pending "skip your next combat phase" (Stonehorn Dignitary)
+        container.get<com.wingedsheep.engine.state.components.player.SkipNextCombatPhaseComponent>()?.let { skip ->
+            effects.add(
+                ClientPlayerEffect(
+                    effectId = "skip_next_combat_phase",
+                    name = "Skip Combat Phase",
+                    description = if (skip.phases == 1) "You skip your next combat phase"
+                    else "You skip your next ${skip.phases} combat phases",
+                    icon = "shield-off"
+                )
+            )
+        }
+
         // Turn-scoped step/phase skips (Fatespinner). One badge per chosen part, so a player who
         // has been hit by two of them sees both.
         container.get<SkippedTurnPartsComponent>()?.parts?.forEach { part ->
@@ -506,15 +519,17 @@ internal class PlayerActiveEffectsProjector(
 
         // Check for SpellsCantBeCounteredComponent (e.g., Domri, Anarch of Bolas +1)
         container.get<SpellsCantBeCounteredComponent>()?.let { component ->
-            val filterDescription = component.filters
-                .joinToString(", ") { it.description }
-                .ifBlank { "Spells" }
+            val description = component.grants.joinToString("; ") { grant ->
+                val spells = if (grant.spellFilter == GameObjectFilter.Any) "Spells"
+                else "${grant.spellFilter.description.replaceFirstChar { it.uppercase() }} spells"
+                val by = grant.counteredBy?.let { " by ${it.description} spells" } ?: ""
+                "$spells you cast this turn can't be countered$by"
+            }
             effects.add(
                 ClientPlayerEffect(
                     effectId = "spells_cant_be_countered",
                     name = "Uncounterable",
-                    description = "${filterDescription.replaceFirstChar { it.uppercase() }} " +
-                        "spells you cast this turn can't be countered",
+                    description = description,
                     icon = "no-counter"
                 )
             )

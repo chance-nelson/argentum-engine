@@ -4,6 +4,7 @@ import com.wingedsheep.engine.handlers.effects.copy.expireCopyLayers
 import com.wingedsheep.engine.handlers.DecisionHandler
 import com.wingedsheep.engine.handlers.effects.DamageUtils
 import com.wingedsheep.engine.mechanics.layers.ActiveFloatingEffect
+import com.wingedsheep.engine.mechanics.layers.inAffectedPlayersTurn
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.ZoneKey
 import com.wingedsheep.engine.state.components.battlefield.AbilityActivatedThisTurnComponent
@@ -46,6 +47,7 @@ import com.wingedsheep.engine.state.components.identity.RevertCopyAtEndOfTurnCom
 import com.wingedsheep.engine.state.components.identity.RevertCopyAtNextEndStepComponent
 import com.wingedsheep.engine.state.components.identity.RevertCopyAtYourNextTurnComponent
 import com.wingedsheep.engine.state.components.identity.TextReplacementComponent
+import com.wingedsheep.engine.state.components.player.SkippingCombatPhaseComponent
 import com.wingedsheep.engine.state.components.player.AdditionalPhasesComponent
 import com.wingedsheep.engine.state.components.player.PlayerCountersRemovedThisTurnComponent
 import com.wingedsheep.engine.state.components.player.PlusOneCountersPutOnYourCreaturesThisTurnComponent
@@ -53,6 +55,8 @@ import com.wingedsheep.engine.state.components.player.InAdditionalCombatPhaseCom
 import com.wingedsheep.engine.state.components.player.InAdditionalBeginningPhaseComponent
 import com.wingedsheep.engine.state.components.player.InsertedPhasesResumeComponent
 import com.wingedsheep.engine.state.components.player.CombatPhaseEndedThisTurnComponent
+import com.wingedsheep.engine.state.components.player.AnchoredAdditionalPhasesComponent
+import com.wingedsheep.engine.state.components.player.MainPhasesEndedThisTurnComponent
 import com.wingedsheep.engine.state.components.player.AdditionalEndStepsComponent
 import com.wingedsheep.engine.state.components.player.AdditionalUpkeepStepsAfterStepComponent
 import com.wingedsheep.engine.state.components.player.UpkeepStepEndedThisTurnComponent
@@ -60,6 +64,7 @@ import com.wingedsheep.engine.state.components.player.InAdditionalEndStepCompone
 import com.wingedsheep.engine.state.components.player.CantActivateLoyaltyAbilitiesComponent
 import com.wingedsheep.engine.state.components.player.CantCastSpellsComponent
 import com.wingedsheep.engine.state.components.player.CantSearchLibrariesComponent
+import com.wingedsheep.engine.state.components.player.IgnoresStaticEffectsComponent
 import com.wingedsheep.engine.state.components.player.CantCastFromNonHandZonesComponent
 import com.wingedsheep.engine.state.components.player.CantGainLifeComponent
 import com.wingedsheep.engine.state.components.player.CantGetCountersComponent
@@ -732,9 +737,11 @@ class CleanupPhaseManager(
                             floatingEffect.effect.affectedEntities.any { projectedController(it) in activeTeam })
                     }
                 }
-                // Only CantCastSpellsEffect's player ban honours it; a floating effect can't sleep
-                // until a later turn, so fail closed like an "until end of turn" effect.
-                is Duration.DuringAffectedPlayersNextTurn -> false
+                // Dormant until the recorded player's next turn (StateProjector skips it until
+                // then) and dropped at that turn's cleanup. One recorded without a player never
+                // applies, so it fails closed like an "until end of turn" effect.
+                is Duration.DuringAffectedPlayersNextTurn ->
+                    floatingEffect.duringTurnOf != null && !floatingEffect.inAffectedPlayersTurn(newState)
                 is Duration.UntilNextEndStep -> true  // Expired on entry to the next end step (performNextEndStepExpiry)
                 is Duration.Permanent -> true  // Never expires
                 // Event-bounded ("until this card is cast from exile"): never a turn boundary. Only
@@ -856,6 +863,8 @@ class CleanupPhaseManager(
                 result = result
                     .without<InsertedPhasesResumeComponent>()
                     .without<CombatPhaseEndedThisTurnComponent>()
+                    .without<MainPhasesEndedThisTurnComponent>()
+                    .without<AnchoredAdditionalPhasesComponent>()
                 // Clear any leftover additional-end-step state. The count is normally drained by the
                 // TurnManager, but a turn could end with the marker still set (it persists across the
                 // extra end steps so IsFirstEndStepOfTurn keeps reading false); reset both so the next
@@ -879,6 +888,9 @@ class CleanupPhaseManager(
                 // first occurrence it skips.
                 if (result.has<SkippedTurnPartsComponent>()) {
                     result = result.without<SkippedTurnPartsComponent>()
+                }
+                if (result.has<SkippingCombatPhaseComponent>()) {
+                    result = result.without<SkippingCombatPhaseComponent>()
                 }
                 // Drop a Mindslaver-style hijack at end of the controlled turn (ACTIVE state).
                 // Scheduled hijacks (SCHEDULED) survive cleanup so they fire on the player's
@@ -933,6 +945,10 @@ class CleanupPhaseManager(
                     }
                     result = if (remaining.isEmpty()) result.without<CantCastSpellsComponent>()
                         else result.with(cantCast.copy(restrictions = remaining))
+                }
+                // "Ignore this effect until end of turn" (CR 116.2d) ends with the turn.
+                if (result.has<IgnoresStaticEffectsComponent>()) {
+                    result = result.without<IgnoresStaticEffectsComponent>()
                 }
                 val cantSearch = result.get<CantSearchLibrariesComponent>()
                 if (cantSearch?.removeOn == PlayerEffectRemoval.EndOfTurn) {

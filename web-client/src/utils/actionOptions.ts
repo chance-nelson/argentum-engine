@@ -35,6 +35,8 @@ export interface ActionOption {
   manaCostReducedTo?: string
   /** One short line under the label explaining why the cost moves. */
   hint?: string
+  /** Legal, but would do nothing right now — [hint] says why, and the button is muted as a warning. */
+  inert?: boolean
   /** Whether this action is available (affordable) */
   isAvailable: boolean
   /** The legal action info if available */
@@ -145,6 +147,19 @@ export function playCostRange(options: readonly ActionOption[]): PlayCostRange |
     optionCount: playOptions.length,
     anyAffordable: playOptions.some((o) => o.isAvailable),
   }
+}
+
+/**
+ * [playCostRange] for a card in hand, falling back to the server's current price for it (`castCost`)
+ * when nothing that plays it is offered — too few lands, or not the moment to cast it.
+ */
+export function handCostRange(
+  card: Pick<ClientCard, 'castCost'>,
+  options: readonly ActionOption[],
+): PlayCostRange | null {
+  const range = playCostRange(options)
+  if (range || !card.castCost) return range
+  return { low: card.castCost, high: card.castCost, isRange: false, optionCount: 0, anyAffordable: false }
 }
 
 /**
@@ -645,10 +660,10 @@ export function buildActionOptions(
       key: `activate-${index}`,
       label: activateAction.description,
       manaCost: activateAction.manaCostString || null,
-      isAvailable: activateAction.isAffordable !== false && activateAction.inertReason == null,
+      isAvailable: activateAction.isAffordable !== false,
       action: activateAction,
       actionType: 'activate',
-      ...(activateAction.inertReason != null && { hint: activateAction.inertReason }),
+      ...(activateAction.inertReason != null && { hint: activateAction.inertReason, inert: true }),
     })
   })
 
@@ -700,6 +715,20 @@ export function buildActionOptions(
       manaCost: unlockAction.manaCostString || null,
       isAvailable: unlockAction.isAffordable !== false,
       action: unlockAction,
+      actionType: 'activate',
+    })
+  })
+
+  // 9. Pay to ignore this permanent's static effect this turn (CR 116.2d — Leonin Arbiter's {2}).
+  // Offered on the permanent itself, whoever controls it.
+  const ignoreActions = legalActions.filter((a) => a.action.type === 'IgnoreStaticEffect')
+  ignoreActions.forEach((ignoreAction, index) => {
+    options.push({
+      key: `ignore-static-${index}`,
+      label: ignoreAction.description,
+      manaCost: ignoreAction.manaCostString || null,
+      isAvailable: ignoreAction.isAffordable !== false,
+      action: ignoreAction,
       actionType: 'activate',
     })
   })

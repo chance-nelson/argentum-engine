@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.event
 
+import com.wingedsheep.engine.state.components.stack.withHostDeparture
 import com.wingedsheep.engine.core.AbilityActivatedEvent
 import com.wingedsheep.engine.core.AbilityTriggeredEvent
 import com.wingedsheep.engine.core.AttackersDeclaredEvent
@@ -212,6 +213,12 @@ data class TriggerContext(
      * gate "a permanent spell with equal or lesser mana value."
      */
     val manaValueOfTriggeringSpell: Int? = null,
+    /**
+     * For SpellCastEvent triggers — how many times the triggering spell was kicked, frozen at
+     * cast. `null` when unkicked or not driven by a spell cast. Read by
+     * `ContextPropertyKey.TIMES_TRIGGERING_SPELL_WAS_KICKED` (Rumbling Aftershocks).
+     */
+    val timesTriggeringSpellWasKicked: Int? = null,
     /**
      * For SpellCastEvent triggers — the value chosen for `{X}` on the triggering spell (CR 601.2b).
      * `null` when the trigger was not driven by a spell cast or the spell had no {X}. Read by
@@ -489,6 +496,7 @@ data class TriggerContext(
                     modesChosenCount = event.chosenModesCount.takeIf { it > 0 },
                     manaSpentOnTriggeringSpell = event.totalManaSpent.takeIf { it > 0 },
                     colorsSpentOnTriggeringSpell = event.distinctColorsSpent.takeIf { it > 0 },
+                    timesTriggeringSpellWasKicked = event.timesKicked.takeIf { it > 0 },
                     manaValueOfTriggeringSpell = event.manaValue.takeIf { it > 0 },
                     xValueOfTriggeringSpell = event.xValue
                 )
@@ -791,4 +799,13 @@ internal fun com.wingedsheep.engine.handlers.EffectContext.withoutDepartedCaptur
     val departed = refs.filterNot { state.isCurrentObject(it) }.mapTo(HashSet()) { it.entityId }
     if (departed.isEmpty()) return this
     return copy(pipeline = pipeline.copy(storedCollections = pipeline.storedCollections + (key to captured - departed)))
+}
+
+/** Carries [departed] onto the triggering attachment's own snapshot when that was its last host. */
+internal fun TriggerContext.withHostDeparture(
+    departed: com.wingedsheep.engine.state.components.stack.EntitySnapshot,
+): TriggerContext {
+    val snapshot = triggeringLastKnownSnapshot ?: return this
+    val updated = snapshot.withHostDeparture(departed)
+    return if (updated === snapshot) this else copy(triggeringLastKnownSnapshot = updated)
 }

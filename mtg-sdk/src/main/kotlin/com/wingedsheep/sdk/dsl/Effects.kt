@@ -1024,7 +1024,9 @@ object Effects {
 
     /**
      * Destroy all permanents matching a filter using the pipeline.
-     * Correctly handles indestructible and regeneration via MoveType.Destroy.
+     * Correctly handles indestructible and regeneration via MoveType.Destroy. Every matching
+     * permanent is destroyed at once: indestructibility is read off the board before the wipe, so
+     * a lord granting indestructible (Knight Exemplar) still saves the rest when it is destroyed too.
      *
      * @param filter Which permanents to destroy
      * @param noRegenerate If true, destroyed permanents can't be regenerated
@@ -2695,9 +2697,11 @@ object Effects {
      * Used by Heartless Act's "Remove up to three counters from target creature".
      */
     fun RemoveCountersUpTo(maxCount: Int, target: EffectTarget): Effect =
-        com.wingedsheep.sdk.scripting.effects.RemoveAnyNumberOfCountersEffect(
-            target, maxTotal = DynamicAmount.Fixed(maxCount)
-        )
+        RemoveCountersUpTo(DynamicAmount.Fixed(maxCount), target)
+
+    /** [RemoveCountersUpTo] with a resolution-time budget ("remove up to X counters", Hex Parasite). */
+    fun RemoveCountersUpTo(maxCount: DynamicAmount, target: EffectTarget): Effect =
+        com.wingedsheep.sdk.scripting.effects.RemoveAnyNumberOfCountersEffect(target, maxTotal = maxCount)
 
     /**
      * "Remove a counter from [target]" — the player picks *which kind*, but not *whether*. The
@@ -4324,6 +4328,31 @@ object Effects {
         controller: com.wingedsheep.sdk.scripting.predicates.ControllerPredicate? = null
     ): Effect = GrantKeywordEffect(
         com.wingedsheep.sdk.scripting.ProtectionScope.CardType(cardType.name, controller).protectionKeyword(),
+        target,
+        duration
+    )
+
+    /**
+     * Grant protection from a fixed subtype to a target (no player choice) — the subtype sibling
+     * of [GrantProtectionFromCardType]. [cardType] narrows the quality ("from God creatures");
+     * [negated] takes its complement: "creatures you control gain protection from non-Human
+     * creatures until end of turn" (Spare from Evil) is
+     * `ForEachInGroup(GroupFilter(Creature.youControl()), GrantProtectionFromSubtype("Human",
+     * IterationEntity, cardType = "Creature", negated = true))`.
+     *
+     * Composes [GrantKeywordEffect] with the projected
+     * [com.wingedsheep.sdk.scripting.ProtectionScope.Subtype.protectionKeyword] — the same keyword
+     * a printed `Protection(ProtectionScope.Subtype(...))` projects, so targeting, blocking,
+     * attaching and damage all read it from one place.
+     */
+    fun GrantProtectionFromSubtype(
+        subtype: String,
+        target: EffectTarget,
+        duration: Duration = Duration.EndOfTurn,
+        cardType: String? = null,
+        negated: Boolean = false
+    ): Effect = GrantKeywordEffect(
+        com.wingedsheep.sdk.scripting.ProtectionScope.Subtype(subtype, cardType, negated).protectionKeyword(),
         target,
         duration
     )
@@ -7054,6 +7083,9 @@ object Effects {
      * step": Shisato, Whispering Hunter — CR 500.11, 614.10a; nothing untaps or phases, and
      * repeated skips stack). The untap form is wider than [SkipUntap], which only holds creatures
      * and/or lands tapped during an untap step that still happens.
+     * `TurnPart.COMBAT_PHASE` is "skips their next combat phase" (Stonehorn Dignitary): the
+     * player's next combat phase that would happen, natural or additional — not every combat of
+     * their next turn, which is `SkipCombatPhases` (False Peace).
      */
     fun SkipNextStepOrPhase(
         part: com.wingedsheep.sdk.core.TurnPart,
@@ -7220,7 +7252,24 @@ object Effects {
      * `AddCombatPhase then AddMainPhase` reproduces "an additional combat phase
      * followed by an additional main phase" (Aggravated Assault, All-Out Assault). CR 500.8 / 505.1a.
      */
-    val AddMainPhase: Effect = com.wingedsheep.sdk.scripting.effects.AddMainPhaseEffect
+    val AddMainPhase: Effect = com.wingedsheep.sdk.scripting.effects.AddMainPhaseEffect()
+
+    /**
+     * The extra-phase atoms anchored somewhere other than "after this phase" (CR 500.8) — World at
+     * War: "After the second main phase this turn, there's an additional combat phase followed by an
+     * additional main phase. At the beginning of that combat, …" ⇒
+     * `AddCombatPhaseAfter(ExtraPhaseAnchor.MainPhaseOfTurn(2), rider) then AddMainPhaseAfter(ExtraPhaseAnchor.MainPhaseOfTurn(2))`.
+     */
+    fun AddCombatPhaseAfter(
+        after: com.wingedsheep.sdk.scripting.effects.ExtraPhaseAnchor,
+        atBeginningOfThatCombat: Effect? = null
+    ): Effect = com.wingedsheep.sdk.scripting.effects.AddCombatPhaseEffect(
+        atBeginningOfThatCombat = atBeginningOfThatCombat, after = after
+    )
+
+    /** An extra main phase anchored like [AddCombatPhaseAfter]; see [com.wingedsheep.sdk.scripting.effects.ExtraPhaseAnchor]. */
+    fun AddMainPhaseAfter(after: com.wingedsheep.sdk.scripting.effects.ExtraPhaseAnchor): Effect =
+        com.wingedsheep.sdk.scripting.effects.AddMainPhaseEffect(after)
 
     /**
      * Insert a single additional beginning phase — untap, upkeep and draw — after this phase, still
@@ -8312,12 +8361,15 @@ object Effects {
     /**
      * Spells matching [spellFilter] that [target] casts can't be countered for [duration].
      * Used for Domri, Anarch of Bolas's +1 ("Creature spells you cast this turn can't be countered.").
+     * With [counteredBy], only counters from spells matching it are stopped — Autumn's Veil's
+     * "can't be countered by blue or black spells this turn".
      */
     fun GrantSpellsCantBeCountered(
         target: com.wingedsheep.sdk.scripting.targets.EffectTarget = com.wingedsheep.sdk.scripting.targets.EffectTarget.Controller,
         spellFilter: com.wingedsheep.sdk.scripting.GameObjectFilter = com.wingedsheep.sdk.scripting.GameObjectFilter.Creature,
-        duration: com.wingedsheep.sdk.scripting.Duration = com.wingedsheep.sdk.scripting.Duration.EndOfTurn
-    ): Effect = GrantSpellsCantBeCounteredEffect(target, spellFilter, duration)
+        duration: com.wingedsheep.sdk.scripting.Duration = com.wingedsheep.sdk.scripting.Duration.EndOfTurn,
+        counteredBy: com.wingedsheep.sdk.scripting.GameObjectFilter? = null
+    ): Effect = GrantSpellsCantBeCounteredEffect(target, spellFilter, duration, counteredBy)
 
     /**
      * [target] may cast spells matching [spellFilter] as though they had flash for [duration].

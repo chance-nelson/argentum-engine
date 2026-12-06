@@ -22,7 +22,9 @@ import com.wingedsheep.engine.mechanics.daynight.DayNightService
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.handlers.effects.zones.EntryLocks
 import com.wingedsheep.engine.state.ComponentContainer
+import com.wingedsheep.engine.event.withHostDeparture
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.state.components.stack.withHostDeparture
 import com.wingedsheep.engine.state.ZoneKey
 import com.wingedsheep.engine.state.components.battlefield.*
 import com.wingedsheep.engine.state.components.combat.*
@@ -570,6 +572,10 @@ class ZoneTransitionService(
         val lastKnownWasModified = leavingBattlefield &&
             com.wingedsheep.engine.handlers.predicates.isModified(state, entityId) { state.projectedState.getController(it) }
 
+        // The host this attachment is leaving after, when that host left first.
+        val departedHost = container.get<com.wingedsheep.engine.state.components.battlefield.AttachmentHostLeftComponent>()
+            ?.takeIf { it.lastKnownHostId == lastKnownAttachedTo }?.hostSnapshot
+
         val lastKnownSnapshot = if (leavingBattlefield) {
             com.wingedsheep.engine.state.components.stack.EntitySnapshot(
                 entityId = entityId,
@@ -604,6 +610,8 @@ class ZoneTransitionService(
                 copiableDoubleFaced = container.copiableDoubleFacedComponent { it },
                 textChanges = TextChanges.of(state, entityId),
                 attachedTo = lastKnownAttachedTo,
+                attachedToRef = lastKnownAttachedTo?.let { departedHost?.objectRef ?: state.objectRef(it) },
+                attachedHost = departedHost,
                 wasEquipped = lastKnownWasEquipped,
                 attachmentIds = lastKnownAttachmentIds,
                 attachments = lastKnownAttachments,
@@ -669,7 +677,7 @@ class ZoneTransitionService(
             // have been detected, so the attachment must NOT be cleared eagerly here. We only *mark*
             // the attachments now: the host's EntityId is reused across a blink (exile→battlefield),
             // so the SBA can't otherwise tell the host left and returned as a new object.
-            newState = ZoneMovementUtils.markAttachmentsHostLeft(newState, entityId)
+            newState = ZoneMovementUtils.markAttachmentsHostLeft(newState, entityId, lastKnownSnapshot)
 
             // Freeze last-known information onto any pending "copy your next spell" rider this
             // permanent created (CR 608.2h / 113.7a). The rider outlives its source — the ability
@@ -884,7 +892,12 @@ class ZoneTransitionService(
                     // triggered it, the same stamp an ability already on the stack gets below.
                     if (withTriggering.sourceId == entityId && withTriggering.lastKnownSourceSnapshot == null &&
                         withTriggering.sourceBattlefieldTimestamp == departedTimestamp
-                    ) withTriggering.copy(lastKnownSourceSnapshot = lastKnownSnapshot) else withTriggering
+                    ) withTriggering.copy(lastKnownSourceSnapshot = lastKnownSnapshot)
+                    // Its source attachment already left, and now the host it was attached to does.
+                    else withTriggering.copy(
+                        lastKnownSourceSnapshot = withTriggering.lastKnownSourceSnapshot?.withHostDeparture(lastKnownSnapshot),
+                        triggerContext = withTriggering.triggerContext.withHostDeparture(lastKnownSnapshot),
+                    )
                 }
                 newState = newState.copy(
                     pendingTriggers = newState.pendingTriggers.map(withDeparture),
@@ -893,6 +906,12 @@ class ZoneTransitionService(
                 for (stackId in newState.stack) {
                     val stackEntity = newState.getEntity(stackId) ?: continue
                     val activated = stackEntity.get<ActivatedAbilityOnStackComponent>()
+                    activated?.lastKnownSourceSnapshot?.let { source ->
+                        val updated = source.withHostDeparture(lastKnownSnapshot)
+                        if (updated !== source) newState = newState.updateEntity(stackId) {
+                            it.with(activated.copy(lastKnownSourceSnapshot = updated))
+                        }
+                    }
                     if (activated != null && activated.sourceId == entityId &&
                         activated.lastKnownSourceSnapshot == null &&
                         activated.sourceBattlefieldTimestamp == departedTimestamp
@@ -913,6 +932,16 @@ class ZoneTransitionService(
                                 lastKnownPower = lastKnownSnapshot.power,
                                 lastKnownToughness = lastKnownSnapshot.toughness,
                             )))
+                        }
+                    }
+                    if (triggered != null) {
+                        val current = newState.getEntity(stackId)?.get<TriggeredAbilityOnStackComponent>() ?: triggered
+                        val source = current.lastKnownSourceSnapshot?.withHostDeparture(lastKnownSnapshot)
+                        val trigger = current.triggerContext?.withHostDeparture(lastKnownSnapshot)
+                        if (source !== current.lastKnownSourceSnapshot || trigger !== current.triggerContext) {
+                            newState = newState.updateEntity(stackId) {
+                                it.with(current.copy(lastKnownSourceSnapshot = source, triggerContext = trigger))
+                            }
                         }
                     }
                     if (triggered != null && triggered.sourceId == entityId &&
@@ -1255,7 +1284,13 @@ class ZoneTransitionService(
                     )
                 }
                 if (options.faceDownExile) {
-                    newState = newState.updateEntity(entityId) { c -> c.with(FaceDownComponent) }
+                    // Whatever anyone knew this card as before (a scry, a reveal) doesn't follow the
+                    // new object into hiding (CR 400.7). Whoever this effect lets look at it in exile
+                    // gets that as its own grant afterwards (CR 406.3).
+                    newState = newState.updateEntity(entityId) { c ->
+                        c.with(FaceDownComponent)
+                            .without<com.wingedsheep.engine.state.components.identity.RevealedToComponent>()
+                    }
                 }
                 // Link the exiled card to a RedirectZoneChange(linkToSource) source (Valgavoth).
                 redirectResult.linkSourceId?.let { sourceId ->
@@ -1910,7 +1945,8 @@ class ZoneTransitionService(
             withDayboundEntry,
             entityId,
             controllerId,
-            predicateEvaluator = predicateEvaluator
+            predicateEvaluator = predicateEvaluator,
+            entryGroup = options.simultaneousEntryGroup
         )
         // The entering card's OWN printed "this permanent enters tapped" clause. The cast path
         // (StackResolver) and the land-play path (PlayLandHandler) read it themselves because
@@ -1925,7 +1961,8 @@ class ZoneTransitionService(
             // — an "enters untapped" replacement doesn't undo the tap. A face-down entrant is a 2/2
             // creature and is read as one by the filter.
             !options.tappedAndAttacking &&
-                EnterTappedReplacements.entersAttacking(withDayboundEntry, entityId, predicateEvaluator = predicateEvaluator) ->
+                EnterTappedReplacements.entersAttacking(withDayboundEntry, entityId, predicateEvaluator = predicateEvaluator,
+                    entryGroup = options.simultaneousEntryGroup) ->
                 EnterTappedReplacements.enterTappedAndAttacking(withDayboundEntry, entityId, controllerId)
             // A tapped entry — asked for by the effect (ramp/fetch) or printed on the card itself
             // — overridden by "enters untapped" (The Wandering Minstrel). Two applicable entry
@@ -1940,7 +1977,8 @@ class ZoneTransitionService(
             !options.tapped && !entersUntapped &&
                 (
                     selfEntersTapped ||
-                        EnterTappedReplacements.entersTapped(withDayboundEntry, entityId, controllerId, predicateEvaluator = predicateEvaluator)
+                        EnterTappedReplacements.entersTapped(withDayboundEntry, entityId, controllerId, predicateEvaluator = predicateEvaluator,
+                            entryGroup = options.simultaneousEntryGroup)
                     ) ->
                 withDayboundEntry.updateEntity(entityId) { it.with(TappedComponent) }
             else -> withDayboundEntry

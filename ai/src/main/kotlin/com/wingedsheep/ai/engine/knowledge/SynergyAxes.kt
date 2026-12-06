@@ -41,6 +41,7 @@ import com.wingedsheep.sdk.scripting.effects.MoveAllLastKnownCountersEffect
 import com.wingedsheep.sdk.scripting.effects.MoveCountersEachKindMissingEffect
 import com.wingedsheep.sdk.scripting.effects.MoveChosenCountersToTargetEffect
 import com.wingedsheep.sdk.scripting.effects.MoveCountersEffect
+import com.wingedsheep.sdk.scripting.effects.ProliferateEffect
 import com.wingedsheep.sdk.scripting.effects.CardSource
 import com.wingedsheep.sdk.scripting.effects.CardDestination
 import com.wingedsheep.sdk.scripting.effects.CopyEachSpellCastEffect
@@ -80,6 +81,7 @@ import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import com.wingedsheep.sdk.scripting.values.TurnTracker
+import com.wingedsheep.sdk.scripting.values.Aggregation
 import com.wingedsheep.sdk.scripting.ReplacementEffect
 import com.wingedsheep.sdk.scripting.EntersWithExileCounters
 import com.wingedsheep.sdk.scripting.EntersWithCounters
@@ -103,7 +105,11 @@ enum class SynergyAxis {
     /** Tokens entering or being created. Fed by token makers. */
     TOKENS,
 
-    /** Creatures entering under your control. Fed by creatures and creature-token makers. */
+    /**
+     * Creatures entering under your control — and the wide board they leave behind. Fed by creatures
+     * and creature-token makers; rewarded by "whenever a creature you control enters" and by any
+     * amount counting the creatures you control ("+1/+1 for each creature you control", Pennon Blade).
+     */
     CREATURES_ENTER,
 
     /** You gaining life. Fed by life gain and lifelink. */
@@ -127,6 +133,25 @@ enum class SynergyAxis {
      * nothing in their exile.
      */
     OPPONENT_EXILE,
+
+    /**
+     * Poison counters on your opponents (Scars of Mirrodin's infect, Phyrexia: All Will Be One's
+     * toxic). Fed by infect and toxic creatures, grants of either keyword to our creatures (Phyresis,
+     * Tainted Strike) and "target opponent gets a poison counter"; cashed in by proliferate, by
+     * corrupted ("if an opponent has three or more poison counters"), and by infect creatures
+     * themselves — infect damage only wins once ten counters land, so every other poison source
+     * shortens the clock each infect creature is racing on, and a lone infecter beside a normal
+     * damage plan deals half a kill to each.
+     */
+    POISON,
+
+    /**
+     * Spells cast with kicker (CR 702.33). Fed by cards with a kicker or multikicker ability (not
+     * Offspring, Bargain or a flash-timing unlock riding the same optional-cost rail); cashed in by
+     * "whenever you cast a kicked spell" (Coralhelm Chronicler, Hallar, Rumbling Aftershocks) and
+     * "whenever a player kicks a spell" (Saproling Infestation) — dead with no kicker card to cast.
+     */
+    KICKER,
 }
 
 /**
@@ -251,6 +276,12 @@ object SynergyAxes {
                     script.activatedAbilities.any { ability -> ability.restrictions.any(::spellsCastGate) }
                 }
             ) add(SynergyAxis.SPELLS)
+            // "Activate only if two or more creatures entered the battlefield under your control this
+            // turn" (Diamond City): the ability is dead until the deck's creatures arrive.
+            if (scripts.any { script ->
+                    script.activatedAbilities.any { ability -> ability.restrictions.any(::creaturesEnteredGate) }
+                }
+            ) add(SynergyAxis.CREATURES_ENTER)
             if (Keyword.PROWESS in card.keywords) add(SynergyAxis.SPELLS)
             // "Instant and sorcery spells cost {2} less to cast" (Arcane Melee), "instant and
             // sorcery spells you cast cost {1} less" (Goblin Electromancer): a discount that reaches
@@ -272,6 +303,16 @@ object SynergyAxes {
                 }
             ) add(SynergyAxis.SPELLS)
             if (GraveyardSynergy.isPayoff(card)) add(SynergyAxis.GRAVEYARD)
+            // "For each creature put into your graveyard from the battlefield this turn" (Fresh Meat,
+            // Caller of the Claw), "for each creature that died under your control this turn" (Season
+            // of Loss), "for each Zubera that died this turn": an amount read off the turn's death
+            // history scales with the deaths the axis feeds — a sac outlet, a chump block, a token.
+            if (scripts.any { DeathHistoryWalk().visit(it) }) add(SynergyAxis.DEATH)
+            // "+1/+1 for each creature you control" (Pennon Blade), "draw a card for each creature
+            // you control": the count is the wide board the deck's creatures and creature tokens
+            // build, so it cashes in what the creatures-enter axis feeds. A count of only creature
+            // tokens cashes in the token makers.
+            scripts.forEach { addAll(OwnCreatureCountWalk().visit(it)) }
             // The processor cost spends an opponent's exiled card: with none there, the ability
             // can't be activated and the spell can't be cast.
             // So does an as-enters processor (Ulamog's Despoiler): with nothing to put back, it
@@ -298,6 +339,23 @@ object SynergyAxes {
                         .any(::carriesCounters)
                 }
             ) add(SynergyAxis.PLUS_COUNTERS)
+            // Proliferate — "choose any number of permanents and/or players, then give each another
+            // counter of each kind already there" (Spread the Sickness, Plaguemaw Beast) — adds only
+            // to counters already down: with no +1/+1 counters placed, it grows nothing.
+            if (scripts.any { script ->
+                    EffectWalker.slots(script).any { slot -> EffectWalker.leaves(slot.effect).any { it is ProliferateEffect } }
+                }
+            ) {
+                add(SynergyAxis.PLUS_COUNTERS)
+                // The same proliferate adds a poison counter to every poisoned opponent.
+                add(SynergyAxis.POISON)
+            }
+            // Infect deals its damage as poison counters, and poison wins only at ten: the other
+            // poison sources are what turns each infect hit into a kill.
+            if (Keyword.INFECT in card.keywords) add(SynergyAxis.POISON)
+            // Corrupted — "if an opponent has three or more poison counters" (Conditions.Corrupted),
+            // or any amount reading an opponent's poison counters — is dead until the deck poisons.
+            if (scripts.any { OpponentPoisonWalk().visit(it) }) add(SynergyAxis.POISON)
             // Copying an instant or sorcery — Fork, Lithoform Engine, "when you next cast an instant
             // or sorcery spell this turn, copy it" — is a second helping of the spells the deck
             // casts: with none to copy, it does nothing. Copying a creature spell (Double Major)
@@ -353,6 +411,8 @@ object SynergyAxes {
             scripts.forEach { addAll(feedsOf(it, card.typeLine.isCreature)) }
             if (card.typeLine.isCreature) add(SynergyAxis.CREATURES_ENTER)
             if (card.typeLine.isInstant || card.typeLine.isSorcery) add(SynergyAxis.SPELLS)
+            // A kicker or multikicker card is a kicked spell whenever its controller pays the kicker.
+            if (card.hasKicker) add(SynergyAxis.KICKER)
             if (Keyword.LIFELINK in card.keywords) add(SynergyAxis.LIFEGAIN)
             // Ingest exiles the damaged player's top card on every hit; exile removal leaves the
             // opponent's permanent in exile. Both stock what a processor spends.
@@ -369,6 +429,10 @@ object SynergyAxes {
             if (card.keywordAbilities.any { it is KeywordAbility.Awaken }) {
                 add(SynergyAxis.PLUS_COUNTERS)
             }
+            // Infect and toxic hits put poison counters on the damaged player.
+            if (Keyword.INFECT in card.keywords || Keyword.TOXIC in card.keywords ||
+                card.keywordAbilities.any { it is KeywordAbility.Numeric && it.keyword == Keyword.TOXIC }
+            ) add(SynergyAxis.POISON)
         }
         return SynergyProfile(
             feeds = feeds,
@@ -385,6 +449,99 @@ object SynergyAxes {
             punishes = SynergyStrength.punished(card),
         )
     }
+
+    /**
+     * A reflective walk for an amount counting our own (or every) creature deaths this turn. A count
+     * of only opponents' deaths (`Player.EachOpponent`, an `ownedByOpponent()` filter) pays off
+     * removal, not what this deck feeds, so it stays out.
+     */
+    private class DeathHistoryWalk {
+        private val seen = java.util.IdentityHashMap<Any, Unit>()
+
+        fun visit(node: Any?): Boolean {
+            if (node == null || node is String || node is Number || node is Boolean || node is Char || node is Enum<*>) return false
+            if (seen.put(node, Unit) != null) return false
+            if (node is DynamicAmount.TurnTracking) {
+                return node.tracker in DEATH_TRACKERS && (node.player == Player.You || node.player == Player.Each)
+            }
+            if (node is DynamicAmount.CreaturesDiedThisTurnMatching) {
+                val pred = node.filter.controllerPredicate
+                return (node.player == Player.You || node.player == Player.Each) && !opponents(node.filter) &&
+                    pred != ControllerPredicate.OwnedByOpponent
+            }
+            return when (node) {
+                is Collection<*> -> node.any(::visit)
+                is Map<*, *> -> node.values.any(::visit)
+                is Array<*> -> node.any(::visit)
+                else -> node.javaClass.name.startsWith(GraveyardSynergy.SDK_PACKAGE) &&
+                    GraveyardSynergy.fieldsOf(node.javaClass).any { visit(runCatching { it.get(node) }.getOrNull()) }
+            }
+        }
+    }
+
+    /**
+     * A reflective walk for an amount counting the creatures we control — `creaturesYouControl()`,
+     * or a battlefield count over plain creatures (or creature tokens) we control, "other" ones
+     * included. A count narrowed further (a creature type — [CreatureTypeSynergy]'s reading — power,
+     * tapped) asks for something the plain axis doesn't feed, and a count on the small side of a
+     * comparison ("if you control no creatures", "if an opponent controls more creatures than you")
+     * rewards a *narrow* board, so both stay out.
+     */
+    private class OwnCreatureCountWalk {
+        private val seen = java.util.IdentityHashMap<Any, Unit>()
+
+        fun visit(node: Any?): Set<SynergyAxis> {
+            if (node == null || node is String || node is Number || node is Boolean || node is Char || node is Enum<*>) return emptySet()
+            if (seen.put(node, Unit) != null) return emptySet()
+            when (node) {
+                // Only the side that must be *large* rewards a wide board: "if you control three or
+                // more creatures" reads its left, "if an opponent controls more creatures than you"
+                // (Timely Reinforcements) has our count on the small side and rewards a narrow one.
+                is Compare -> return when (node.operator) {
+                    ComparisonOperator.GT, ComparisonOperator.GTE -> visit(node.left)
+                    ComparisonOperator.LT, ComparisonOperator.LTE -> visit(node.right)
+                    ComparisonOperator.EQ, ComparisonOperator.NEQ -> emptySet()
+                }
+                // Per-player folds rebind Player.You to each player they range over.
+                is DynamicAmount.GreatestAmongPlayers -> if (node.players != Player.You) return emptySet()
+                is DynamicAmount.LeastAmongPlayers -> if (node.players != Player.You) return emptySet()
+                is DynamicAmount.AggregateBattlefield ->
+                    if (node.aggregation == Aggregation.COUNT && node.counterType == null &&
+                        ownedBy(node.player, node.filter)
+                    ) return countAxis(node.filter)
+                is DynamicAmount.Count ->
+                    if (node.zone == Zone.BATTLEFIELD && ownedBy(node.player, node.filter)) return countAxis(node.filter)
+            }
+            return when (node) {
+                is Collection<*> -> node.flatMapTo(HashSet(), ::visit)
+                is Map<*, *> -> node.values.flatMapTo(HashSet(), ::visit)
+                is Array<*> -> node.flatMapTo(HashSet(), ::visit)
+                else -> if (node.javaClass.name.startsWith(GraveyardSynergy.SDK_PACKAGE)) {
+                    GraveyardSynergy.fieldsOf(node.javaClass).flatMapTo(HashSet()) { visit(runCatching { it.get(node) }.getOrNull()) }
+                } else emptySet()
+            }
+        }
+
+        private fun ownedBy(player: Player, filter: GameObjectFilter): Boolean = when (player) {
+            Player.You -> filter.controllerPredicate == null || filter.controllerPredicate == ControllerPredicate.ControlledByYou
+            Player.Each -> filter.controllerPredicate == ControllerPredicate.ControlledByYou
+            else -> false
+        }
+
+        private fun countAxis(filter: GameObjectFilter): Set<SynergyAxis> {
+            if (filter.statePredicates.isNotEmpty() || filter.anyOf.isNotEmpty()) return emptySet()
+            return when (filter.cardPredicates.toSet()) {
+                setOf(CardPredicate.IsCreature) -> setOf(SynergyAxis.CREATURES_ENTER)
+                setOf(CardPredicate.IsCreature, CardPredicate.IsToken) -> setOf(SynergyAxis.TOKENS)
+                else -> emptySet()
+            }
+        }
+    }
+
+    private val DEATH_TRACKERS = setOf(
+        TurnTracker.CREATURES_DIED,
+        TurnTracker.NONTOKEN_CREATURES_DIED,
+    )
 
     /**
      * Whether [condition] asks how much life we gained this turn, reaching some amount
@@ -409,8 +566,8 @@ object SynergyAxes {
     private fun readsCreaturesEntered(condition: Condition?): Boolean = when (condition) {
         is Compare -> (condition.operator == ComparisonOperator.GTE || condition.operator == ComparisonOperator.GT) &&
             when (val left = condition.left) {
-                is DynamicAmount.CardTypeEnteredUnderControlThisTurn ->
-                    left.player == Player.You && left.cardType == CardType.CREATURE
+                is DynamicAmount.PermanentsEnteredUnderControlThisTurn ->
+                    left.player == Player.You && CardPredicate.IsCreature in left.filter.cardPredicates
                 is DynamicAmount.CardTypeEnteredUnderControlLastTurn ->
                     left.player == Player.You && left.cardType == CardType.CREATURE
                 else -> false
@@ -422,6 +579,12 @@ object SynergyAxes {
     private fun spellsCastGate(restriction: ActivationRestriction): Boolean = when (restriction) {
         is ActivationRestriction.OnlyIfCondition -> readsSpellsCastThisTurn(restriction.condition)
         is ActivationRestriction.All -> restriction.restrictions.any(::spellsCastGate)
+        else -> false
+    }
+
+    private fun creaturesEnteredGate(restriction: ActivationRestriction): Boolean = when (restriction) {
+        is ActivationRestriction.OnlyIfCondition -> readsCreaturesEntered(restriction.condition)
+        is ActivationRestriction.All -> restriction.restrictions.any(::creaturesEnteredGate)
         else -> false
     }
 
@@ -482,11 +645,17 @@ object SynergyAxes {
         // "Whenever you cast a spell that targets …" (Frontline Heroism, Vesuvan Duplimancy, Legolas)
         // watches spells that target — in practice instants, sorceries and Auras, the noncreature
         // spells this axis is fed by — so it rewards it like an instant-or-sorcery trigger does.
-        is EventPattern.SpellCastEvent ->
+        is EventPattern.SpellCastEvent -> buildSet {
             if (pattern.player == Player.You &&
                 (rewardsSpells(pattern.spellFilter) || pattern.requires.any(::requiresTargeting))
-            ) setOf(SynergyAxis.SPELLS)
-            else emptySet()
+            ) add(SynergyAxis.SPELLS)
+            // "Whenever you cast a kicked spell" (Coralhelm Chronicler, Rumbling Aftershocks), and
+            // "whenever a player kicks a spell" (Saproling Infestation), which our own kicks fire too:
+            // it waits on the deck's kicker cards.
+            if ((pattern.player == Player.You || pattern.player == Player.Each) &&
+                pattern.requires.any(::requiresKick)
+            ) add(SynergyAxis.KICKER)
+        }
         // "Whenever an instant or sorcery spell you control deals damage" (Blaze Commando, Satyr
         // Firedancer, Bloodfeather Phoenix) is paid off by the deck's burn spells.
         is EventPattern.DealsDamageEvent ->
@@ -621,6 +790,16 @@ object SynergyAxes {
         // counters arrive through an as-enters replacement rather than an effect, so the effect
         // walk above never sees them — but they are +1/+1 counters put down all the same.
         if (script.replacementEffects.any(::entersWithPlusCounters)) add(SynergyAxis.PLUS_COUNTERS)
+        // "Enchanted creature has infect" (Phyresis), "equipped creature has infect" (Grafted
+        // Exoskeleton), "creatures you control have toxic 1": our creatures' hits become poison.
+        if (!curse && script.staticAbilities.any { it is GrantKeyword && poisonKeyword(it.keyword) }) {
+            add(SynergyAxis.POISON)
+        }
+        // "Creatures you control have double strike and lifelink" (True Conviction), "equipped
+        // creature has lifelink" (Loxodon Warhammer): our creatures' hits gain us life, as a printed
+        // lifelinker's do — the lifegain axis feeds the same way the infect grant above feeds poison.
+        // A grant reaching only the opponent's creatures, or a curse's, gains us nothing.
+        if (!curse && script.staticAbilities.any(::grantsOwnLifelink)) add(SynergyAxis.LIFEGAIN)
         if (script.additionalCosts.any(::sacrifices)) add(SynergyAxis.DEATH)
         // "As an additional cost, discard a card / X cards" bins our cards like a discard effect
         // (Nahiri's Wrath, Channeled Force, Tormenting Voice).
@@ -727,8 +906,14 @@ object SynergyAxes {
         is CreateTokenCopyOfChosenPermanentEffect ->
             if (couldBeCreature(leaf.filter)) setOf(SynergyAxis.TOKENS, SynergyAxis.CREATURES_ENTER, SynergyAxis.DEATH)
             else setOf(SynergyAxis.TOKENS)
-        is AddCountersEffect -> plusCounters(leaf.counterType)
-        is AddDynamicCountersEffect -> plusCounters(leaf.counterType)
+        is AddCountersEffect -> plusCounters(leaf.counterType) + poisons(leaf.counterType, leaf.target)
+        is AddDynamicCountersEffect -> plusCounters(leaf.counterType) + poisons(leaf.counterType, leaf.target)
+        // "Target creature gains infect until end of turn" (Tainted Strike): the pumped hit is poison.
+        is com.wingedsheep.sdk.scripting.effects.GrantKeywordEffect ->
+            if (poisonKeyword(leaf.keyword)) setOf(SynergyAxis.POISON) else emptySet()
+        // "Becomes a 1/1 ... creature with flying and infect" (Inkmoth Nexus): the animated body hits as poison.
+        is com.wingedsheep.sdk.scripting.effects.BecomeCreatureEffect ->
+            if (leaf.keywords.any { poisonKeyword(it.name) }) setOf(SynergyAxis.POISON) else emptySet()
         // "The next creature spell you cast this turn enters with an additional +1/+1 counter" (Savage Summoning).
         is com.wingedsheep.sdk.scripting.effects.GrantNextSpellRiderEffect ->
             (leaf.rider as? com.wingedsheep.sdk.scripting.effects.ManaSpellRider.EntersWithCountersWhenSpent)
@@ -968,6 +1153,54 @@ object SynergyAxes {
             }
     }
 
+    /**
+     * "Target opponent gets two poison counters" (Persuasive Interrogators), "that player gets two
+     * poison counters" (Virulent Silencer): a poison counter on anyone but us. "You get a poison
+     * counter" (Phyrexian Vatmother) is the card's price.
+     */
+    private fun poisons(type: CounterType, target: EffectTarget): Set<SynergyAxis> =
+        if (type == CounterType.POISON && target != EffectTarget.Controller &&
+            target != EffectTarget.PlayerRef(Player.You)
+        ) setOf(SynergyAxis.POISON) else emptySet()
+
+    /** Infect, or a granted toxic — written `TOXIC_<n>` (`Effects.GrantToxic`, Prosthetic Injector). */
+    /** A static handing lifelink to our host or to creatures we control. */
+    private fun grantsOwnLifelink(ability: StaticAbility): Boolean =
+        ability is GrantKeyword && ability.keyword == Keyword.LIFELINK.name &&
+            (ability.filter.scope == Scope.AttachedTo ||
+                ability.filter.baseFilter.controllerPredicate == ControllerPredicate.ControlledByYou)
+
+    private fun poisonKeyword(keyword: String): Boolean =
+        keyword == Keyword.INFECT.name || keyword == Keyword.TOXIC.name || keyword.startsWith("${Keyword.TOXIC.name}_")
+
+    /**
+     * A reflective walk for an amount reading an opponent's poison counters — corrupted's
+     * `GreatestAmongPlayers(EachOpponent, PlayerCounterCount(POISON, You))`, or a direct count on an
+     * opponent. Our own poison count ("if you have ten or more poison counters") stays out.
+     */
+    private class OpponentPoisonWalk {
+        private val seen = java.util.IdentityHashMap<Any, Unit>()
+
+        fun visit(node: Any?): Boolean {
+            if (node == null || node is String || node is Number || node is Boolean || node is Char || node is Enum<*>) return false
+            if (seen.put(node, Unit) != null) return false
+            if (node is DynamicAmount.GreatestAmongPlayers && node.players in CardIntentAnalyzer.OPPONENT_PLAYERS) {
+                val inner = node.inner
+                if (inner is DynamicAmount.PlayerCounterCount && inner.counterType == CounterType.POISON) return true
+            }
+            if (node is DynamicAmount.PlayerCounterCount && node.counterType == CounterType.POISON &&
+                node.player in CardIntentAnalyzer.OPPONENT_PLAYERS
+            ) return true
+            return when (node) {
+                is Collection<*> -> node.any(::visit)
+                is Map<*, *> -> node.values.any(::visit)
+                is Array<*> -> node.any(::visit)
+                else -> node.javaClass.name.startsWith(GraveyardSynergy.SDK_PACKAGE) &&
+                    GraveyardSynergy.fieldsOf(node.javaClass).any { visit(runCatching { it.get(node) }.getOrNull()) }
+            }
+        }
+    }
+
     private fun plusCounters(type: CounterType): Set<SynergyAxis> =
         if (type == CounterType.PLUS_ONE_PLUS_ONE) setOf(SynergyAxis.PLUS_COUNTERS) else emptySet()
 
@@ -1033,6 +1266,13 @@ object SynergyAxes {
         IntentTag.REMOVAL, IntentTag.EXILE_REMOVAL, IntentTag.SWEEPER, IntentTag.NEUTRALIZE, IntentTag.FIGHT,
         IntentTag.COUNTERSPELL,
     )
+
+    /** The cast predicate holds only for a kicked spell — [SpellCastPredicate.WasKicked], alone or in every [SpellCastPredicate.AnyOf] branch. */
+    private fun requiresKick(predicate: SpellCastPredicate): Boolean = when (predicate) {
+        SpellCastPredicate.WasKicked -> true
+        is SpellCastPredicate.AnyOf -> predicate.options.all(::requiresKick)
+        else -> false
+    }
 
     /**
      * The cast-trigger requirement holds only for a spell that targets something — only a

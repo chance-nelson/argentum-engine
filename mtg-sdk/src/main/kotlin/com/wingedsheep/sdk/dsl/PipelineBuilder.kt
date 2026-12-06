@@ -624,6 +624,7 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     /**
      * Player may choose up to one *spell* from [from] ([SelectionMode.ChooseSpell]) — [filter] is
      * tested against the face that would be cast rather than the card's current characteristics.
+     * [required] is "cast it if able": one castable face must be chosen (see [SelectionMode.ChooseSpell]).
      */
     fun chooseSpell(
         from: CollectionSlot,
@@ -635,9 +636,10 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         useTargetingUI: Boolean = false,
         showAllCards: Boolean = false,
         alwaysPrompt: Boolean = false,
-        name: String? = null
+        name: String? = null,
+        required: Boolean = false
     ): CollectionSlot = select(
-        SelectionMode.ChooseSpell, from, chooser, filter, prompt, selectedLabel, remainderLabel,
+        SelectionMode.ChooseSpell(required), from, chooser, filter, prompt, selectedLabel, remainderLabel,
         useTargetingUI, showAllCards, restrictions = emptyList(), alwaysPrompt = alwaysPrompt,
         matchChosenCreatureType = false, name = name, remainderName = null, withRemainder = false
     ).selected
@@ -1332,6 +1334,35 @@ class PipelineBuilder private constructor(private val shared: Shared) {
             collectCollections = collected.zip(aggregates).associate { (each, all) -> each.key to all.key }
         )
         return aggregates
+    }
+
+    /**
+     * [forEachInGroupCollecting] for one collection whose **running union is visible to the body**:
+     * [block] receives `soFar` — everything earlier iterations recorded — and returns this
+     * iteration's handle, which is appended to it. The body can then exclude what earlier
+     * members already found, so repeated finds stay distinct. "For each creature you control, you
+     * may search your library for a creature card with the same name as that creature. Put those
+     * cards onto the battlefield" (Doubling Chant): two Grizzly Bears find two different Bears —
+     * `gather(library, SharesNameWith(IterationEntity))` then `exclude(it, soFar)` before choosing.
+     * Same engine effect ([com.wingedsheep.sdk.scripting.effects.ForEachInGroupCollectingEffect]):
+     * the loop already publishes the aggregate to the outer scope after each iteration.
+     */
+    fun forEachInGroupAccumulating(
+        filter: GroupFilter,
+        block: PipelineBuilder.(soFar: CollectionSlot) -> CollectionSlot
+    ): CollectionSlot {
+        nextIndex()
+        val aggregate = CollectionSlot(slotKey("collected", nextIndex(), null))
+        val inner = PipelineBuilder(shared)
+        val each = inner.block(aggregate)
+        require(inner.steps.isNotEmpty()) { "forEachInGroupAccumulating { } must add at least one step" }
+        require(each.key != aggregate.key) { "forEachInGroupAccumulating { } must return this iteration's slot, not soFar" }
+        steps += com.wingedsheep.sdk.scripting.effects.ForEachInGroupCollectingEffect(
+            filter = filter,
+            effects = inner.steps.toList(),
+            collectCollections = mapOf(each.key to aggregate.key)
+        )
+        return aggregate
     }
 
     /**

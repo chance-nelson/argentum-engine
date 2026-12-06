@@ -30,6 +30,76 @@ export interface Announcement {
 
 export const ANNOUNCEMENTS: readonly Announcement[] = [
   {
+    id: 'set-roe',
+    date: '2026-12-05',
+    kind: 'set',
+    setCode: 'ROE',
+    title: 'Rise of the Eldrazi is complete',
+    body:
+      "The Eldrazi titans wake on Zendikar: ramp with Eldrazi Spawn toward colourless giants whose annihilator eats the opponent's board, grow level-up creatures with spare mana, and keep your best creature alive with totem-armor umbras. Games are slow and defensive, decided by whoever lands the biggest monster first.",
+    tryIf: 'ramping into enormous monsters and long, grindy games',
+  },
+  {
+    id: 'set-m11',
+    date: '2026-12-04',
+    kind: 'set',
+    setCode: 'M11',
+    title: 'Magic 2011 is complete',
+    body:
+      "The 2011 core set mixes classics like Serra Angel, Lightning Bolt and Fireball with the five Titans, a cycle of Leylines, Mitotic Slime and Jace's Erasure for a mill plan. Drafts are straightforward colour-pair decks: fliers in white-blue, wurm ramp in red-green, mill or graveyard grinding in black, so it plays cleanly and teaches well.",
+    tryIf: 'classic core-set drafting with clean colour-pair decks',
+  },
+  {
+    id: 'set-som',
+    date: '2026-12-04',
+    kind: 'set',
+    setCode: 'SOM',
+    title: 'Scars of Mirrodin is complete',
+    body:
+      "Return to the metal plane as the Phyrexians creep in: Mirran decks count artifacts to switch on metalcraft, while infect creatures deal damage as -1/-1 counters and poison, and proliferate pushes every counter one step further. Drafts are a tug-of-war between artifact-heavy metalcraft aggro and poison decks that only need ten counters to win.",
+    tryIf: 'artifact synergies, poison counters and racing an alternate win condition',
+  },
+  {
+    id: 'set-mbs',
+    date: '2026-12-03',
+    kind: 'set',
+    setCode: 'MBS',
+    title: 'Mirrodin Besieged is complete',
+    body:
+      "Mirrodin is at war: the Mirran side swarms with battle cry attackers, metalcraft artifacts and living weapon Equipment that brings its own Germ, while the Phyrexians race to ten poison counters with infect and proliferate. Drafts are a faction choice between fast Mirran aggro and grinding Phyrexian poison decks, with artifacts holding both together.",
+    tryIf: 'faction warfare, poison counters and artifact-heavy aggro',
+  },
+  {
+    id: 'set-nph',
+    date: '2026-12-03',
+    kind: 'set',
+    setCode: 'NPH',
+    title: 'New Phyrexia is complete',
+    body:
+      "Phyrexia has won Mirrodin: Phyrexian mana lets you pay 2 life instead of coloured mana, so any deck can splash Dismember or Gut Shot, while infect creatures race to ten poison counters and Splicers flood the board with 3/3 Golems. Drafts swing between fast poison decks and grindy Golem and life-drain midrange, with your life total as one more resource to spend.",
+    tryIf: 'poison counters, paying life for power and artifact-heavy boards',
+  },
+  {
+    id: 'set-m12',
+    date: '2026-12-01',
+    kind: 'set',
+    setCode: 'M12',
+    title: 'Magic 2012 is complete',
+    body:
+      "The 2012 core set: bloodthirst creatures arrive bigger if you dealt damage first, cheap Phantasmal Illusions hit hard but die to any targeting, and the Titans and Mages anchor a classic toolbox of removal, fliers and burn. Drafts are straightforward two-colour decks where tempo, evasion and smart combat tricks decide the game.",
+    tryIf: 'classic core-set Limited, aggressive starts and clean two-colour decks',
+  },
+  {
+    id: 'set-isd',
+    date: '2026-11-29',
+    kind: 'set',
+    setCode: 'ISD',
+    title: 'Innistrad is complete',
+    body:
+      "The original gothic-horror plane: double-faced werewolves transform when a turn passes without spells, flashback turns your graveyard into a second hand, and morbid rewards you for every creature that died this turn. Drafts are tribal two-colour decks (Spirits fly, Zombies and self-mill skaabs recur, Vampires and Werewolves hit hard) where the humans hold the line.",
+    tryIf: 'tribal synergies, graveyard value and transforming double-faced cards',
+  },
+  {
     id: 'set-dka',
     date: '2026-11-28',
     kind: 'set',

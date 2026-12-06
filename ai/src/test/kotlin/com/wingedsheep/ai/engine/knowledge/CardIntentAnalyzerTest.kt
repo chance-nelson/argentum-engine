@@ -73,6 +73,22 @@ class CardIntentAnalyzerTest : ScenarioTestBase() {
             }
         }
 
+        test("granting umbra armor to the Auras on your permanents reads as a death shield") {
+            withClue("Umbra Mystic: Auras attached to permanents you control have umbra armor") {
+                val intent = intentOf("Umbra Mystic")
+                intent.tags shouldContain IntentTag.PROTECTION
+            }
+        }
+
+        test("a self-shuffle whose dig puts the named card back into play reads as a save, not a mill") {
+            withClue("Mirror-Mad Phantasm: owner shuffles it in, reveals until it, puts it onto the battlefield") {
+                val tags = intentOf("Mirror-Mad Phantasm").tags
+                tags shouldContain IntentTag.PROTECTION
+                tags shouldNotContain IntentTag.MILL
+                tags shouldNotContain IntentTag.DRAW
+            }
+        }
+
         test("keywords borrowed from a pool of cards read as the grants they may become") {
             withClue("Soulflayer: flying, trample, … and hexproof from its delved creature cards") {
                 val tags = intentOf("Soulflayer").tags

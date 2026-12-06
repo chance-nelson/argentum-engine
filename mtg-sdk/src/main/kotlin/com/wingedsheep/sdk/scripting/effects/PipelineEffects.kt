@@ -254,8 +254,10 @@ sealed interface CardSource {
      * equipment here, then a [SelectionMode.ChooseUpTo]`(1)` select + a destroying move pick
      * and destroy at most one. The host typically comes from a spell's own target
      * ([EffectTarget.ContextTarget]); any [EffectTarget] that resolves to a permanent works
-     * (Self, TriggeringEntity, …). Yields nothing when the host has left play or has no
-     * matching attachments.
+     * (Self, TriggeringEntity, …), and so does one that resolves to a **player** — the Auras
+     * enchanting them: "destroy all Curses attached to you" (Witchbane Orb) is
+     * `AttachedTo(EffectTarget.Controller, Enchantment.withSubtype(CURSE))`. Yields nothing when
+     * the host has left play or has no matching attachments.
      *
      * [zone] names where the gathered objects are *now*. The default, [Zone.BATTLEFIELD], is the
      * attached permanents above. Any other zone reads the last-known attachments of a host that
@@ -592,11 +594,23 @@ sealed interface CardDestination {
 sealed interface SelectionMode {
     val description: String
 
-    /** Choose at most one spell, testing the filter against the face that will be cast. */
+    /**
+     * Choose a spell from the collection, testing the filter against each face that could be cast
+     * (an Adventure, a split half, a modal back face) rather than the card's current characteristics.
+     *
+     * [required] is "cast it if able" (Omen Machine, Spelltwine): the chooser must pick one, and only
+     * faces that could actually be cast right now — every required target slot has a legal target,
+     * no cast prohibition stops it — are offered. A lone card with a lone castable face is selected
+     * without asking; a card with no castable face is not selected (it "remains where it is").
+     * Castability is judged for the chooser making a plain resolution-time cast (feed it to a bare
+     * `CastFromCollectionWithoutPayingCost`, as both cards do); it does not see a modal spell's
+     * per-mode targets or an additional cost, which the cast itself checks.
+     * Without it (the default) the choice is "you may cast": zero or one spell, any matching face.
+     */
     @SerialName("ChooseSpell")
     @Serializable
-    data object ChooseSpell : SelectionMode {
-        override val description: String = "choose up to one spell"
+    data class ChooseSpell(val required: Boolean = false) : SelectionMode {
+        override val description: String = if (required) "choose a spell" else "choose up to one spell"
     }
 
     /**
@@ -1035,7 +1049,9 @@ enum class CardOrder {
  * @property revealed Whether the gathered cards are revealed to all players
  * @property lookAudience For a non-public library look (`revealed = false`), who privately sees
  *   the cards. Defaults to [LookAudience.Controller] (Scry / Surveil / look-at-top-N). Ignored
- *   when [revealed] is `true` (a public reveal shows everyone) or for non-library sources.
+ *   when [revealed] is `true` (a public reveal shows everyone) or for non-library sources. Whoever
+ *   looks may keep looking at a card the pipeline then exiles face down (CR 406.3), so an exile
+ *   that gives no look ("You can't look at it", Necropotence) gathers with [LookAudience.None].
  * @property search This gather *is* a search of a library (CR 701.23) — the "search your library
  *   for …" step, not a bulk move of a whole library (Jace, the Mind Sculptor's −12) or a look at
  *   its top. A gather is the only place a search can be told apart from those, so the flag rides
@@ -1363,7 +1379,7 @@ data class SelectFromCollectionEffect(
             is SelectionMode.Random -> "${amount(s.count)} of those cards at random"
             SelectionMode.ChooseAnyNumber -> "any number of those cards"
             SelectionMode.All -> "all of those cards"
-            SelectionMode.ChooseSpell -> "up to one spell"
+            is SelectionMode.ChooseSpell -> if (s.required) "a spell" else "up to one spell"
         }
         append(if (subject == null) "Choose $what" else "$subject chooses $what")
     }

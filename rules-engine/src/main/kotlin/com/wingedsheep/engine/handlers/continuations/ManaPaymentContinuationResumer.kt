@@ -717,16 +717,15 @@ class ManaPaymentContinuationResumer(
                 state, spellEntityId, grantFreeCast = false, controllerId = controllerId,
                 counteringSourceId = counteringSourceId
             )
-            CounterDestination.Hand ->
-                services.stackResolver.counterSpellToHand(
-                    state, spellEntityId, countererId = controllerId, counteringSourceId = counteringSourceId
-                )
+            CounterDestination.Hand -> services.stackResolver.counterSpellToHand(
+                state, spellEntityId, countererId = controllerId, counteringSourceId = counteringSourceId
+            )
             CounterDestination.Graveyard -> services.stackResolver.counterSpellOrAbility(
                 state, spellEntityId, countererId = controllerId, counteringSourceId = counteringSourceId
             )
             is CounterDestination.Library -> counterSpellToLibrary(
-                state, services.spellCounterer, spellEntityId, destination, controllerId,
-                sourceId = counteringSourceId, storeCounteredAs = storeCounteredAs
+                state, services.spellCounterer, spellEntityId, destination, controllerId, sourceId = counteringSourceId,
+                storeCounteredAs = storeCounteredAs
             )
         }
         // A destination that needs the counterer's choice (Hinder's top or bottom) pauses; its

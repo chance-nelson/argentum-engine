@@ -21,13 +21,10 @@ import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.engine.state.components.identity.ControllerComponent
 import com.wingedsheep.engine.state.components.identity.PlayWithoutPayingCostComponent
 import com.wingedsheep.engine.state.components.stack.*
-import com.wingedsheep.engine.mechanics.durations.GrantDurationGate
-import com.wingedsheep.engine.mechanics.targeting.SourceKindProtection
 import com.wingedsheep.engine.state.permissions.MayPlayPermission
 import com.wingedsheep.engine.state.permissions.addMayPlayPermission
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.EntityId
-import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.GrantCantBeCountered
 import com.wingedsheep.sdk.scripting.effects.LibraryChoicePosition
 import com.wingedsheep.sdk.scripting.targets.*
@@ -66,9 +63,8 @@ class SpellCounterer(
     ): ExecutionResult {
         val container = state.getEntity(entityId)
             ?: return ExecutionResult.error(state, "Stack object not found: $entityId")
-        return if (container.has<SpellOnStackComponent>()) {
-            counterSpell(state, entityId, countererId, counteringSourceId)
-        } else counterAbility(state, entityId)
+        return if (container.has<SpellOnStackComponent>()) counterSpell(state, entityId, countererId, counteringSourceId)
+        else counterAbility(state, entityId)
     }
 
     /**
@@ -77,10 +73,10 @@ class SpellCounterer(
      * @param countererId the controller of the spell or ability doing the countering — the "you"
      *   of a counter replacement ([ExileCounteredSpellInstead], Guile). Null when unknown, in which
      *   case no such replacement applies.
-     * @param counteringSourceId the spell or ability doing the countering. Only a *spell* named here
-     *   is caught by a shield narrowed with [GrantCantBeCountered.counteredBy] (Autumn's Veil's
-     *   "can't be countered by blue or black spells"). Null when the caller doesn't know it, in
-     *   which case no such narrowed shield applies.
+     * @param counteringSourceId the source of the counter — the resolving spell, or an ability's
+     *   source — when known. A "can't be countered by <filter> spells" grant (Autumn's Veil) only
+     *   stops a counter whose source is a spell on the stack matching its filter; with no known
+     *   source such a grant doesn't apply.
      */
     fun counterSpell(
         state: GameState,
@@ -194,9 +190,7 @@ class SpellCounterer(
         countererId: EntityId? = null,
         counteringSourceId: EntityId? = null
     ): ExecutionResult =
-        counterSpellIntoOwnersZone(
-            state, spellId, countererId, Zone.HAND, position = null, counteringSourceId = counteringSourceId
-        )
+        counterSpellIntoOwnersZone(state, spellId, countererId, Zone.HAND, position = null, counteringSourceId)
 
     /**
      * Counter a spell on the stack and put it into its owner's **library** at [position] instead
@@ -215,8 +209,7 @@ class SpellCounterer(
         position: LibraryChoicePosition,
         countererId: EntityId? = null,
         counteringSourceId: EntityId? = null
-    ): ExecutionResult =
-        counterSpellIntoOwnersZone(state, spellId, countererId, Zone.LIBRARY, position, counteringSourceId)
+    ): ExecutionResult = counterSpellIntoOwnersZone(state, spellId, countererId, Zone.LIBRARY, position, counteringSourceId)
 
     /**
      * Whether countering [spellId] now would actually send it to the countering effect's printed
@@ -264,7 +257,7 @@ class SpellCounterer(
         countererId: EntityId?,
         printedZone: Zone,
         position: LibraryChoicePosition?,
-        counteringSourceId: EntityId? = null
+        counteringSourceId: EntityId?
     ): ExecutionResult {
         if (spellId !in state.stack) {
             return ExecutionResult.error(state, "Spell not on stack: $spellId")
@@ -724,43 +717,7 @@ class SpellCounterer(
         return predicateEvaluator.conditions.evaluate(state, condition, EffectContext.forSpellOnStack(spellId, spell))
     }
 
-    /**
-     * Whether a [GrantCantBeCountered] narrowed by [counteredBy] can stop *this* counter: the
-     * countering object must be a **spell** on the stack that [counteredBy] describes — Autumn's
-     * Veil says "by blue or black **spells**", so a ward or an enters-the-battlefield counter lands
-     * whatever the colour of its source — and a source that is unknown (null) or already gone
-     * matches nothing, so a narrowed shield never blocks it. The split
-     * [com.wingedsheep.engine.mechanics.targeting.UntargetableByRules] draws for
-     * [com.wingedsheep.sdk.scripting.CardsInZonesCantBeTargeted.spellFilter], read off the
-     * countering stack object instead of the targeting one.
-     */
-    private fun counteringSpellMatches(
-        state: GameState,
-        counteringSourceId: EntityId?,
-        counteredBy: GameObjectFilter,
-        context: PredicateContext
-    ): Boolean {
-        val sourceId = counteringSourceId ?: return false
-        if (!SourceKindProtection.isSpell(state, sourceId)) return false
-        return counteredBy == GameObjectFilter.Any ||
-            predicateEvaluator.matches(state, state.projectedState, sourceId, counteredBy, context)
-    }
-
-    /**
-     * Whether a [GrantCantBeCountered] in force covers [spellId]: one printed by a battlefield
-     * permanent, one granted to a player for a duration by a resolving spell (Autumn's Veil), or one
-     * a player effect carries (Domri's +1).
-     *
-     * Each read's predicate context takes the shield's holder as `You`, so filters using
-     * `youControl()` mean "the granter's controller controls X": Hexing Squelcher protects its own
-     * controller's spells, not every player's. A shield narrowed by
-     * [GrantCantBeCountered.counteredBy] is checked against [counteringSourceId] first.
-     */
-    private fun isGrantedCantBeCountered(
-        state: GameState,
-        spellId: EntityId,
-        counteringSourceId: EntityId?
-    ): Boolean {
+    private fun isGrantedCantBeCountered(state: GameState, spellId: EntityId, counteringSourceId: EntityId?): Boolean {
         for (playerId in state.turnOrder) {
             for (entityId in state.getBattlefield(playerId)) {
                 val def = state.getEntity(entityId)?.faceUpCardDefinition(cardRegistry) ?: continue
@@ -769,33 +726,11 @@ class SpellCounterer(
                 val context = PredicateContext(controllerId = sourceControllerId, sourceId = entityId)
                 for (ability in def.staticAbilities) {
                     if (ability is GrantCantBeCountered) {
-                        val counteredBy = ability.counteredBy
-                        if (counteredBy != null &&
-                            !counteringSpellMatches(state, counteringSourceId, counteredBy, context)
-                        ) continue
                         if (predicateEvaluator.matches(state, state.projectedState, spellId, ability.filter, context)) {
                             return true
                         }
                     }
                 }
-            }
-        }
-
-        // A shield granted to a *player* for a duration. The holder is a player, so this is a rule
-        // about the game: it outlives the spell that granted it and covers spells cast afterwards.
-        // Read like the battlefield statics above, with the player as `You` and the grant's own
-        // duration gate, as a granted target lock is (UntargetableByRules.zoneLocks).
-        for (grant in state.grantedStaticAbilities) {
-            val shield = grant.ability as? GrantCantBeCountered ?: continue
-            if (grant.entityId !in state.turnOrder) continue
-            if (!GrantDurationGate.holds(state, grant.entityId, grant.sourceId, grant.duration)) continue
-            val context = PredicateContext(controllerId = grant.entityId, sourceId = grant.entityId)
-            val counteredBy = shield.counteredBy
-            if (counteredBy != null &&
-                !counteringSpellMatches(state, counteringSourceId, counteredBy, context)
-            ) continue
-            if (predicateEvaluator.matches(state, state.projectedState, spellId, shield.filter, context)) {
-                return true
             }
         }
 
@@ -811,10 +746,15 @@ class SpellCounterer(
                 ?.get<com.wingedsheep.engine.state.components.player.SpellsCantBeCounteredComponent>()
             if (component != null) {
                 val context = PredicateContext(controllerId = spellController, sourceId = spellController)
-                for (filter in component.filters) {
-                    if (predicateEvaluator.matches(state, state.projectedState, spellId, filter, context)) {
-                        return true
-                    }
+                for (grant in component.grants) {
+                    if (!predicateEvaluator.matches(state, state.projectedState, spellId, grant.spellFilter, context)) continue
+                    val counteredBy = grant.counteredBy ?: return true
+                    // "Can't be countered by <filter> spells" (Autumn's Veil): only a counter whose
+                    // source is a spell — judged as it is on the stack, while it resolves — and
+                    // matches the filter is stopped. An ability (from any source) still counters.
+                    if (counteringSourceId != null && state.isSpellOnStack(counteringSourceId) &&
+                        predicateEvaluator.matches(state, state.projectedState, counteringSourceId, counteredBy, context)
+                    ) return true
                 }
             }
         }
@@ -823,7 +763,7 @@ class SpellCounterer(
 
     /**
      * Whether an activated/triggered ability on the stack ([abilityId]) can't be countered because a
-     * battlefield [GrantCantBeCountered] with [GrantCantBeCountered.includesAbilities] set covers it (its filter matches
+     * battlefield [GrantCantBeCountered] with `includesAbilities = true` covers it (its filter matches
      * the ability — an unrestricted `GameObjectFilter.Any` matches every ability). Spider-Punk's
      * "Spells and abilities can't be countered."
      */

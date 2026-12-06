@@ -5,10 +5,12 @@ import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.ManaCost
+import com.wingedsheep.sdk.core.ManaSymbolKind
 import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.scripting.events.DamageType
 import com.wingedsheep.sdk.scripting.predicates.BlockDirection
+import com.wingedsheep.sdk.scripting.predicates.BlockHistoryWindow
 import com.wingedsheep.sdk.scripting.predicates.CardPredicate
 import com.wingedsheep.sdk.scripting.predicates.ControlMark
 import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
@@ -280,7 +282,10 @@ interface ObjectFilterBuilder<out Self> {
     fun manaValueIsOdd() = withCardPredicate(CardPredicate.ManaValueIsOdd)
 
     /** Printed mana cost contains an {X} symbol (Paradox Surveyor). */
-    fun hasXInManaCost() = withCardPredicate(CardPredicate.HasXInManaCost)
+    fun hasXInManaCost() = withCardPredicate(CardPredicate.HasManaSymbolInCost(ManaSymbolKind.X))
+
+    /** Printed mana cost contains a Phyrexian (or hybrid Phyrexian) symbol — "with {H} in its mana cost" (Rage Extractor). */
+    fun hasPhyrexianManaSymbol() = withCardPredicate(CardPredicate.HasManaSymbolInCost(ManaSymbolKind.PHYREXIAN))
 
     /** Printed mana cost has the same mana symbol more than once — `{X}{X}{R}`, `{G}{G}` (Jegantha). */
     fun hasRepeatedManaSymbol() = withCardPredicate(CardPredicate.HasRepeatedManaSymbol)
@@ -537,6 +542,14 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun sharingNameWithPermanentYouControl(filter: GameObjectFilter) =
         withCardPredicate(CardPredicate.SharesNameWithYourCard(filter))
+
+    /**
+     * Must have the same name as at least one permanent matching [filter] on the battlefield,
+     * **whoever controls it** — "if it has the same name as a permanent" (Mitotic Manipulation).
+     * The any-controller form of [sharingNameWithPermanentYouControl].
+     */
+    fun sharingNameWithPermanent(filter: GameObjectFilter = GameObjectFilter.Permanent) =
+        withCardPredicate(CardPredicate.SharesNameWithYourCard(filter, anyController = true))
 
     /**
      * Must have the same name as at least one card matching [filter] in the evaluating player's own
@@ -1216,7 +1229,7 @@ interface ObjectFilterBuilder<out Self> {
      * creatures that blocked or were blocked by it this turn" (Gaze of the Gorgon).
      */
     fun blockedOrWasBlockedByThisTurn(reference: EffectTarget.SingleEntity) =
-        withStatePredicate(StatePredicate.BlockPairedWithEntityThisTurn(reference, BlockDirection.EITHER))
+        withStatePredicate(StatePredicate.BlockPairedWithEntity(reference, BlockDirection.EITHER))
 
     /**
      * Must have been blocked by the creature [reference] names this turn — "all creatures that were
@@ -1224,7 +1237,18 @@ interface ObjectFilterBuilder<out Self> {
      * this turn" (Glyph of Delusion).
      */
     fun wasBlockedByThisTurn(reference: EffectTarget.SingleEntity) =
-        withStatePredicate(StatePredicate.BlockPairedWithEntityThisTurn(reference, BlockDirection.BLOCKED_BY))
+        withStatePredicate(StatePredicate.BlockPairedWithEntity(reference, BlockDirection.BLOCKED_BY))
+
+    /**
+     * Must have been blocked by the creature [reference] names during the combat in progress —
+     * "each creature it blocked this combat" (Cathedral Membrane). Unlike the live
+     * `IsBlockedBySource`, it keeps matching after the pairing ends (the blocker died or either
+     * creature was removed from combat); a block from an earlier combat this turn doesn't count.
+     */
+    fun wasBlockedByThisCombat(reference: EffectTarget.SingleEntity) =
+        withStatePredicate(
+            StatePredicate.BlockPairedWithEntity(reference, BlockDirection.BLOCKED_BY, BlockHistoryWindow.THIS_COMBAT)
+        )
 
     /** Must have at least one Equipment attached */
     fun equipped() = withStatePredicate(StatePredicate.IsEquipped)

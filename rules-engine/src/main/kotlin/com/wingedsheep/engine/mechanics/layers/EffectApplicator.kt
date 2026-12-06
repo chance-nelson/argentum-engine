@@ -500,6 +500,10 @@ internal class EffectApplicator(
                 is Modification.SetCantBlock -> {
                     values.cantBlock = true
                 }
+                is Modification.SetCantBeBlocked -> {
+                    // A rules effect, not a gained ability: no "can't gain" prohibition applies to it.
+                    values.keywords.add(com.wingedsheep.sdk.core.AbilityFlag.CANT_BE_BLOCKED.name)
+                }
                 is Modification.SetCantBeTurnedFaceUp -> {
                     values.cantBeTurnedFaceUp = true
                 }
@@ -514,11 +518,30 @@ internal class EffectApplicator(
                     values.mustAttack = true
                     values.mustAttackOtherThan.add(mod.playerId)
                 }
+                is Modification.SetMustAttackDefender -> {
+                    values.mustAttackDefenders.add(mod.defender)
+                }
                 is Modification.SetMustBlock -> {
                     values.mustBlock = true
                 }
                 is Modification.CanBlockAdditional -> {
-                    values.additionalBlockCount += mod.count
+                    val dynamic = mod.dynamicCount
+                    if (dynamic == null) {
+                        values.additionalBlockCount += mod.count
+                    } else {
+                        val controllerId = projectedValues[effect.sourceId]?.controllerId
+                            ?: state.getEntity(effect.sourceId)?.get<ControllerComponent>()?.playerId
+                        if (controllerId != null) {
+                            val context = EffectContext(
+                                sourceId = effect.sourceId,
+                                controllerId = controllerId,
+                                affectedEntityId = entityId
+                            )
+                            val intermediateProjected = buildIntermediateProjectedState(state, projectedValues)
+                            values.additionalBlockCount +=
+                                dynamicAmountEvaluator.evaluate(state, dynamic, context, intermediateProjected).coerceAtLeast(0)
+                        }
+                    }
                 }
                 is Modification.ManaAbilitiesCostLife -> {
                     values.manaAbilityLifeTax += mod.amount

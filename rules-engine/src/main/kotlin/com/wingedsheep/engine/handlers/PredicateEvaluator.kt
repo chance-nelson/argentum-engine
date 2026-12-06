@@ -575,7 +575,7 @@ class PredicateEvaluator(
             is CardPredicate.HasSubtypeFromVariable,
             is CardPredicate.HasSubtypeInEachStoredGroup,
             is CardPredicate.HasSubtypeInStoredList,
-            CardPredicate.HasXInManaCost,
+            is CardPredicate.HasManaSymbolInCost,
             CardPredicate.HasRepeatedManaSymbol,
             is CardPredicate.ManaCostIs,
             CardPredicate.IsActivatedAbility,
@@ -812,8 +812,8 @@ class PredicateEvaluator(
 
     /**
      * The creature/other subtypes an object effectively has for "shares a type with" / chosen-type
-     * comparisons. Battlefield permanents use their projected subtype set (empty if face down,
-     * Rule 708.2); non-battlefield objects use their printed subtypes plus any cross-zone "is the
+     * comparisons. Battlefield permanents use their projected subtype set (a face-down one has only
+     * the subtypes it gained, CR 708.2a); non-battlefield objects use their printed subtypes plus any cross-zone "is the
      * chosen type" grants ([ProjectedState.crossZoneGrantedSubtypes]). Changeling is intentionally
      * *not* folded in here (callers that honor Changeling check it separately), preserving the
      * pre-existing semantics of the share/chosen predicates.
@@ -825,9 +825,7 @@ class PredicateEvaluator(
         card: CardComponent,
         projectedValues: ProjectedValues?
     ): Set<String> {
-        if (projectedValues != null) {
-            return if (projectedValues.isFaceDown) emptySet() else projectedValues.subtypes
-        }
+        if (projectedValues != null) return projectedValues.subtypes
         return card.typeLine.subtypes.map { it.value }.toSet() +
             projected.crossZoneGrantedSubtypes(state, entityId)
     }
@@ -1043,43 +1041,22 @@ class PredicateEvaluator(
             CardPredicate.IsMonocolored -> colors.size == 1
             is CardPredicate.HasExactlyColors -> colors.size == predicate.count
 
-            // Subtype predicates - use projected subtypes when available (for text-changing effects)
-            // Face-down creatures have no subtypes (Rule 708.2)
-            is CardPredicate.HasSubtype -> {
-                if (projectedValues?.isFaceDown == true) {
-                    false
-                } else {
-                    projectedValues?.subtypes?.any { it.equals(predicate.subtype.value, ignoreCase = true) }
-                        ?: matchesBaseSubtype(state, projected, entityId, card, predicate.subtype)
+            // Subtype predicates - use projected subtypes when available (for text-changing effects).
+            // A face-down permanent's projection starts with no subtypes (CR 708.2a) and holds any it gained.
+            is CardPredicate.HasSubtype ->
+                projectedValues?.subtypes?.any { it.equals(predicate.subtype.value, ignoreCase = true) }
+                    ?: matchesBaseSubtype(state, projected, entityId, card, predicate.subtype)
+            is CardPredicate.NotSubtype ->
+                projectedValues?.subtypes?.none { it.equals(predicate.subtype.value, ignoreCase = true) }
+                    ?: !matchesBaseSubtype(state, projected, entityId, card, predicate.subtype)
+            is CardPredicate.HasAnyOfSubtypes ->
+                predicate.subtypes.any { subtype ->
+                    projectedValues?.subtypes?.any { it.equals(subtype.value, ignoreCase = true) }
+                        ?: matchesBaseSubtype(state, projected, entityId, card, subtype)
                 }
-            }
-            is CardPredicate.NotSubtype -> {
-                if (projectedValues?.isFaceDown == true) {
-                    true  // Face-down has no subtypes
-                } else {
-                    val hasSubtype = projectedValues?.subtypes?.any { it.equals(predicate.subtype.value, ignoreCase = true) }
-                        ?: matchesBaseSubtype(state, projected, entityId, card, predicate.subtype)
-                    !hasSubtype
-                }
-            }
-            is CardPredicate.HasAnyOfSubtypes -> {
-                if (projectedValues?.isFaceDown == true) {
-                    false
-                } else {
-                    predicate.subtypes.any { subtype ->
-                        projectedValues?.subtypes?.any { it.equals(subtype.value, ignoreCase = true) }
-                            ?: matchesBaseSubtype(state, projected, entityId, card, subtype)
-                    }
-                }
-            }
-            is CardPredicate.HasBasicLandType -> {
-                if (projectedValues?.isFaceDown == true) {
-                    false  // Face-down has no land types
-                } else {
-                    projectedValues?.subtypes?.any { it.equals(predicate.landType, ignoreCase = true) }
-                        ?: card.typeLine.hasSubtype(com.wingedsheep.sdk.core.Subtype(predicate.landType))
-                }
-            }
+            is CardPredicate.HasBasicLandType ->
+                projectedValues?.subtypes?.any { it.equals(predicate.landType, ignoreCase = true) }
+                    ?: card.typeLine.hasSubtype(com.wingedsheep.sdk.core.Subtype(predicate.landType))
 
             // Name predicates
             // A face-down permanent has no name (CR 708.2a), so it matches no name predicate —
@@ -1185,10 +1162,10 @@ class PredicateEvaluator(
                 val cmc = if (projectedValues?.isFaceDown == true) 0 else ManaValues.of(state, entityId, card)
                 cmc % 2 != 0
             }
-            CardPredicate.HasXInManaCost -> {
-                // Inspect the printed cost's {X} symbol, not the computed CMC. Face-down objects
+            is CardPredicate.HasManaSymbolInCost -> {
+                // Inspect the printed cost's symbols, not the computed CMC. Face-down objects
                 // (Rule 708.2 — no mana cost) never match.
-                if (projectedValues?.isFaceDown == true) false else card.manaCost.hasX
+                if (projectedValues?.isFaceDown == true) false else card.manaCost.has(predicate.kind)
             }
             CardPredicate.HasRepeatedManaSymbol ->
                 if (projectedValues?.isFaceDown == true) false else card.manaCost.hasRepeatedSymbol
@@ -1484,9 +1461,11 @@ class PredicateEvaluator(
                 val name = projectedValues?.name ?: card.name
                 if (name.isBlank()) return false
                 val controllerId = context?.controllerId ?: return false
-                // On the battlefield "yours" is control; every other zone is keyed by owner.
+                // On the battlefield "yours" is control (or every permanent, for "a permanent");
+                // every other zone is keyed by owner.
                 val compared = if (predicate.zone == Zone.BATTLEFIELD) {
-                    state.getBattlefield().asSequence().filter { projected.getController(it) == controllerId }
+                    state.getBattlefield().asSequence()
+                        .filter { predicate.anyController || projected.getController(it) == controllerId }
                 } else {
                     state.getZone(controllerId, predicate.zone).asSequence()
                 }
@@ -1872,7 +1851,7 @@ class PredicateEvaluator(
         // in the same order as TargetResolutionUtils.resolveDefendingPlayer (CR 508.5): "whenever a
         // creature you control attacks, … target creature defending player controls" names that
         // creature's defender, whether or not the source is attacking too.
-        is EffectTarget.PlayerRef -> when (target.player) {
+        is EffectTarget.PlayerRef -> when (val player = target.player) {
             Player.DefendingPlayer -> TargetResolutionUtils
                 .defendingPlayerOfTriggerOrSource(state, context.triggeringEntityId, context.sourceId)
             // "…deals combat damage to a player, [that player] …" (Balefire Dragon). A self-bound
@@ -1892,7 +1871,7 @@ class PredicateEvaluator(
             Player.ControllerOfSource -> context.sourceId
                 ?.let { TargetResolutionUtils.controllerOf(state, it, projected) }
             // "the same owner as this" — the source card's immutable owner, in any zone.
-            Player.OwnerOfSource -> context.sourceId?.let { state.getEntity(it) }?.let {
+            is Player.OwnerOf -> context.sourceId?.takeIf { player.entity == EffectTarget.Self }?.let { state.getEntity(it) }?.let {
                 it.get<com.wingedsheep.engine.state.components.identity.OwnerComponent>()?.playerId
                     ?: it.get<CardComponent>()?.ownerId
             }
@@ -2530,16 +2509,24 @@ class PredicateEvaluator(
             }
 
             // "…that blocked or were blocked by it this turn" (Gaze of the Gorgon) / "…that were
-            // blocked by that creature this turn" (Glyph of Doom) — the candidate's own turn-scoped
-            // partner record, so it still matches after the referenced creature has left the
-            // battlefield.
-            is StatePredicate.BlockPairedWithEntityThisTurn -> {
+            // blocked by that creature this turn" (Glyph of Doom) / "each creature it blocked this
+            // combat" (Cathedral Membrane) — the candidate's own turn- or combat-scoped partner
+            // record, so it still matches after the referenced creature has left the battlefield.
+            is StatePredicate.BlockPairedWithEntity -> {
                 val referenced = resolveEntity(state, predicate.reference, context, projected)
-                val partners = container.get<com.wingedsheep.engine.state.components.combat.CombatPartnersThisTurnComponent>()
-                referenced != null && partners != null && when (predicate.direction) {
-                    BlockDirection.BLOCKED -> referenced in partners.blockedIds
-                    BlockDirection.BLOCKED_BY -> referenced in partners.blockedByIds
-                    BlockDirection.EITHER -> referenced in partners.blockedIds || referenced in partners.blockedByIds
+                    ?: return false
+                val (blocked, blockedBy) = when (predicate.window) {
+                    com.wingedsheep.sdk.scripting.predicates.BlockHistoryWindow.THIS_TURN ->
+                        container.get<com.wingedsheep.engine.state.components.combat.CombatPartnersThisTurnComponent>()
+                            ?.let { it.blockedIds to it.blockedByIds }
+                    com.wingedsheep.sdk.scripting.predicates.BlockHistoryWindow.THIS_COMBAT ->
+                        container.get<com.wingedsheep.engine.state.components.combat.CombatPartnersThisCombatComponent>()
+                            ?.let { it.blockedIds to it.blockedByIds }
+                } ?: return false
+                when (predicate.direction) {
+                    BlockDirection.BLOCKED -> referenced in blocked
+                    BlockDirection.BLOCKED_BY -> referenced in blockedBy
+                    BlockDirection.EITHER -> referenced in blocked || referenced in blockedBy
                 }
             }
 
@@ -3045,8 +3032,8 @@ class PredicateEvaluator(
             CardPredicate.ManaValueIsEven -> record.manaValue % 2 == 0
             CardPredicate.ManaValueIsOdd -> record.manaValue % 2 != 0
             // A cast-spell record stores the resolved mana value, not the printed cost, so we
-            // cannot recover whether {X} was in the printed cost — nor its colored pips.
-            CardPredicate.HasXInManaCost -> false
+            // cannot recover which symbols were in the printed cost — nor its colored pips.
+            is CardPredicate.HasManaSymbolInCost -> false
             CardPredicate.HasRepeatedManaSymbol -> false
             is CardPredicate.ManaCostIs -> false
             is CardPredicate.ColoredManaSymbolsAtLeast -> false

@@ -3,6 +3,7 @@ package com.wingedsheep.sdk.scripting.predicates
 import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.ManaCost
+import com.wingedsheep.sdk.core.ManaSymbolKind
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.core.Zone
@@ -660,15 +661,21 @@ sealed interface CardPredicate : TextReplaceable<CardPredicate> {
     }
 
     /**
-     * Matches a card whose printed mana cost contains an {X} symbol (e.g. "a card with {X} in its
-     * mana cost", Paradox Surveyor). This inspects the printed cost's `hasX` flag, not the computed
-     * mana value — so a card on the stack cast with X=0 still matches by its printed cost, and a
-     * face-down object (no mana cost) never matches.
+     * Matches a card whose printed mana cost contains a symbol of [kind] — "a card with {X} in its
+     * mana cost" (Paradox Surveyor, [ManaSymbolKind.X]) or "a spell with {H} in its mana cost"
+     * (Rage Extractor, [ManaSymbolKind.PHYREXIAN]: Phyrexian and hybrid Phyrexian pips, CR 107.4f).
+     * This inspects the printed symbols, not the computed mana value or how the cost was paid — so
+     * a spell cast with X=0, or with its `{R/P}` paid by 2 life, still matches — and a face-down
+     * object (no mana cost, CR 708.2) never matches. The cast-record path returns `false` (a
+     * record stores the mana value, not the printed cost).
+     *
+     * Closest neighbours: [ColoredManaSymbolsAtLeast] counts pips by colour, so it can't tell
+     * `{R}` from `{R/P}`; [HasRepeatedManaSymbol] and [ManaCostIs] read the whole cost's shape.
      */
-    @SerialName("HasXInManaCost")
+    @SerialName("HasManaSymbolInCost")
     @Serializable
-    data object HasXInManaCost : CardPredicate {
-        override val description: String = "with {X} in its mana cost"
+    data class HasManaSymbolInCost(val kind: ManaSymbolKind) : CardPredicate {
+        override val description: String = "with ${kind.oracleSymbol} in its mana cost"
     }
 
     /**
@@ -680,7 +687,7 @@ sealed interface CardPredicate : TextReplaceable<CardPredicate> {
      * cast-record path returns `false` (a record stores the mana value, not the printed cost).
      *
      * Jegantha's companion condition is `EachCard(Any.not(hasRepeatedManaSymbol))`. Closest
-     * neighbours: [HasXInManaCost] inspects one symbol; [ColoredManaSymbolsAtLeast] counts pips of
+     * neighbours: [HasManaSymbolInCost] inspects one symbol; [ColoredManaSymbolsAtLeast] counts pips of
      * a colour set without telling `{W}{U}` from `{U}{U}`; [ManaCostIs] compares one whole cost.
      */
     @SerialName("HasRepeatedManaSymbol")
@@ -698,7 +705,7 @@ sealed interface CardPredicate : TextReplaceable<CardPredicate> {
      * parses to the empty cost — and face-down objects (no mana cost, CR 708.2) never match.
      *
      * Closest neighbours: [ManaValueEquals] reads the computed number, so it cannot tell `{1}`
-     * from `{U}`; [HasXInManaCost] inspects one symbol, not the whole cost.
+     * from `{U}`; [HasManaSymbolInCost] inspects one symbol, not the whole cost.
      */
     @SerialName("ManaCostIs")
     @Serializable
@@ -1285,6 +1292,9 @@ sealed interface CardPredicate : TextReplaceable<CardPredicate> {
      *   "… as **another** permanent you control" (`filter = GameObjectFilter.Permanent`,
      *   [excludeSelf] = true). [excludeSelf] leaves the candidate out of the compared set so an
      *   object never disqualifies itself; two objects sharing a name still disqualify each other.
+     * - Mitotic Manipulation — "if it has the same name as a permanent": [anyController] = true widens
+     *   the battlefield pool to every permanent, whoever controls it. It is ignored in other zones,
+     *   which stay the evaluating player's own.
      *
      * Names are compared exactly and read through the projection on both sides (falling back to
      * the card's own name), so a Layer 3 name-changing effect (Witness Protection, Honest Work) is
@@ -1300,13 +1310,20 @@ sealed interface CardPredicate : TextReplaceable<CardPredicate> {
         val filter: GameObjectFilter,
         val excludeSelf: Boolean = false,
         val zone: Zone = Zone.BATTLEFIELD,
+        val anyController: Boolean = false,
     ) : CardPredicate {
         override val description: String = buildString {
             val noun = filter.description
             append("with the same name as ")
             append(if (excludeSelf) "another " else if (noun.firstOrNull()?.lowercaseChar()?.let { it in "aeiou" } == true) "an " else "a ")
             append(noun)
-            append(if (zone == Zone.BATTLEFIELD) " you control" else " in your ${zone.noun}")
+            append(
+                when {
+                    zone != Zone.BATTLEFIELD -> " in your ${zone.noun}"
+                    anyController -> ""
+                    else -> " you control"
+                }
+            )
         }
         override fun applyTextReplacement(replacer: TextReplacer): CardPredicate {
             val newFilter = filter.applyTextReplacement(replacer)

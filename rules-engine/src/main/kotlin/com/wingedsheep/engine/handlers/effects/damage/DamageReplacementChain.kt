@@ -23,6 +23,7 @@ import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.*
 import com.wingedsheep.sdk.scripting.events.DamageType
+import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.effects.Effect
 import com.wingedsheep.sdk.scripting.effects.RedirectScope
 import kotlinx.serialization.Serializable
@@ -87,9 +88,14 @@ object DamageReplacementChain {
             is Result.Done -> {
                 var working = result.state
                 val events = result.events.toMutableList()
+                // One damage event is simultaneous: Phyrexian Unlife's gate is read once, before any of it.
+                val damagedAsThoughInfect = working.turnOrder.filterTo(HashSet()) {
+                    DamageUtils.playerDealtDamageAsThoughInfect(working, it, zones.predicateEvaluator)
+                }
                 for (damage in result.instances) {
                     val dealt = DamageUtils.applyReplacedDamage(zones, working, damage.targetId, damage.amount, damage.sourceId,
-                        damage.cantBePrevented, damage.isCombatDamage, false, damage.sourceRef, sourceSnapshot = damage.sourceSnapshot)
+                        damage.cantBePrevented, damage.isCombatDamage, false, damage.sourceRef, sourceSnapshot = damage.sourceSnapshot,
+                        damagedAsThoughInfect = damagedAsThoughInfect)
                     working = dealt.state
                     events += dealt.events
                 }
@@ -490,8 +496,13 @@ object DamageReplacementChain {
                             Step(state, emptyList(), results = listOf(DeferredResult(d, host, controller, effect)))
                         }
                     }
-                    is ReplaceDamageWithMill -> out += Candidate(key, "$hostName — prevent damage and mill", host) {
-                        Step(state, if (disabled) listOf(d) else emptyList(), results = listOf(DeferredResult(d.copy(cantBePrevented = disabled), host, controller, effect)))
+                    is ReplaceDamageWithMill -> if (effect.miller != Player.TriggeringPlayer || d.targetId in state.turnOrder) {
+                        // An "instead" replacement (prevents = false) isn't prevention: it replaces
+                        // unpreventable damage too.
+                        val dealtAnyway = disabled && effect.prevents
+                        out += Candidate(key, if (effect.prevents) "$hostName — prevent damage and mill" else "$hostName — mill instead of damage", host) {
+                            Step(state, if (dealtAnyway) listOf(d) else emptyList(), results = listOf(DeferredResult(d.copy(cantBePrevented = dealtAnyway), host, controller, effect)))
+                        }
                     }
                     is PreventDamageByRemovingCounter -> {
                         val present = state.getEntity(d.targetId)?.get<CountersComponent>()?.getCount(effect.counterType) ?: 0
@@ -557,10 +568,10 @@ object DamageReplacementChain {
         // and returned it is a new object the shield never saw. The damage's own identity (its
         // source as it last existed, for a departed source) is compared with the one the shield
         // recorded; either side unknown falls back to the id.
-        fun fromShieldSource(floating: ActiveFloatingEffect, sourceId: EntityId): Boolean {
-            if (d.sourceId != sourceId) return false
+        fun fromShieldSource(floating: ActiveFloatingEffect, sourceId: EntityId, damage: Instance = d): Boolean {
+            if (damage.sourceId != sourceId) return false
             val shieldRef = floating.referencedObjects.firstOrNull { it.entityId == sourceId } ?: return true
-            val damageRef = d.sourceRef ?: state.objectRef(sourceId) ?: return true
+            val damageRef = damage.sourceRef ?: state.objectRef(sourceId) ?: return true
             return damageRef == shieldRef
         }
         // A "prevent the next N" shield covers its affected entities, or — as a shared pool — every
@@ -618,10 +629,10 @@ object DamageReplacementChain {
                     amount("double damage (${d.amount * 2})", d.amount * 2, "multiply")
                 }
                 is SerializableModification.PreventNextDamage -> if (!disabled && coversNext(floating, mod, d.targetId) &&
-                    (mod.onlyFromSource == null || mod.onlyFromSource == d.sourceId) && (!mod.combatOnly || d.isCombatDamage) && mod.remainingAmount > 0) {
+                    (mod.onlyFromSource == null || fromShieldSource(floating, mod.onlyFromSource!!)) && (!mod.combatOnly || d.isCombatDamage) && mod.remainingAmount > 0) {
                     val maximum = minOf(mod.remainingAmount, d.amount)
                     val shared = later().any { it.amount > 0 && coversNext(floating, mod, it.targetId) &&
-                        (mod.onlyFromSource == null || mod.onlyFromSource == it.sourceId) && (!mod.combatOnly || it.isCombatDamage) }
+                        (mod.onlyFromSource == null || fromShieldSource(floating, mod.onlyFromSource!!, it)) && (!mod.combatOnly || it.isCombatDamage) }
                     out += Candidate(key, "$hostName — prevent ${if (shared) "up to ${mod.remainingAmount}" else maximum.toString()} damage", floating.sourceId,
                         allocation = Allocation(key, mod.remainingAmount, "Prevent") { current, prevented ->
                             val active = current.floatingEffects.firstOrNull { it.id == floating.id }

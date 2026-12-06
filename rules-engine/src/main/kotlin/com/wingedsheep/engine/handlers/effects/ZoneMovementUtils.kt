@@ -506,7 +506,11 @@ object ZoneMovementUtils {
      * deliberately left intact so the live `aurasByTarget` index still surfaces ATTACHED-binding
      * "when equipped creature dies/leaves" triggers (e.g. Forebears Blade) during detection.
      */
-    fun markAttachmentsHostLeft(state: GameState, leavingHostId: EntityId): GameState {
+    fun markAttachmentsHostLeft(
+        state: GameState,
+        leavingHostId: EntityId,
+        hostSnapshot: com.wingedsheep.engine.state.components.stack.EntitySnapshot? = null,
+    ): GameState {
         val attachedIds = state.getEntity(leavingHostId)
             ?.get<AttachmentsComponent>()?.attachedIds ?: return state
         var newState = state
@@ -516,7 +520,7 @@ object ZoneMovementUtils {
             // detached by an earlier step in the same batch must not be dragged off.
             if (attachment.get<AttachedToComponent>()?.targetId != leavingHostId) continue
             newState = newState.updateEntity(attachmentId) { c ->
-                c.with(AttachmentHostLeftComponent(lastKnownHostId = leavingHostId))
+                c.with(AttachmentHostLeftComponent(leavingHostId, hostSnapshot))
             }
             // Bestow ends as the host leaves, before the next instruction can inspect creature
             // characteristics. Keep the attachment link for leave-trigger detection until the SBA.
@@ -673,6 +677,9 @@ object ZoneMovementUtils {
             .without<com.wingedsheep.engine.state.components.combat.BeingAttackedComponent>()
             .without<BlockingComponent>()
             .without<BlockedComponent>()
+            // The block record of this combat belongs to the old object (CR 400.7): a creature
+            // flickered mid-combat was never blocked by anything.
+            .without<com.wingedsheep.engine.state.components.combat.CombatPartnersThisCombatComponent>()
             .without<DamageAssignmentComponent>()
             .without<DamageAssignmentOrderComponent>()
             .without<AttackerOrderComponent>()

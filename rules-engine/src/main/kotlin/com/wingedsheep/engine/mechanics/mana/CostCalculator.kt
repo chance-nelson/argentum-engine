@@ -876,11 +876,20 @@ class CostCalculator(
     ): Int {
         val spellTypes = spellCard?.typeLine?.cardTypes?.toSet().orEmpty()
         if (spellTypes.isEmpty()) return 0
-        val exiledTypes = LinkedExileLookup.exiledCards(state, abilitySourceId)
-            .mapNotNull { state.getEntity(it)?.get<CardComponent>()?.typeLine?.cardTypes }
-            .flatMapTo(mutableSetOf()) { it }
+        val exiledTypes = linkedExileCardTypes(state, abilitySourceId)
         return spellTypes.count { it in exiledTypes }
     }
+
+    /**
+     * The distinct card types among the cards exiled with [sourceId] (its linked-exile pile),
+     * read off their printed type lines — exiled cards have no battlefield projection. Shared by
+     * the per-type reduction above and the [CardPredicate.SharesCardTypeWithLinkedExile] spell
+     * filter (Semblance Anvil's flat "{2} less" for spells sharing a type with the imprinted card).
+     */
+    private fun linkedExileCardTypes(state: GameState, sourceId: EntityId?): Set<CardType> =
+        LinkedExileLookup.exiledCards(state, sourceId)
+            .mapNotNull { state.getEntity(it)?.get<CardComponent>()?.typeLine?.cardTypes }
+            .flatMapTo(mutableSetOf()) { it }
 
     /**
      * The number of distinct card types (CR 205.2a) among the cards in [playerId]'s graveyard —
@@ -2032,6 +2041,11 @@ class CostCalculator(
         )
     }
 
+    /** Printed subtype, or any creature type when the card has Changeling (CR 702.73a). */
+    private fun hasSubtypeOrChangeling(cardDef: CardDefinition, subtype: Subtype): Boolean =
+        cardDef.characteristicTypeLine.hasSubtype(subtype) ||
+            (Keyword.CHANGELING in cardDef.keywords && subtype.value in Subtype.ALL_CREATURE_TYPES)
+
     private fun matchesCardPredicate(
         cardDef: CardDefinition,
         predicate: CardPredicate,
@@ -2081,9 +2095,11 @@ class CostCalculator(
             CardPredicate.IsMonocolored -> spellColors.size == 1
             is CardPredicate.HasExactlyColors -> spellColors.size == predicate.count
 
-            is CardPredicate.HasSubtype -> typeLine.hasSubtype(predicate.subtype)
-            is CardPredicate.NotSubtype -> !typeLine.hasSubtype(predicate.subtype)
-            is CardPredicate.HasAnyOfSubtypes -> predicate.subtypes.any { typeLine.hasSubtype(it) }
+            // A Changeling spell is every creature type in every zone (CR 702.73a), so a Changeling
+            // spell counts for "Eldrazi spells cost {2} less" (Eye of Ugin) and is never "non-Goblin".
+            is CardPredicate.HasSubtype -> hasSubtypeOrChangeling(cardDef, predicate.subtype)
+            is CardPredicate.NotSubtype -> !hasSubtypeOrChangeling(cardDef, predicate.subtype)
+            is CardPredicate.HasAnyOfSubtypes -> predicate.subtypes.any { hasSubtypeOrChangeling(cardDef, it) }
             is CardPredicate.HasBasicLandType -> typeLine.hasSubtype(Subtype(predicate.landType))
             is CardPredicate.NameEquals -> cardDef.name == predicate.name
             // Room-name distinctness is a resolution-time search filter, not a cost concern.
@@ -2130,7 +2146,7 @@ class CostCalculator(
             CardPredicate.PowerGreaterThanBase -> false
             CardPredicate.ManaValueIsEven -> manaValue % 2 == 0
             CardPredicate.ManaValueIsOdd -> manaValue % 2 != 0
-            CardPredicate.HasXInManaCost -> cardDef.manaCost.hasX
+            is CardPredicate.HasManaSymbolInCost -> cardDef.manaCost.has(predicate.kind)
             CardPredicate.HasRepeatedManaSymbol -> cardDef.manaCost.hasRepeatedSymbol
             is CardPredicate.ManaCostIs -> cardDef.manaCost == predicate.manaCost
             is CardPredicate.ColoredManaSymbolsAtLeast ->
@@ -2199,7 +2215,16 @@ class CostCalculator(
             }
             is CardPredicate.SharesCreatureTypeWith -> true
             is CardPredicate.SharesCardTypeWith -> true
-            CardPredicate.SharesCardTypeWithLinkedExile -> true
+            // "spells that share a card type with the exiled card" (Semblance Anvil). The pile
+            // hangs off the cost source, so it can be judged here rather than failing open; no
+            // source or state in hand (a rider with no owning permanent) fails closed.
+            CardPredicate.SharesCardTypeWithLinkedExile -> {
+                if (sourceEntityId == null || state == null) false
+                else {
+                    val exiledTypes = linkedExileCardTypes(state, sourceEntityId)
+                    typeLine.cardTypes.any { it in exiledTypes }
+                }
+            }
             CardPredicate.SharesNameWithLinkedExile -> true
             is CardPredicate.SharesColorWith -> true
             is CardPredicate.SharesManaValueWith -> true
