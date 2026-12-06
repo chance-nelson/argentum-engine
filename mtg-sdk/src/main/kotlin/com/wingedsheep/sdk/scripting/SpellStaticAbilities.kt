@@ -89,29 +89,42 @@ data class GrantFlashToSpellType(
  * Spells matching a filter can't be countered.
  * Used for Root Sliver: "Sliver spells can't be countered."
  *
- * The engine checks for this static ability on any permanent on the battlefield
- * when a spell would be countered. If the spell matches the filter, the counter
- * attempt fails.
+ * The engine reads this static when a spell would be countered: on any permanent on the
+ * battlefield printing it, and on a player it was granted to for a duration
+ * ([com.wingedsheep.sdk.scripting.effects.GrantStaticAbilityEffect] aimed at
+ * [com.wingedsheep.sdk.scripting.targets.EffectTarget.Controller], the spelling of a turn-long rule
+ * about the game — Autumn's Veil). If the spell matches the filter, the counter attempt fails.
  *
  * @property filter The filter that spells must match to be uncounterable
  * @property includesAbilities When true, activated/triggered abilities matching [filter] also can't
  *   be countered (Spider-Punk: "Spells **and abilities** can't be countered"). Default false — a
  *   plain "spells can't be countered" grant leaves abilities counterable.
+ * @property counteredBy Narrows the shield to counters *by spells matching it* — "can't be countered
+ *   by blue or black spells" (Autumn's Veil) — so a counter from an ability, even one from a source
+ *   matching it, still lands. The same split as
+ *   [com.wingedsheep.sdk.scripting.CardsInZonesCantBeTargeted.spellFilter], read off the countering
+ *   stack object instead of the targeting one. Null (default): the shield holds against any source,
+ *   which is what a plain "can't be countered" says.
  */
 @SerialName("GrantCantBeCountered")
 @Serializable
 data class GrantCantBeCountered(
     val filter: GameObjectFilter,
-    val includesAbilities: Boolean = false
+    val includesAbilities: Boolean = false,
+    val counteredBy: GameObjectFilter? = null
 ) : StaticAbility {
     override val description: String = buildString {
         append("${filter.description} spells")
         if (includesAbilities) append(" and abilities")
         append(" can't be countered")
+        if (counteredBy != null) append(" by ${counteredBy.description} spells")
     }
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
-        return if (newFilter !== filter) copy(filter = newFilter) else this
+        val newCounteredBy = counteredBy?.applyTextReplacement(replacer)
+        return if (newFilter !== filter || newCounteredBy !== counteredBy) {
+            copy(filter = newFilter, counteredBy = newCounteredBy)
+        } else this
     }
 }
 
