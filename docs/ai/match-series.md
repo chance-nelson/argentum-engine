@@ -39,6 +39,31 @@ an absolute path is passed through as-is — `tools/deck_ga.py` in mtg-bot relie
 `MAX_TURNS`, `THREADS` (concurrent games), and `TIMEOUT_SEC` (per-game wall-clock cap, 0 to
 disable).
 
+## Batch mode (`match-series-batch`)
+
+The unit a distributed client pulls from the command-and-control queue (see
+`mtg-bot/docs/distributed-ga.md`): a JSON spec of **unrelated games**, each self-contained —
+its own two decks as card→count maps, seed, agent, turn cap and timeout. One JVM plays the
+whole batch on a thread pool; `results.csv` and the per-game JSONL logs keep the series
+formats, with logs named by `gameId` so repeated pairs never overwrite each other.
+
+```json
+{
+  "outDir": "/work/batch-1", "threads": 8,
+  "games": [
+    {"gameId": "g7-c3-r1-0", "seed": 123456789,
+     "deckA": {"name": "g7_c03", "cards": {"Lightning Bolt": 4, "Forest": 24}},
+     "deckB": {"name": "ref1", "cards": {"Counterspell": 4, "Island": 24}},
+     "agent": "live", "maxTurns": 50, "timeoutSec": 900}
+  ]
+}
+```
+
+`just match-series-batch SPEC [OUT] [THREADS]` runs it; `outDir`/`threads` in the spec win
+over the recipe fallbacks. Decks are validated against the registry before the first game —
+a bad card name is a spec error, not a game result. The runaway watchdog applies with the
+batch's longest per-game cap.
+
 ## Deck files
 
 | Shape | Example |

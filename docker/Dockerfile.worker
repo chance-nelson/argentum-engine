@@ -1,0 +1,35 @@
+# Worker image for the distributed deck GA (mtg-bot's BOINC-style system).
+#
+# Build from the engine repo root:
+#   docker build -f docker/Dockerfile.worker -t mtg-worker \
+#       --build-arg ENGINE_COMMIT=$(git rev-parse --short HEAD) .
+#
+# The image pre-builds the AI test classes — the batch-mode entry point
+# (MatchSeriesBenchmark -DmatchSeriesBatchSpec) lives there — so client
+# containers start playing games immediately, with no dependency download
+# and no compile at run time. The client script itself is bind-mounted by
+# mtg-bot's docker-compose (see distributed/docker/docker-compose.yml), so
+# client changes never rebuild this image.
+FROM eclipse-temurin:25-jdk-noble
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 git curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /engine
+COPY . .
+
+# Pre-build the AI test classes (downloads the Gradle distribution and all
+# dependencies into the image's Gradle cache).
+RUN ./gradlew :ai:testClasses --console=plain --no-daemon
+
+# Engine commit stamped into result metadata (the .git dir is not in the
+# image, so the client cannot ask git; the launcher passes it in).
+ARG ENGINE_COMMIT=unknown
+ENV ENGINE_COMMIT=${ENGINE_COMMIT}
+
+ENV ENGINE_DIR=/engine
+ENV CLIENT_WORK_DIR=/work
+VOLUME /work
+
+CMD ["python3", "-c", "print('worker image — start via docker compose (mtg-bot/distributed/docker)')"]

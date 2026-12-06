@@ -239,6 +239,13 @@ match-series-vs-pool BOTS POOL GAMES="4" SEED="20260101" AGENT="live" OUT="build
         -DmatchSeriesAgent={{AGENT}} -DmatchSeriesMaxTurns={{MAX_TURNS}} -DmatchSeriesThreads={{THREADS}} \
         -DmatchSeriesGameTimeoutSec={{TIMEOUT_SEC}} -DmatchSeriesDir={{OUT}}
 
+# Batch mode: play a JSON spec of unrelated games — the work unit a distributed client pulls
+# from the command-and-control queue (see docs/ai/match-series.md and mtg-bot/docs/distributed-ga.md).
+# The spec may carry outDir/threads; OUT/THREADS are fallbacks when it omits them.
+match-series-batch SPEC OUT="build/match-series-batch" THREADS="8":
+    scripts/gradle-locked :ai:test --tests "*.MatchSeriesBenchmark" -Dbenchmark=true \
+        -DmatchSeriesBatchSpec={{SPEC}} -DmatchSeriesDir={{OUT}} -DmatchSeriesThreads={{THREADS}}
+
 # The match-series machinery's own tests: deck-file parsing and the reproducibility guarantee.
 [group: 'ai']
 test-match-series:

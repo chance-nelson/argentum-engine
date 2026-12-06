@@ -135,6 +135,35 @@ class MatchSeriesTest : FunSpec({
             mapOf("aggro" to 1, "control" to 1, "refpool" to 2)
     }
 
+    test("playBatch plays unrelated games in one JVM, logged by game id").config(timeout = 30.minutes) {
+        val aggro = deckDir.resolve("aggro.dck").let { DeckFiles.load(registry.value, it) }
+        val control = deckDir.resolve("control.dck").let { DeckFiles.load(registry.value, it) }
+
+        // Three unrelated games: mirrored seats, repeated pair on a different seed, and one
+        // with a per-game timeout — the shapes a distributed batch carries.
+        val games = listOf(
+            MatchSeries.BatchGame("batch-a", aggro, control, seed = 111, "v0", 25, null),
+            MatchSeries.BatchGame("batch-b", control, aggro, seed = 222, "v0", 25, null),
+            MatchSeries.BatchGame("batch-c", aggro, control, seed = 333, "v0", 25, 30.minutes),
+        )
+        val out = runDir("batch-out")
+        val rows = MatchSeries.playBatch(games, registry.value, out, threads = 3)
+
+        rows.size shouldBe 3
+        // results.csv: header + one row per game, each on its own seed, all completed.
+        val lines = File(out, "results.csv").readLines().filter { it.isNotBlank() }
+        lines.size shouldBe 4
+        lines.drop(1).map { it.split(',')[4] }.toSet() shouldBe setOf("111", "222", "333")
+        lines.drop(1).forEach { it.split(',')[12] shouldBe "true" }
+        // Logs are named by game id, so repeated pairs never overwrite each other.
+        listOf("batch-a", "batch-b", "batch-c").forEach {
+            File(out, MatchSeries.GAMES_DIR).resolve("$it.jsonl").exists() shouldBe true
+        }
+        // The pair appears twice (seats mirrored) and once reversed — three distinct games.
+        rows.map { it.split(',')[0] }.toSortedSet().size shouldBe 2
+        rows.map { it.split(',')[4] }.toSet().size shouldBe 3
+    }
+
     test("the same seed replays the same games — logs byte-identical, rows identical but for duration").config(
         timeout = 30.minutes,
     ) {

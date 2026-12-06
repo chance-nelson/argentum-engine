@@ -1,6 +1,8 @@
 package com.wingedsheep.ai.arena
 
 import io.kotest.core.spec.style.FunSpec
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.io.File
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -39,11 +41,15 @@ import kotlin.time.TimeSource
  *   ends is not reproducible from its seed; the run counts them.
  * - `matchSeriesReport=DIR` — instead of playing, analyse the run directory and write
  *   `analysis.json` beside its results.
+ * - `matchSeriesBatchSpec=FILE` — batch mode: play a JSON spec of unrelated games (the unit a
+ *   distributed client pulls from the command-and-control queue). Each game carries its own two
+ *   decks (as card->count maps), seed, agent, turn cap and timeout; see docs/ai/match-series.md.
  */
 class MatchSeriesBenchmark : FunSpec({
 
     val runSeries = System.getProperty("matchSeries") == "true"
     val reportPath = System.getProperty("matchSeriesReport")?.takeIf { it.isNotBlank() }
+    val batchSpecPath = System.getProperty("matchSeriesBatchSpec")?.takeIf { it.isNotBlank() }
 
     test("match series: play a deck-file series").config(
         enabled = runSeries,
@@ -136,6 +142,58 @@ class MatchSeriesBenchmark : FunSpec({
         println("Analysis written to: ${File(outDir, MatchSeriesReport.ANALYSIS).absolutePath}")
     }
 
+    test("match series: play a batch of unrelated games").config(
+        enabled = batchSpecPath != null,
+        timeout = 8.hours,
+    ) {
+        val spec = batchJson.decodeFromString<BatchSpecFile>(File(batchSpecPath!!).readText())
+        require(spec.games.isNotEmpty()) { "Batch spec has no games." }
+        val ids = spec.games.map { it.gameId }
+        require(ids.distinct().size == ids.size) { "Batch game ids must be unique: $ids" }
+
+        val registry = harnessRegistry(com.wingedsheep.mtg.sets.MtgSetCatalog.all)
+        fun deckOf(side: BatchDeckSpec): DeckList {
+            val deck = DeckList(side.name, File("/virtual/${side.name}.dck"), side.cards, emptyMap())
+            // Validate against the registry the games run on: a bad card name is a spec error,
+            // surfaced before any game is played.
+            runCatching { DeckFiles.validate(registry, deck) }.getOrElse {
+                throw IllegalArgumentException("Deck \"${side.name}\": ${it.message}", it)
+            }
+            return deck
+        }
+        val defaultAgent = System.getProperty("matchSeriesAgent") ?: "live"
+        ArenaAgents.resolve(defaultAgent) // fail before the first game if the agent name is wrong
+
+        val batchGames = spec.games.map { g ->
+            MatchSeries.BatchGame(
+                gameId = g.gameId,
+                deckA = deckOf(g.deckA),
+                deckB = deckOf(g.deckB),
+                seed = g.seed,
+                agentName = g.agent ?: defaultAgent,
+                maxTurns = g.maxTurns ?: 50,
+                gameTimeout = (g.timeoutSec ?: 900L).takeIf { it > 0 }?.seconds,
+            )
+        }
+        val outDir = File(
+            spec.outDir ?: System.getProperty("matchSeriesDir") ?: "build/match-series-batch"
+        )
+        val threads = spec.threads
+            ?: System.getProperty("matchSeriesThreads")?.toIntOrNull()
+            ?: Runtime.getRuntime().availableProcessors().coerceAtMost(8)
+
+        println("=== MATCH SERIES BATCH: ${batchGames.size} games, $threads threads, " +
+            "default agent $defaultAgent (per-game agents win) ===")
+        println("  Output: ${outDir.absolutePath}")
+        println()
+        val clock = TimeSource.Monotonic.markNow()
+        MatchSeries.playBatch(batchGames, registry, outDir, threads) { n, total, gameId, row ->
+            println("  [$n/$total] $gameId -> $row  [${clock.elapsedNow().inWholeSeconds}s elapsed]")
+        }
+        println()
+        println("Batch complete: ${batchGames.size} games in ${clock.elapsedNow().inWholeSeconds}s")
+    }
+
     test("match series: report").config(enabled = reportPath != null) {
         val dir = File(reportPath!!)
         val analysis = MatchSeriesReport.analyze(dir)
@@ -164,3 +222,27 @@ private fun parseBotSpecs(raw: String?, emptyMessage: String): List<BotSpec> {
 private fun requireProperty(name: String): String =
     System.getProperty(name)?.takeIf { it.isNotBlank() }
         ?: error("Missing required system property: $name")
+
+private val batchJson = Json { ignoreUnknownKeys = true }
+
+/** The `matchSeriesBatchSpec` file: unrelated games, each self-contained. */
+@Serializable
+private data class BatchSpecFile(
+    val games: List<BatchGameSpec>,
+    val outDir: String? = null,
+    val threads: Int? = null,
+)
+
+@Serializable
+private data class BatchGameSpec(
+    val gameId: String,
+    val seed: Long,
+    val deckA: BatchDeckSpec,
+    val deckB: BatchDeckSpec,
+    val agent: String? = null,
+    val maxTurns: Int? = null,
+    val timeoutSec: Long? = null,
+)
+
+@Serializable
+private data class BatchDeckSpec(val name: String, val cards: Map<String, Int>)

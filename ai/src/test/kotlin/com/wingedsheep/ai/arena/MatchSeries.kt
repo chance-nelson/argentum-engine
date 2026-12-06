@@ -15,6 +15,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.io.BufferedWriter
 import java.io.File
+import java.util.Collections
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -161,7 +162,7 @@ object MatchSeries {
         // halts the JVM when a game thread is still alive well past its cap, so a
         // pathological game ends the run loudly instead of hanging it forever.
         val running = ConcurrentHashMap<Thread, RunningGame>()
-        val watchdog = startWatchdog(config, running)
+        val watchdog = startWatchdog(config.gameTimeout, running)
         try {
             val futures = mutableListOf<Future<*>>()
             for ((matchupIndex, matchup) in config.matchups.withIndex()) {
@@ -229,10 +230,10 @@ object MatchSeries {
      * (nothing to enforce; the caller opted out of caps).
      */
     private fun startWatchdog(
-        config: MatchSeriesConfig,
+        gameTimeout: Duration?,
         running: ConcurrentHashMap<Thread, RunningGame>,
     ): Thread? {
-        val timeout = config.gameTimeout ?: return null
+        val timeout = gameTimeout ?: return null
         val hardCapNanos = (timeout.inWholeMilliseconds + HARD_CAP_GRACE_MS) * 1_000_000L
         return thread(name = "match-series-watchdog", isDaemon = true) {
             while (!Thread.currentThread().isInterrupted) {
@@ -261,6 +262,98 @@ object MatchSeries {
         }
     }
 
+    /**
+     * One game in a heterogeneous batch: exactly which two decks meet, on which seed. The unit
+     * a distributed client pulls from the command-and-control queue — games are unrelated, so
+     * each carries its own settings instead of deriving them from a series.
+     */
+    data class BatchGame(
+        val gameId: String,
+        val deckA: DeckList,
+        val deckB: DeckList,
+        val seed: Long,
+        val agentName: String,
+        val maxTurns: Int,
+        val gameTimeout: Duration?,
+    )
+
+    /**
+     * Plays a batch of unrelated games in one JVM — the distributed client's work unit. Same
+     * game loop ([TableGameRunner.play]) and same row/log formats as [run], so results flow
+     * through the same ingestion. Games run [threads]-concurrent on a pool, each with its own
+     * [MatchSeriesConfig]; logs are named by [BatchGame.gameId]. `results.csv` is appended and
+     * flushed as games complete, so a killed batch keeps the games it finished. The runaway
+     * watchdog applies with the batch's longest per-game cap. Returns the rows, completion order.
+     */
+    fun playBatch(
+        games: List<BatchGame>,
+        registry: CardRegistry,
+        outDir: File,
+        threads: Int,
+        onGameDone: (done: Int, total: Int, gameId: String, row: String) -> Unit = { _, _, _, _ -> },
+    ): List<String> {
+        require(games.isNotEmpty()) { "A batch needs at least one game." }
+        val out = outDir.apply { mkdirs() }
+        File(out, GAMES_DIR).mkdirs()
+        val results = File(out, RESULTS).bufferedWriter()
+        results.write(HEADER + "\n")
+        results.flush()
+
+        val pool = Executors.newFixedThreadPool(threads.coerceAtLeast(1))
+        val done = AtomicInteger()
+        val rows = Collections.synchronizedList(mutableListOf<String>())
+        val running = ConcurrentHashMap<Thread, RunningGame>()
+        // The watchdog is the hang backstop for CPU-bound actions; give it the batch's longest
+        // cap so a longer-capped game is never killed early. Per-game caps still end games
+        // normally at the between-action check in TableGameRunner.
+        val longestCap = games.mapNotNull { it.gameTimeout }.maxOrNull()
+        val watchdog = startWatchdog(longestCap, running)
+        try {
+            val futures = mutableListOf<Future<*>>()
+            for (game in games) {
+                val config = MatchSeriesConfig(
+                    bots = listOf(game.deckA, game.deckB),
+                    gamesPerMatchup = 1,
+                    seed = game.seed,
+                    agentName = game.agentName,
+                    maxTurns = game.maxTurns,
+                    threads = 1,
+                    outDir = out,
+                    gameTimeout = game.gameTimeout,
+                    vsPool = false,
+                )
+                futures.add(
+                    pool.submit {
+                        val thread = Thread.currentThread()
+                        running[thread] = RunningGame(
+                            "${game.gameId} (seed ${game.seed})", System.nanoTime()
+                        )
+                        try {
+                            val row = playOneGame(
+                                config, registry, 0, 0, 1, game.seed, 0, logTag = game.gameId
+                            )
+                            synchronized(results) {
+                                results.write(row + "\n")
+                                results.flush()
+                            }
+                            rows.add(row)
+                            val n = done.incrementAndGet()
+                            onGameDone(n, games.size, game.gameId, row)
+                        } finally {
+                            running.remove(thread)
+                        }
+                    }
+                )
+            }
+            futures.forEach { it.get() }
+        } finally {
+            watchdog?.interrupt()
+            pool.shutdown()
+            results.close()
+        }
+        return rows
+    }
+
     /** One game, fully logged. Returns its `results.csv` row. */
     private fun playOneGame(
         config: MatchSeriesConfig,
@@ -270,12 +363,14 @@ object MatchSeries {
         seat1: Int,
         seed: Long,
         gameIndex: Int,
+        logTag: String? = null,
     ): String {
         val bot0 = config.allBots[seat0]
         val bot1 = config.allBots[seat1]
-        val logName = "game-%02d-%s-vs-%s-%d.jsonl".format(
-            matchupIndex, safe(bot0.name), safe(bot1.name), gameIndex
-        )
+        val logName = logTag?.let { "${safe(it)}.jsonl" }
+            ?: "game-%02d-%s-vs-%s-%d.jsonl".format(
+                matchupIndex, safe(bot0.name), safe(bot1.name), gameIndex
+            )
         val outcome: TableGameOutcome
         val logFile = File(config.outDir, "$GAMES_DIR/$logName")
         logFile.bufferedWriter().use { writer ->

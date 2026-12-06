@@ -5,3 +5,8 @@ web-client/dist
 .idea
 *.md
 docs/
+**/build/
+.gradle/
+kotlin-js-store/
+local.properties
+*.log
