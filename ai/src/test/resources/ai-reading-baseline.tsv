@@ -66,6 +66,7 @@ Abuelo, Ancestral Echo
 Abuna Acolyte
 Abundance
 Abundant Growth
+Abundant Harvest
 Abundant Maw
 Abyssal Gatekeeper
 Abyssal Gorestalker
@@ -900,6 +901,7 @@ Archipelagore
 Architect of the Untamed
 Archive Arbiter
 Archive Dragon
+Archive Trap
 Archivist
 Archmage Emeritus
 Archmage of Runes
@@ -2321,6 +2323,7 @@ Book Devourer
 Book of Mazarbul
 Book of Rass
 Bookwurm
+Boom // Bust
 Boom Box	intent: Pipeline(ChosenTargets→graveyard)
 Boom Scholar
 Boomer Scrapper
@@ -3688,6 +3691,7 @@ Collective Nightmare
 Collective Resistance
 Collective Restraint
 Collective Unconscious
+Collector Ouphe
 Collector's Cage	intent: Pipeline(TopOfLibrary→exile|library)
 Collector's Vault
 Colleen Wing, Street Samurai
@@ -3988,6 +3992,7 @@ Corruption of Towashi
 Corsair Captain
 Corsairs of Umbar
 Coruscation Mage
+Cosi's Trickster
 Cosima, God of the Voyage	intent: GrantTriggeredAbilityEffect
 Cosmic Cube
 Cosmic Epiphany
@@ -4075,6 +4080,7 @@ Craig Boone, Novac Guard
 Cram Session
 Cranial Archive
 Cranial Extraction
+Cranial Plating
 Cranial Ram
 Crash Through
 Crash and Burn
@@ -5425,6 +5431,7 @@ Dragon's Eye Sentry
 Dragon's Fire
 Dragon's Hoard
 Dragon's Prey
+Dragon's Rage Channeler
 Dragon-Scarred Bear
 Dragon-Style Twins
 Dragonback Assault
@@ -5564,6 +5571,7 @@ Dredging Claw
 Dreg Mangler
 Dreg Reaver
 Dreg Recycler
+Dress Down
 Drey Keeper
 Drider
 Drift of Phantasms
@@ -5860,6 +5868,7 @@ Echoing Assault
 Echoing Courage	polarity: ForEachEffect
 Echoing Decay	polarity: ForEachEffect
 Echoing Deeps
+Echoing Truth
 Eclipsed Boggart
 Eclipsed Elf
 Eclipsed Flamekin
@@ -6263,6 +6272,7 @@ Enshrouding Mist
 Ensign Pavel Chekov	intent: ForEach>GrantMayPlayFromExileEffect; intent: ForEach>Pipeline(TopOfLibrary→exile)
 Enslave
 Enslaved Dwarf
+Ensnaring Bridge
 Ensoul Artifact
 Ent's Fury
 Ent-Draught Basin
@@ -6577,6 +6587,7 @@ Extinguish
 Extinguish All Hope
 Extinguish the Light
 Extinguisher Battleship
+Extirpate
 Extra Arms	polarity: Aura>DealDamageEffect
 Extract a Confession
 Extract the Truth
@@ -7145,6 +7156,7 @@ Fists of Ironwood
 Fists of the Anvil
 Five-Alarm Fire
 Fix What's Broken
+Flagstones of Trokair
 Flame Blitz
 Flame Burst
 Flame Channeler
@@ -7251,6 +7263,7 @@ Flicker of Fate
 Flickerform	polarity: Aura>CreateDelayedTriggerEffect; polarity: Aura>GatherCardsEffect; polarity: Aura>MoveCollectionEffect
 Flickering Hound
 Flickering Ward
+Flickerwisp
 Flight
 Flight Spellbomb
 Flight of Equenauts
@@ -8361,6 +8374,7 @@ Goblin Goliath
 Goblin Goon
 Goblin Grappler	intent: ProvokeEffect; polarity: ProvokeEffect
 Goblin Grenade
+Goblin Guide	intent: Pipeline(TopOfLibrary→hand)
 Goblin Heelcutter
 Goblin Hero
 Goblin Instigator
@@ -8728,6 +8742,7 @@ Gretchen Titchwillow
 Grey Havens Navigator
 Grid Monitor
 Gridlock
+Grief
 Grievous Wound	polarity: Aura>LoseLifeEffect
 Griffin Aerie
 Griffin Dreamfinder
@@ -8949,6 +8964,7 @@ Gutwrencher Oni
 Guul Draz Assassin
 Guul Draz Mucklord
 Guul Draz Overseer
+Guul Draz Vampire
 Guy in the Chair
 Gwaihir the Windlord
 Gwen Stacy	intent: GrantMayPlayFromExileEffect; intent: Pipeline(TopOfLibrary→exile)
@@ -11393,6 +11409,7 @@ Lantern Flare
 Lantern Kami
 Lantern Scout
 Lantern Spirit
+Lantern of Insight	intent: Pipeline(?→?); polarity: Pipeline(?→?)
 Lantern of the Lost
 Lantern-Lit Graveyard
 Lapis Lazuli Talisman
@@ -12230,6 +12247,7 @@ Mana Prism
 Mana Sculpt
 Mana Seism
 Mana Short	polarity: LoseUnspentManaEffect
+Mana Tithe
 Mana Vapors
 Mana Vault
 Mana Vortex	intent: PayOrSufferEffect
@@ -12238,6 +12256,7 @@ Manaform Hellkite
 Managorger Hydra
 Manakin
 Manalith
+Manamorphose
 Manaweft Sliver
 Mandible Justiciar
 Mandibular Kite
@@ -12712,6 +12731,7 @@ Might Sliver
 Might Weaver
 Might of Murasa
 Might of Oaks
+Might of Old Krosa
 Might of the Ancestors
 Might of the Masses
 Might of the Meek
@@ -12732,6 +12752,7 @@ Mikaeus, the Lunarch
 Mikaeus, the Unhallowed
 Mikey & Don, Party Planners
 Mikey & Leo, Chaos & Order
+Mikokoro, Center of the Sea
 Mila, Crafty Companion
 Mild-Mannered Librarian
 Miles Morales	combat: GrantEvasionKeywordEffect
@@ -13289,6 +13310,7 @@ Murderous Rider
 Murdock's Crusade
 Murk Dwellers
 Murk Strider
+Murktide Regent
 Murky Sewer
 Murmuration
 Murmuring Mystic
@@ -13600,6 +13622,7 @@ Nethroi, Apex of Death
 Nettle Drone
 Nettle Guard
 Nettle Swine
+Nettlecyst
 Nettletooth Djinn
 Nettlevine Blight	polarity: Aura>GrantTriggeredAbility
 Nettling Imp
@@ -13970,6 +13993,7 @@ Oblivion Stone	intent: AddCountersEffect; polarity: AddCountersEffect
 Oblivion Strike
 Oblivion's Hunger
 Oblivious Bookworm
+Oboro, Palace in the Clouds
 Obosh, the Preypiercer
 Obscura Ascendancy
 Obscura Charm
@@ -15195,6 +15219,7 @@ Prismari Charm
 Prismari Command
 Prismari Pledgemage
 Prismari, the Inspiration
+Prismatic Ending
 Prismatic Lens
 Prismatic Undercurrents
 Prismatic Vista
@@ -16523,6 +16548,7 @@ River Kelpie
 River Merfolk
 River Serpent
 River Sneak
+River of Tears
 River's Rebuke	polarity: Pipeline(BattlefieldMatching→hand)
 Riverchurn Monument
 Riverglide Pathway
@@ -16999,6 +17025,7 @@ Samwise the Stouthearted
 Sanar, Innovative First-Year
 Sanar, Unfinished Genius
 Sanctified Charge
+Sanctifier en-Vec
 Sanctifier of Souls
 Sanctify
 Sanctuary Cat
@@ -17181,6 +17208,7 @@ Scalding Tarn
 Scalding Viper
 Scaldkin
 Scale Blessing
+Scale Up
 Scale of Chiss-Goria
 Scale the Heights
 Scaled Behemoth
@@ -17432,6 +17460,7 @@ Searchlight Companion
 Searchlight Geist
 Searing Barb
 Searing Barrage
+Searing Blaze
 Searing Blood
 Searing Flesh
 Searing Light
@@ -18616,6 +18645,7 @@ Soaring Thought-Thief
 Social Climber
 Social Snub
 Soilshaper
+Sojourner's Companion
 Sokenzan Bruiser
 Sokenzan Smelter
 Sokenzan, Crucible of Defiance	timing: ForEach>GrantKeywordEffect
@@ -18649,6 +18679,7 @@ Solitary Cell
 Solitary Hunter
 Solitary Sanctuary
 Soliton
+Solitude
 Solphim, Mayhem Dominus
 Solstice Revelations
 Solstice Zealot
@@ -19691,6 +19722,7 @@ Summon: Yojimbo	intent: GrantStaticAbilityEffect
 Summoned Dromedary
 Summoner's Bane
 Summoner's Grimoire
+Summoner's Pact
 Summons of Saruman
 Sun Ce, Young Conquerer
 Sun Droplet
@@ -20405,6 +20437,7 @@ Territorial Boar
 Territorial Bruntar
 Territorial Gorger
 Territorial Hammerskull
+Territorial Kavu
 Territorial Maro
 Territorial Roc
 Territorial Scythecat
@@ -21130,6 +21163,7 @@ Together as One
 Toil // Trouble
 Tokka & Rahzar, Terrible Twos
 Tolaria	polarity: RemoveKeywordEffect
+Tolaria West
 Tolarian Academy
 Tolarian Contempt	intent: ForEach>AddCountersEffect
 Tolarian Emissary
@@ -21242,6 +21276,7 @@ Touch the Spirit Realm
 Tough Cookie
 Tourach's Chant
 Tourach's Gate	timing: ForEach>ModifyStatsEffect
+Tourach, Dread Cantor
 Tournament Grounds
 Tovolar's Huntmaster
 Tovolar, Dire Overlord	intent: ForEach>TransformEffect; intent: Pipeline(ControlledPermanents→?); intent: SetDayNightEffect
@@ -21451,6 +21486,7 @@ Trigon of Infestation
 Trigon of Mending
 Trigon of Rage
 Trigon of Thought
+Trinisphere
 Trinket Mage
 Trip Noose
 Trip Up
@@ -21834,6 +21870,7 @@ Unhinge
 Unholy Annex // Ritual Chamber
 Unholy Citadel
 Unholy Grotto
+Unholy Heat
 Unholy Hunger
 Unholy Indenture	polarity: Aura>MoveToZoneEffect
 Unholy Officiant
@@ -22050,7 +22087,9 @@ Vampire Champion
 Vampire Cutthroat
 Vampire Envoy
 Vampire Gourmand
+Vampire Hexmage	intent: RemoveAllCountersEffect
 Vampire Interloper
+Vampire Lacerator
 Vampire Neonate
 Vampire Nighthawk
 Vampire Noble
@@ -22360,6 +22399,7 @@ Vineglimmer Snarl
 Vinelasher Adept
 Vinelasher Kudzu
 Vinereap Mentor
+Vines of Vastwood
 Vines of the Recluse
 Vineshaper Mystic
 Vineshaper Prodigy
@@ -22494,6 +22534,7 @@ Void Attendant
 Void Beckoner
 Void Extrapolator
 Void Grafter
+Void Mirror
 Void Rend
 Void Shatter
 Void Snare
@@ -22689,6 +22730,7 @@ Wall of Opposition
 Wall of Pine Needles
 Wall of Putrid Flesh
 Wall of Resurgence
+Wall of Roots
 Wall of Runes
 Wall of Shadows
 Wall of Shields
