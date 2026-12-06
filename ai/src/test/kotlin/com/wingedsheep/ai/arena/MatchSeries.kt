@@ -16,9 +16,11 @@ import kotlinx.serialization.json.putJsonObject
 import java.io.BufferedWriter
 import java.io.File
 import java.util.Properties
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.time.Duration
 
 /**
@@ -153,6 +155,13 @@ object MatchSeries {
 
         val pool = Executors.newFixedThreadPool(config.threads.coerceAtLeast(1))
         val done = AtomicInteger()
+        // Hard kill switch. The per-action gameTimeout check in TableGameRunner only runs
+        // between actions; a single action (an AI rollout resolving a deep choice tree) can
+        // burn CPU with no suspension point, and no cancellation reaches it. The watchdog
+        // halts the JVM when a game thread is still alive well past its cap, so a
+        // pathological game ends the run loudly instead of hanging it forever.
+        val running = ConcurrentHashMap<Thread, RunningGame>()
+        val watchdog = startWatchdog(config, running)
         try {
             val futures = mutableListOf<Future<*>>()
             for ((matchupIndex, matchup) in config.matchups.withIndex()) {
@@ -164,21 +173,91 @@ object MatchSeries {
                     val seed = config.seedForGame(matchupIndex, g)
                     futures.add(
                         pool.submit {
-                            val row = playOneGame(config, registry, matchupIndex, seat0, seat1, seed, g)
-                            synchronized(results) {
-                                results.write(row + "\n")
-                                results.flush()
+                            val thread = Thread.currentThread()
+                            val label = "${config.allBots[seat0].name}-vs-${config.allBots[seat1].name}" +
+                                " game $g (seed $seed)"
+                            running[thread] = RunningGame(label, System.nanoTime())
+                            try {
+                                val row = playOneGame(config, registry, matchupIndex, seat0, seat1, seed, g)
+                                synchronized(results) {
+                                    results.write(row + "\n")
+                                    results.flush()
+                                }
+                                val n = done.incrementAndGet()
+                                onGameDone(n, config.plannedGames, row)
+                            } finally {
+                                running.remove(thread)
                             }
-                            val n = done.incrementAndGet()
-                            onGameDone(n, config.plannedGames, row)
                         }
                     )
                 }
             }
             futures.forEach { it.get() }
         } finally {
+            watchdog?.interrupt()
             pool.shutdown()
             results.close()
+        }
+    }
+
+    /** A game in flight, for the runaway watchdog. */
+    internal class RunningGame(val label: String, val startedNanos: Long)
+
+    /** Grace past the per-game cap before a still-running game thread counts as runaway. */
+    internal const val HARD_CAP_GRACE_MS = 60_000L
+
+    private const val WATCHDOG_POLL_MS = 15_000L
+
+    /**
+     * Pure watchdog decision (tested): the label of the first game whose thread has been
+     * running past the hard cap, or null when none has.
+     */
+    internal fun runawayLabel(
+        running: Map<Thread, RunningGame>,
+        nowNanos: Long,
+        hardCapNanos: Long,
+    ): String? = running.entries
+        .firstOrNull { nowNanos - it.value.startedNanos > hardCapNanos }
+        ?.value
+        ?.label
+
+    /**
+     * Watches in-flight game threads and halts the JVM (exit 3) when one runs
+     * HARD_CAP_GRACE_MS past its game timeout — the signature of a CPU-bound action that
+     * cancellation cannot reach. Dumps every thread stack first, so the run log shows
+     * exactly where the game was stuck. Returns null when no game timeout is configured
+     * (nothing to enforce; the caller opted out of caps).
+     */
+    private fun startWatchdog(
+        config: MatchSeriesConfig,
+        running: ConcurrentHashMap<Thread, RunningGame>,
+    ): Thread? {
+        val timeout = config.gameTimeout ?: return null
+        val hardCapNanos = (timeout.inWholeMilliseconds + HARD_CAP_GRACE_MS) * 1_000_000L
+        return thread(name = "match-series-watchdog", isDaemon = true) {
+            while (!Thread.currentThread().isInterrupted) {
+                try {
+                    Thread.sleep(WATCHDOG_POLL_MS)
+                } catch (_: InterruptedException) {
+                    return@thread
+                }
+                val now = System.nanoTime()
+                val label = runawayLabel(running, now, hardCapNanos) ?: continue
+                val elapsedS = running.values.maxOf { (now - it.startedNanos) / 1_000_000_000L }
+                System.err.println(
+                    "RUNAWAY-GAME: $label has been running ${elapsedS}s — past its " +
+                        "${timeout.inWholeSeconds}s cap (+${HARD_CAP_GRACE_MS / 1000}s grace). " +
+                        "A single action is burning CPU where cancellation cannot reach it; " +
+                        "halting the run (exit 3). Thread dumps follow."
+                )
+                System.err.println("In-flight games: " + running.values.joinToString("; ") { it.label })
+                Thread.getAllStackTraces().forEach { (t, stack) ->
+                    System.err.println("--- thread ${t.name} (${t.state}) ---")
+                    stack.forEach { System.err.println("    at $it") }
+                }
+                System.err.flush()
+                Runtime.getRuntime().halt(3)
+            }
         }
     }
 

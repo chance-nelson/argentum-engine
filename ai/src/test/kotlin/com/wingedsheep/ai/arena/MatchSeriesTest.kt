@@ -225,4 +225,16 @@ class MatchSeriesTest : FunSpec({
         table.contains("win%") shouldBe true
         analysis.bots.forEach { bot -> table.contains(bot.name) shouldBe true }
     }
+
+    test("the watchdog labels a game whose thread ran past the hard cap, and only that one") {
+        val now = 1_000_000_000_000L
+        val cap = MatchSeries.HARD_CAP_GRACE_MS * 1_000_000L + 30_000_000_000_000L // 30s + grace, in nanos
+        val running = mapOf(
+            Thread() to MatchSeries.RunningGame("healthy game 0 (seed 7)", now - 10 * 1_000_000_000L),
+            Thread() to MatchSeries.RunningGame("stuck game 1 (seed 9)", now - cap - 1),
+        )
+        MatchSeries.runawayLabel(running, now, cap) shouldBe "stuck game 1 (seed 9)"
+        // Everything inside the cap: no runaway.
+        MatchSeries.runawayLabel(running, now, cap + 1) shouldBe null
+    }
 })

@@ -89,6 +89,13 @@ and is **not** reproducible from its seed. The default cap is 900s so one runawa
 hold a run hostage; every capped game is a `timeout(...)` draw, counted in its row and in the
 report. Pass `TIMEOUT_SEC=0` for a strictly reproducible run.
 
+The cap is checked between actions. A single action can burn CPU with no suspension point — an
+AI rollout resolving a deep choice tree — and no cancellation reaches it. For that case a
+watchdog thread halts the whole run (exit 3) if any game thread is still alive 60s past its
+cap, printing a `RUNAWAY-GAME` marker and every thread stack first, so the log shows exactly
+where the game was stuck. A halved run is a failed run by design: the pathology belongs in the
+log, not in a silently missing result.
+
 The `actionStreamHash` on every row is a SHA-256 over the game's action/decision stream — compare
 two runs' hashes to confirm they replayed the same games without diffing whole logs.
 
