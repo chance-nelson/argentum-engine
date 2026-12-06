@@ -199,6 +199,36 @@ ai-replay-logs DIR:
     scripts/gradle-locked :game-server:test --tests "*.ReplayLogExport" -Dbenchmark=true -DreplayLog=true \
         -DreplayLogDir="$(cd "{{DIR}}" && pwd)"
 
+# Bot-vs-bot match series: one .dck/.json deck file per bot, a configurable number of games per
+# bot pair, every action logged. BOTS is a comma-separated list of name=path specs (name optional —
+# it defaults to the file's Name metadata or the file name); every pair plays GAMES games with
+# seats swapped on odd games, so a 3-bot series is 3 matchups x GAMES. The same SEED replays the
+# same games exactly: engine randomness is seeded, AI rollout seeds derive from the board, and the
+# per-game action logs carry no wall-clock data — `MatchSeriesTest` pins that byte-for-byte.
+# Each game writes games/game-*.jsonl (every action, decision response, and engine event) plus a
+# results.csv row appended as it finishes; a killed run keeps what it finished.
+# e.g. just match-series "aggro=decks/aggro.dck,control=decks/control.json" 10 7
+#      (positional: BOTS GAMES SEED — then AGENT OUT MAX_TURNS THREADS TIMEOUT_SEC in order)
+[group: 'ai']
+match-series BOTS GAMES="4" SEED="20260101" AGENT="live" OUT="ai/build/match-series" MAX_TURNS="50" THREADS="8" TIMEOUT_SEC="900":
+    scripts/gradle-locked :ai:test --tests "*.MatchSeriesBenchmark" -Dbenchmark=true -DmatchSeries=true \
+        -DmatchSeriesBots={{BOTS}} -DmatchSeriesGames={{GAMES}} -DmatchSeriesSeed={{SEED}} \
+        -DmatchSeriesAgent={{AGENT}} -DmatchSeriesMaxTurns={{MAX_TURNS}} -DmatchSeriesThreads={{THREADS}} \
+        -DmatchSeriesGameTimeoutSec={{TIMEOUT_SEC}} -DmatchSeriesDir={{justfile_directory()}}/{{OUT}}
+
+# Analyse a match-series run directory (finished or killed): per-bot win rates, game length,
+# draw reasons, and an action histogram read back from the game logs. Writes analysis.json beside
+# the results and prints the table.
+[group: 'ai']
+match-series-report DIR:
+    scripts/gradle-locked :ai:test --tests "*.MatchSeriesBenchmark" -Dbenchmark=true \
+        -DmatchSeriesReport="$(cd "{{invocation_directory()}}" && realpath "{{DIR}}")"
+
+# The match-series machinery's own tests: deck-file parsing and the reproducibility guarantee.
+[group: 'ai']
+test-match-series:
+    scripts/gradle-locked :ai:test --tests "*.DeckFilesTest" --tests "*.MatchSeriesTest"
+
 # Which cards can't the AI read? Runs the AI's static card readers (target polarity, card intent,
 # combat reach, end-of-turn timing, escalate pickers) over every card in the corpus and groups what
 # they miss by SDK effect type. Writes ai/build/reports/ai-reading-audit/{report.md,summary.tsv,cards.tsv}.

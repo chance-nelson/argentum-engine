@@ -1,0 +1,97 @@
+# Match Series — Bot-vs-Bot Games From Deck Files
+
+`just match-series` plays a configurable number of games between bots, where each bot **is a deck
+file**: a Forge `.dck` or a JSON decklist supplied per bot. Every action in every game is logged,
+every run is reproducible from its seed, and every finished (or killed) run is analyzable after
+the fact.
+
+```bash
+# One .dck and one .json deck, 10 games, seats swapped (positional: BOTS GAMES SEED)
+just match-series "aggro=deck_database/dck/3Tjs.dck,control=deck_database/json/8aYz.json" 10 7
+
+# Three bots: every pair plays GAMES games (3 matchups x GAMES total)
+just match-series "a=d1.dck,b=d2.dck,c=d3.json" 6
+
+# Read a run back — win rates, game length, draw reasons, action histogram
+just match-series-report ai/build/match-series
+```
+
+Both entry points are `MatchSeriesBenchmark` (`ai/src/test/.../arena/`); the `just` recipes map
+flags onto the system properties documented in its KDoc. Beyond `GAMES` and `SEED`, the recipe
+takes `AGENT` (any arena agent; `live` by default — the profile real players face), `OUT` (run
+directory, default `ai/build/match-series`), `MAX_TURNS`, `THREADS` (concurrent games), and
+`TIMEOUT_SEC` (per-game wall-clock cap, 0 to disable).
+
+## Deck files
+
+| Shape | Example |
+|---|---|
+| Forge `.dck` | `[metadata]` / `[Main]` / `[Side]` sections, `4 Card Name` lines |
+| Moxfield `.json` | `{"name": ..., "cards": [{"name": ..., "quantity": N}], "sideboard": [...]}` |
+| Server `.json` | `{"name": ..., "mainboard": {"Name": N}, "sideboard": {...}}` |
+| Flat `.json` | `{"Name": N, ...}` |
+
+The bot's name is the `name=path` prefix, else the file's `Name=` metadata, else the file name.
+Names must be unique. Every card name is validated against the full card catalog **before the
+first game** — a deck naming a card the engine does not implement is a configuration error that
+fails the run with the offenders listed, never a lost result mid-series.
+
+## What a run writes
+
+Into `matchSeriesDir` (default `ai/build/match-series`):
+
+- `run.properties` — the whole config, written before the first game.
+- `results.csv` — one row per finished game, appended and flushed as games complete: matchup,
+  seat bots, seed, winner, turns, actions, duration, life totals, illegal-action count, draw
+  reason, exception, and the game's `actionStreamHash`. A killed run keeps every game it
+  finished; the report says PARTIAL when fewer games than planned are present.
+- `games/game-<matchup>-<g>.jsonl` — the full action log, one JSON object per line:
+  - `meta` — seed, both deck files and lists, agent, caps;
+  - `setup` — the engine's initialization events (shuffles, opening draws);
+  - `action` — every processed action **and** decision: the serialized `GameAction` or
+    `PendingDecision`, the AI's `DecisionResponse`, the processor's verdict (`error`), and the
+    engine's response events;
+  - `end` — winner, turns, actions, life, draw reason, illegal actions, `actionStreamHash`.
+- `analysis.json` — written by the report (see below).
+
+## Reproducibility
+
+The same config replays the same games. Three things make that true, and `MatchSeriesTest` pins
+them byte-for-byte (same seed → identical logs; different seed → different games):
+
+1. **The engine's randomness is seeded.** `GameConfig.seed` drives turn order, library shuffles,
+   coin flips, and every "at random" choice. Game seeds derive from the series seed by a fixed
+   formula, so a rerun needs nothing but the same flags.
+2. **The AI does not read a clock.** Rollout seeds derive from the root state
+   (`RolloutCandidateEvaluator`), the same property the arena's thread-count invariance rests on.
+3. **Mulligans are skipped** (as everywhere in the arena harness), so no decision depends on
+   information the seat order chose.
+
+The one exception is `TIMEOUT_SEC`: a game ended by its wall-clock cap depends on machine load
+and is **not** reproducible from its seed. The default cap is 900s so one runaway game cannot
+hold a run hostage; every capped game is a `timeout(...)` draw, counted in its row and in the
+report. Pass `TIMEOUT_SEC=0` for a strictly reproducible run.
+
+The `actionStreamHash` on every row is a SHA-256 over the game's action/decision stream — compare
+two runs' hashes to confirm they replayed the same games without diffing whole logs.
+
+## Analysis
+
+`just match-series-report DIR` reads `results.csv` + the game logs and writes `analysis.json`
+beside them, printing:
+
+- a per-bot table — games, W/L/D, win rate, average turns/actions/duration, illegal actions;
+- the draw/end-reason histogram (a `maxTurns`-heavy series says the decks stall each other;
+  a `timeout`-heavy one is machine-bound, not deck-bound);
+- an action-type histogram counted from the serialized actions themselves, plus the decisions
+  answered — a deck's play pattern without opening a single log by hand.
+
+Win rate counts draws against the bot (`wins / games`), the conservative reading.
+
+## Relationship to the arena
+
+The series runs on `TableGameRunner` — the arena's single game loop — so stuck detection, draw
+taxonomy, and illegal-action recovery are the ones every other harness has vetted. Where the
+arena compares **agents** over generated sealed pools, the match series compares **decks** over
+supplied files; where the arena reports win shares with confidence intervals, the series reports
+raw per-bot records plus the action logs behind them.

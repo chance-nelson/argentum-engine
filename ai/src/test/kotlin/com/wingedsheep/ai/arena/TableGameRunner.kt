@@ -8,6 +8,8 @@ import com.wingedsheep.engine.core.PlayerConfig
 import com.wingedsheep.engine.core.SubmitDecision
 import com.wingedsheep.engine.core.DecisionResponse
 import com.wingedsheep.engine.core.GameAction
+import com.wingedsheep.engine.core.GameEvent
+import com.wingedsheep.engine.core.PendingDecision
 import com.wingedsheep.engine.core.CastSpell
 import com.wingedsheep.engine.core.ActivateAbility
 import com.wingedsheep.engine.legalactions.LegalActionEnumerator
@@ -129,12 +131,39 @@ data class TableGameOutcome(
     fun seatWon(seat: Int): Boolean = winnerTeam != null && setup.teamOfSeat[seat] == winnerTeam
 }
 
+/**
+ * One action or decision after the processor has run it — the whole outcome, so a log sink can
+ * record what was proposed, what the engine made of it, and what happened as a result, in one line.
+ *
+ * [action] and [decision] are mutually exclusive: exactly one is null. [response] is the AI's
+ * answer when [decision] is set. [error] is the processor's rejection message when the action was
+ * illegal (the runner then recovers with a safe fallback and reports the fallback through a second
+ * [ProcessedAction]). [events] are the engine's response to the action, and [turn]/[step] are read
+ * from the state the action was taken **in**.
+ */
+data class ProcessedAction(
+    val seat: Int,
+    val turn: Int,
+    val step: String,
+    val action: GameAction?,
+    val decision: PendingDecision?,
+    val response: DecisionResponse?,
+    val error: String?,
+    val events: List<GameEvent>,
+)
+
 /** Optional offline observer. The production/ordinary arena path passes null and allocates nothing. */
 interface ArenaTrainingObserver {
     fun gameStarted(state: GameState, seats: List<EntityId>) {}
     fun quietRoot(state: GameState, actingPlayer: EntityId) {}
     fun action(action: GameAction) {}
     fun decision(playerId: EntityId, response: DecisionResponse) {}
+
+    /** The events of game setup — shuffles, opening draws — before the first turn. Default no-op. */
+    fun initialized(events: List<GameEvent>) {}
+
+    /** Every processed action and decision, with its outcome. Default no-op. */
+    fun processed(processed: ProcessedAction) {}
 }
 
 /**
@@ -250,6 +279,7 @@ object TableGameRunner {
 
         var state: GameState = processor.beginGame(init.state, init.events).state
         trainingObserver?.gameStarted(state, seatIds)
+        trainingObserver?.initialized(init.events)
         var actionCount = 0
         val illegalActions = mutableMapOf<String, Int>()
         var lastActivePlayer: EntityId? = null
@@ -294,6 +324,18 @@ object TableGameRunner {
                         trainingObserver?.decision(decision.playerId, response)
                         record("D$actionCount|${seatOf(decision.playerId)}|${decision::class.simpleName}|$response\n")
                         val r = processor.process(state, SubmitDecision(decision.playerId, response)).result
+                        trainingObserver?.processed(
+                            ProcessedAction(
+                                seat = seatOf(decision.playerId),
+                                turn = state.turnNumber,
+                                step = state.step.name,
+                                action = null,
+                                decision = decision,
+                                response = response,
+                                error = r.error,
+                                events = r.events,
+                            )
+                        )
                         if (r.error != null) {
                             drawReason = "decisionError(${r.error})"
                             break
@@ -320,6 +362,18 @@ object TableGameRunner {
                     trainingObserver?.action(action)
                     record("A$actionCount|${seatOf(priorityPlayer)}|${state.step.name}|$action\n")
                     val r = processor.process(state, action).result
+                    trainingObserver?.processed(
+                        ProcessedAction(
+                            seat = seatOf(priorityPlayer),
+                            turn = state.turnNumber,
+                            step = state.step.name,
+                            action = action,
+                            decision = null,
+                            response = null,
+                            error = r.error,
+                            events = r.events,
+                        )
+                    )
                     val next = if (r.error != null) {
                         val subjectId = when (action) {
                             is CastSpell -> action.cardId
@@ -329,9 +383,20 @@ object TableGameRunner {
                         val subject = subjectId?.let { state.getEntity(it)?.get<com.wingedsheep.engine.state.components.identity.CardComponent>()?.name }
                         val key = "${action::class.simpleName}${subject?.let { "[$it]" }.orEmpty()}: ${r.error}"
                         illegalActions[key] = (illegalActions[key] ?: 0) + 1
-                        val fallback = processor
-                            .process(state, safeFallbackAction(state, priorityPlayer, enumerator))
-                            .result
+                        val fallbackAction = safeFallbackAction(state, priorityPlayer, enumerator)
+                        val fallback = processor.process(state, fallbackAction).result
+                        trainingObserver?.processed(
+                            ProcessedAction(
+                                seat = seatOf(priorityPlayer),
+                                turn = state.turnNumber,
+                                step = state.step.name,
+                                action = fallbackAction,
+                                decision = null,
+                                response = null,
+                                error = fallback.error,
+                                events = fallback.events,
+                            )
+                        )
                         if (fallback.error != null) {
                             drawReason = "error(${r.error}; fallback: ${fallback.error})"
                             null

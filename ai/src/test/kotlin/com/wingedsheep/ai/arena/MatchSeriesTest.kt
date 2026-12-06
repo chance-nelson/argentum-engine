@@ -1,0 +1,188 @@
+package com.wingedsheep.ai.arena
+
+import com.wingedsheep.mtg.sets.MtgSetCatalog
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import java.io.File
+import java.nio.file.Files
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * The match series' two promises, end to end on real games:
+ *
+ * 1. **Reproducible** — the same config replays the same games: every action log byte-identical
+ *    and every results row identical but for its wall-clock duration. This is the guarantee the
+ *    `actionStreamHash` in every row lets a user check on their own runs, pinned here so no
+ *    change to the loop, the AI wiring, or the log writer can silently break it.
+ * 2. **Analyzable** — the report reads a run directory back into per-bot records that agree with
+ *    the rows they came from.
+ *
+ * Portal cards and the v0 agent keep it in the always-on suite: cheap games, no rollouts.
+ */
+class MatchSeriesTest : FunSpec({
+
+    val registry = lazy { harnessRegistry(MtgSetCatalog.all) }
+    val json = Json { ignoreUnknownKeys = true }
+
+    /** Two deck files in one shared directory, so two runs log the same deck paths. */
+    val deckDir: File by lazy {
+        val dir = Files.createTempDirectory("match-series-decks").toFile()
+        val set = MtgSetCatalog.requireByCode("POR")
+        val nonBasic = set.cards.filter { !it.typeLine.isBasicLand }.map { it.name }.distinct()
+        require(nonBasic.size >= 16) { "POR should offer at least 16 non-basic cards, got ${nonBasic.size}" }
+        fun deckFile(name: String, cards: List<String>, land: String): File {
+            val counts = StringBuilder("[metadata]\nName=$name\n[Main]\n")
+            cards.forEach { counts.append("2 $it\n") }
+            counts.append("8 $land\n")
+            dir.resolve("$name.dck").writeText(counts.toString())
+            return dir.resolve("$name.dck")
+        }
+        val land = listOf("Forest", "Island", "Plains", "Mountain", "Swamp")
+            .first { registry.value.hasCard(it) }
+        val secondLand = listOf("Island", "Forest", "Swamp", "Mountain", "Plains")
+            .first { registry.value.hasCard(it) && it != land }
+        deckFile("aggro", nonBasic.take(8), land)
+        deckFile("control", nonBasic.drop(8).take(8), secondLand)
+        dir
+    }
+
+    fun config(outDir: File, seed: Long) = MatchSeriesConfig(
+        bots = deckDir.listFiles()?.filter { it.extension == "dck" }!!
+            .sortedBy { it.name }
+            .map { DeckFiles.load(registry.value, it) },
+        gamesPerMatchup = 2,
+        seed = seed,
+        agentName = "v0",
+        // Enough turns for the 24-card decks to actually run each other out — a series where
+        // every game is a maxTurns draw would compare logs but never exercise win attribution.
+        maxTurns = 25,
+        threads = 1,
+        outDir = outDir,
+        gameTimeout = null,
+    )
+
+    fun runDir(name: String): File = Files.createTempDirectory(name).toFile()
+
+    test("matchups and seed derivation are stable for any bot count").config(timeout = 1.minutes) {
+        fun cfg(botCount: Int) = MatchSeriesConfig(
+            bots = List(botCount) { i ->
+                DeckList("bot$i", File("bot$i.dck"), mapOf("Forest" to 1), emptyMap())
+            },
+            gamesPerMatchup = 3,
+            seed = 5,
+            agentName = "v0",
+            maxTurns = 1,
+            threads = 1,
+            outDir = File("build/unused"),
+            gameTimeout = null,
+        )
+        // One bot plays itself; every larger field is a full round robin, in supply order.
+        cfg(1).matchups shouldBe listOf(0 to 0)
+        cfg(2).matchups shouldBe listOf(0 to 1)
+        cfg(3).matchups shouldBe listOf(0 to 1, 0 to 2, 1 to 2)
+        cfg(4).matchups shouldBe listOf(0 to 1, 0 to 2, 0 to 3, 1 to 2, 1 to 3, 2 to 3)
+        cfg(3).plannedGames shouldBe 9
+
+        // No two games of one series share a seed.
+        val seeds = (0 until 4).flatMap { i ->
+            (0 until 4).flatMap { j -> (0 until 3).map { g -> MatchSeriesConfig.seedFor(5, i, j, g) } }
+        }
+        seeds.distinct().size shouldBe seeds.size
+        // The same config derives the same seeds — the rerun needs nothing but the same flags.
+        MatchSeriesConfig.seedFor(5, 2, 3, 1) shouldBe MatchSeriesConfig.seedFor(5, 2, 3, 1)
+    }
+
+    test("the same seed replays the same games — logs byte-identical, rows identical but for duration").config(
+        timeout = 30.minutes,
+    ) {
+        val dirA = runDir("match-series-a")
+        val dirB = runDir("match-series-b")
+        MatchSeries.run(config(dirA, seed = 777L), registry = registry.value)
+        MatchSeries.run(config(dirB, seed = 777L), registry = registry.value)
+
+        val logsA = File(dirA, MatchSeries.GAMES_DIR).listFiles()!!.sortedBy { it.name }
+        val logsB = File(dirB, MatchSeries.GAMES_DIR).listFiles()!!.sortedBy { it.name }
+        logsA.map { it.name } shouldBe logsB.map { it.name }
+        (logsA.isNotEmpty()) shouldBe true
+        for ((a, b) in logsA.zip(logsB)) {
+            withClue("log ${a.name}") { a.readText() shouldBe b.readText() }
+        }
+
+        val rowsA = File(dirA, MatchSeries.RESULTS).readLines().filter { it.isNotBlank() }
+        val rowsB = File(dirB, MatchSeries.RESULTS).readLines().filter { it.isNotBlank() }
+        rowsA.size shouldBe rowsB.size
+        // Column 9 is durationMs — the only field allowed to differ between two runs.
+        fun withoutDuration(rows: List<String>) =
+            rows.drop(1).map { it.split(',').toMutableList().also { f -> f.removeAt(9) }.joinToString(",") }
+        withoutDuration(rowsA) shouldBe withoutDuration(rowsB)
+
+        // And the logs really are action logs, not empty shells.
+        val lines = logsA.first().readLines().filter { it.isNotBlank() }
+        json.parseToJsonElement(lines.first()).jsonObject["type"].toString() shouldBe "\"meta\""
+        json.parseToJsonElement(lines.last()).jsonObject["type"].toString() shouldBe "\"end\""
+        val actions = lines.count { line ->
+            runCatching {
+                json.parseToJsonElement(line).jsonObject["type"].toString() == "\"action\""
+            }.getOrDefault(false)
+        }
+        (actions > 0) shouldBe true
+    }
+
+    test("a different seed plays different games").config(timeout = 30.minutes) {
+        val dirA = runDir("match-series-seed-a")
+        val dirC = runDir("match-series-seed-c")
+        MatchSeries.run(config(dirA, seed = 1L), registry = registry.value)
+        MatchSeries.run(config(dirC, seed = 2L), registry = registry.value)
+
+        fun hashes(dir: File) = File(dir, MatchSeries.RESULTS).readLines()
+            .drop(1).map { it.split(',')[16] }
+        val hA = hashes(dirA)
+        val hC = hashes(dirC)
+        (hA.isNotEmpty()) shouldBe true
+        withClue("two seeds should not replay the same games: $hA vs $hC") {
+            hA.zip(hC).any { (a, c) -> a != c } shouldBe true
+        }
+    }
+
+    test("the report reads a run back into per-bot records that agree with its rows").config(
+        timeout = 10.minutes,
+    ) {
+        val dir = runDir("match-series-report")
+        MatchSeries.run(config(dir, seed = 99L), registry = registry.value)
+
+        val analysis = MatchSeriesReport.analyze(dir)
+        analysis.gamesPlayed shouldBe 2
+        analysis.partial shouldBe false
+        analysis.bots.size shouldBe 2
+        for (bot in analysis.bots) {
+            withClue("bot ${bot.name}") {
+                bot.games shouldBe 2
+                bot.wins + bot.losses + bot.draws shouldBe bot.games
+            }
+        }
+        // Every game is a win for one bot and a loss for the other, or a draw for both:
+        // sum(wins) and sum(losses) each count decided games once, sum(draws) counts drawn
+        // games twice.
+        val drawnGames = analysis.bots.sumOf { it.draws } / 2
+        analysis.bots.sumOf { it.wins } + drawnGames shouldBe analysis.gamesPlayed
+        analysis.bots.sumOf { it.losses } shouldBe analysis.gamesPlayed - drawnGames
+        // These decks run each other out well inside the cap — if they ever stop doing so, the
+        // win/loss attribution above would only be tested against draws, and this says so loudly.
+        (analysis.bots.sumOf { it.wins } > 0) shouldBe true
+        (analysis.actionHistogram.isNotEmpty()) shouldBe true
+        analysis.mismatches shouldBe emptyList<String>()
+
+        val analysisFile = File(dir, MatchSeriesReport.ANALYSIS)
+        analysisFile.isFile shouldBe true
+        val parsed = json.parseToJsonElement(analysisFile.readText()).jsonObject
+        parsed["gamesPlayed"].toString() shouldBe "2"
+
+        // The printable table names both bots and carries the win-rate column.
+        val table = MatchSeriesReport.table(analysis)
+        table.contains("win%") shouldBe true
+        analysis.bots.forEach { bot -> table.contains(bot.name) shouldBe true }
+    }
+})
