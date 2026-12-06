@@ -4785,6 +4785,9 @@ object CardIntentAnalyzer {
         is CostModification.ReduceGeneric, is CostModification.ReduceGenericBy,
         is CostModification.ReduceColored, is CostModification.ReduceColoredPerUnit,
         is CostModification.ReduceColoredIfAnyTargetMatches -> false
+        // A floor is not a tax: it raises a cheap spell to the minimum, never scales with what
+        // the caster controls (Trinisphere reads as the board's own rule, priced by the spell).
+        is CostModification.Minimum -> false
     }
 
     /**

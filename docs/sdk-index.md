@@ -520,6 +520,7 @@ Families:
 - `CostGating.None` — No extra restriction — the modifier applies to every matching cast.
 - `CostGating.NthOfTypePerTurn(n: Int, declaredCost: ChoiceSlot?)` — Modifier applies only when the matching spell being cast is the Nth such spell the casting player has cast this turn (1-indexed; counts itself).
 - `CostGating.OnlyIf(condition: Condition)` — Modifier applies only while condition holds at cast time.
+- `CostGating.SourceUntapped` — The modifier applies only while its source permanent is untapped — "As long as this artifact is untapped, …" (Trinisphere).
 
 ## CostModification
 
@@ -530,6 +531,7 @@ Families:
 - `CostModification.IncreaseGenericPerOtherSpellThisTurn(amountPerSpell: Int)` — Damping-Sphere-style scaling tax: increase by `amountPerSpell` for each spell the casting player has already cast this turn.
 - `CostModification.IncreaseLife(amount: Int)` — Pay amount additional life as part of the casting cost (CR 601.2f).
 - `CostModification.IncreaseManaPerUnit(symbols: String, countSource: CostReductionSource)` — Add symbols — generic and colored alike — to the cost once per unit of countSource: the per-unit tax, reading the same CostReductionSource vocabulary as ReduceColoredPerUnit.
+- `CostModification.Minimum(totalMana: Int)` — A floor on the assembled total: "each spell that would cost less than totalMana to cast costs totalMana to cast" (Trinisphere, CR 101.2).
 - `CostModification.ReduceColored(symbols: String)` — Remove specific colored mana symbols from the cost (e.g. `"{W}{B}"`).
 - `CostModification.ReduceColoredIfAnyTargetMatches(symbols: String, filter: GameObjectFilter)` — Remove specific colored mana symbols from the cost if the spell targets any object matching filter.
 - `CostModification.ReduceColoredPerUnit(symbols: String, countSource: CostReductionSource)` — Remove `symbols` per unit of countSource.

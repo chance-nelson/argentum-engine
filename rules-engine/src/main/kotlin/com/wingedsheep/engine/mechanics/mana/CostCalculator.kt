@@ -5,6 +5,7 @@ import com.wingedsheep.engine.state.components.battlefield.chosenColors
 import com.wingedsheep.engine.state.components.battlefield.chosenOpponent
 import com.wingedsheep.engine.state.components.battlefield.chosenPlayer
 import com.wingedsheep.engine.state.components.battlefield.CastChoicesComponent
+import com.wingedsheep.engine.state.components.battlefield.TappedComponent
 import com.wingedsheep.engine.state.components.battlefield.ChoiceValue
 
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
@@ -165,6 +166,9 @@ class CostCalculator(
         val spellColors = spellColorsFor(state, cardDef, casterId)
         var totalReduction = 0
         var totalIncrease = 0
+        // The highest [CostModification.Minimum] seen on any applied modifier (Trinisphere):
+        // applied once, after the total is assembled and the optional payments elected.
+        var costFloor = 0
         val coloredReductionSymbols = mutableListOf<ManaSymbol>()
         val coloredReductionWithOverflow = mutableListOf<ManaSymbol>()
         val coloredIncreaseSymbols = mutableListOf<ManaSymbol>()
@@ -185,6 +189,7 @@ class CostCalculator(
                 addColoredReduction = { coloredReductionSymbols += it },
                 addColoredReductionWithOverflow = { coloredReductionWithOverflow += it },
                 addColoredIncrease = { coloredIncreaseSymbols += it },
+                addCostFloor = { costFloor = maxOf(costFloor, it) },
             )
         }
 
@@ -200,6 +205,7 @@ class CostCalculator(
                 addColoredReductionWithOverflow = { coloredReductionWithOverflow += it },
                 addColoredIncrease = { coloredIncreaseSymbols += it },
                 abilitySourceId = spellId,
+                addCostFloor = { costFloor = maxOf(costFloor, it) },
             )
         }
 
@@ -249,6 +255,7 @@ class CostCalculator(
                 addColoredReductionWithOverflow = { coloredReductionWithOverflow += it },
                 addColoredIncrease = { coloredIncreaseSymbols += it },
                 abilitySourceId = sourceId,
+                addCostFloor = { costFloor = maxOf(costFloor, it) },
             )
         }
 
@@ -273,8 +280,24 @@ class CostCalculator(
         // Last, once the cost is final: symbols the caster may pay with life (K'rrik) become
         // Phyrexian. This changes how the cost may be paid, not the cost, so it follows every
         // increase and reduction.
-        return LifePayableMana.apply(state, cardRegistry, casterId, applyOptionalPayments(
-            state, cardDef, casterId, effectiveCost, chosenTargets, fromZone, declaredCostSlot, announcedX = announcedX))
+        val finalCost = applyOptionalPayments(
+            state, cardDef, casterId, effectiveCost, chosenTargets, fromZone, declaredCostSlot, announcedX = announcedX)
+        // The floor lands after every increase and reduction and after the optional payments are
+        // elected (CR 101.2): the total can't end below it, and the shortfall rides as generic —
+        // a {1}{B} spell under a {3} floor becomes {2}{B}, Trinisphere's own example.
+        val floored = if (costFloor > 0) raiseToMinimum(finalCost, costFloor) else finalCost
+        return LifePayableMana.apply(state, cardRegistry, casterId, floored)
+    }
+
+    /**
+     * Raise [cost] to at least [minimum] total mana, the shortfall as generic mana (CR 101.2,
+     * Trinisphere). {X} symbols count as 0: the announced X is paid alongside the assembled
+     * total, not inside it, so flooring here floors the part the reductions can reach.
+     */
+    private fun raiseToMinimum(cost: ManaCost, minimum: Int): ManaCost {
+        val total = cost.symbols.sumOf { if (it is ManaSymbol.X) 0 else it.cmc }
+        if (total >= minimum) return cost
+        return increaseGenericCost(cost, minimum - total)
     }
 
     /**
@@ -595,6 +618,11 @@ class CostCalculator(
     ): Boolean {
         return when (val gating = ability.gating) {
             CostGating.None -> true
+            // "As long as this artifact is untapped" (Trinisphere): the source permanent's tap
+            // state, read at cast time. A source that isn't a battlefield permanent — a self-cast
+            // modifier, an emblem, a zone static — has no tap state, so the gate never applies.
+            CostGating.SourceUntapped ->
+                sourceId != null && state.getEntity(sourceId)?.get<TappedComponent>() == null
             is CostGating.NthOfTypePerTurn -> {
                 val filter = filterForGating(ability.target) ?: return false
                 // "The first kicked spell ..." — the priced cast must declare the optional cost,
@@ -663,8 +691,12 @@ class CostCalculator(
         addColoredReductionWithOverflow: (ManaSymbol) -> Unit,
         addColoredIncrease: (ManaSymbol) -> Unit,
         abilitySourceId: EntityId? = null,
+        // The floor channel: [CostModification.Minimum] is not a delta, so it leaves the adders
+        // and is collected here for the caller to apply once the total is assembled.
+        addCostFloor: (Int) -> Unit = {},
     ) {
         when (modification) {
+            is CostModification.Minimum -> addCostFloor(modification.totalMana)
             is CostModification.ReduceGeneric -> addGenericReduction(modification.amount)
             is CostModification.ReduceGenericBy ->
                 addGenericReduction(

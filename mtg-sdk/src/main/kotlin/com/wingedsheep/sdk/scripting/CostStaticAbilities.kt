@@ -112,6 +112,7 @@ data class ModifySpellCost(
             is CostModification.IncreaseGenericIfAnyTargetMatches ->
                 "cost {${modification.amount}} more to cast if it targets ${modification.filter.description}"
             is CostModification.IncreaseLife -> "cost an additional ${modification.amount} life to cast"
+            is CostModification.Minimum -> "cost at least {${modification.totalMana}} to cast"
         }
         val perTurn = if (nthGating != null) " each turn" else ""
         // The gated subject is singular, so make the verb agree ("cost" -> "costs").
@@ -119,6 +120,7 @@ data class ModifySpellCost(
         val prefix = if (gate.isNotEmpty()) gate + subject.replaceFirstChar { it.lowercase() } else subject
         val conditionSuffix = when (val g = gating) {
             is CostGating.OnlyIf -> " ${g.condition.description}"
+            is CostGating.SourceUntapped -> " as long as its source is untapped"
             else -> ""
         }
         return "$prefix $agreedVerb$perTurn$conditionSuffix" +
@@ -414,6 +416,19 @@ sealed interface SpellCostTarget {
 sealed interface CostModification {
     fun applyTextReplacement(replacer: TextReplacer): CostModification = this
 
+    /**
+     * A floor on the assembled total: "each spell that would cost less than [totalMana] to cast
+     * costs [totalMana] to cast" (Trinisphere, CR 101.2). The one variant that is not a delta:
+     * the engine applies it after the total is assembled — base cost plus every increase minus
+     * every reduction, floored at {0} per CR 601.2f — and adds the shortfall as generic mana, so
+     * a {1}{B} spell under a {3} floor costs {2}{B} (the card's own printed example) and a {5}
+     * spell is untouched. Several floors stack to the maximum. A cost carrying {X} is judged
+     * with X as 0: the announced X is paid alongside the assembled total, not inside it.
+     */
+    @SerialName("Minimum")
+    @Serializable
+    data class Minimum(val totalMana: Int) : CostModification
+
     /** Reduce generic mana by a fixed amount. */
     @SerialName("ReduceGeneric")
     @Serializable
@@ -609,6 +624,17 @@ sealed interface CostGating {
     @SerialName("OnlyIf")
     @Serializable
     data class OnlyIf(val condition: Condition) : CostGating
+
+    /**
+     * The modifier applies only while its source permanent is untapped — "As long as this
+     * artifact is untapped, …" (Trinisphere). A self-cast modifier, or one whose source is not
+     * a battlefield permanent (an emblem, a zone static), never applies: there is no untapped
+     * body to keep. Composes with any [CostModification] and any [SpellCostTarget], the floor
+     * ([CostModification.Minimum]) included.
+     */
+    @SerialName("SourceUntapped")
+    @Serializable
+    data object SourceUntapped : CostGating
 }
 
 /**
