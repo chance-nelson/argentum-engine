@@ -106,6 +106,11 @@ object CardLinter {
         if (Keyword.CONVOKE in card.keywords || card.cardFaces.any { Keyword.CONVOKE in it.keywords }) {
             slots.declared.add("CONVOKED_CREATURES")
         }
+        // Delve (CR 702.66a) records the cards exiled to pay it — a keyword, not a node
+        // (PermanentEntry carries the record onto the permanent; Murktide Regent counts it).
+        if (Keyword.DELVE in card.keywords || card.cardFaces.any { Keyword.DELVE in it.keywords }) {
+            slots.declared.add("DELVED_CARDS")
+        }
         // A card's own alternative cost (CR 118.9) is a script field, not a node: paying it stamps
         // SELF_ALTERNATIVE_COST_PAID (see PermanentEntry / ConditionEvaluator).
         if (card.script.selfAlternativeCost != null || card.cardFaces.any { it.script.selfAlternativeCost != null }) {

@@ -73,6 +73,16 @@ object DynamicAmounts {
     fun castChoice(slot: com.wingedsheep.sdk.scripting.ChoiceSlot): DynamicAmount = DynamicAmount.CastChoice(slot)
 
     /**
+     * The number of the objects recorded for [slot] that match [filter] — "for each instant and
+     * sorcery card exiled with it" (Murktide Regent) is
+     * `castChoice(ChoiceSlot.DELVED_CARDS, GameObjectFilter.InstantOrSorcery)`.
+     */
+    fun castChoice(
+        slot: com.wingedsheep.sdk.scripting.ChoiceSlot,
+        filter: com.wingedsheep.sdk.scripting.GameObjectFilter,
+    ): DynamicAmount = DynamicAmount.CastChoice(slot, filter)
+
+    /**
      * The number of creatures that convoked this object (CR 702.51c) — Knight-Errant of Eos,
      * Ancient Imperiosaur. Counts every creature tapped for convoke, including any that has since
      * left the battlefield; 0 when it wasn't convoked.

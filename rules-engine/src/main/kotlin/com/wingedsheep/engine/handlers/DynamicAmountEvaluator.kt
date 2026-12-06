@@ -359,16 +359,20 @@ class DynamicAmountEvaluator(
                         source?.blightAmountChoice() ?: context.additionalCostBlightAmount
                     // "The number of creatures that convoked it" (CR 702.51c) — every creature
                     // that tapped, even one that has since left; the spell's own record while it
-                    // is still on the stack.
-                    com.wingedsheep.sdk.scripting.ChoiceSlot.CONVOKED_CREATURES ->
-                        source?.entitiesChoice(amount.slot)?.entityIds?.size
-                            ?: source?.get<SpellOnStackComponent>()?.convokedCreatures?.size
-                            ?: 0
+                    // is still on the stack. [DynamicAmount.CastChoice.filter] narrows the count
+                    // to the recorded objects matching it (Murktide Regent counts only the
+                    // instant/sorcery cards delved with it).
+                    com.wingedsheep.sdk.scripting.ChoiceSlot.CONVOKED_CREATURES -> {
+                        val convoked = source?.entitiesChoice(amount.slot)?.entityIds
+                            ?: source?.get<SpellOnStackComponent>()?.convokedCreatures?.keys
+                        countChoiceEntities(state, context, amount.filter, convoked)
+                    }
                     // "The number of cards exiled with its delve ability" (CR 702.66a).
-                    com.wingedsheep.sdk.scripting.ChoiceSlot.DELVED_CARDS ->
-                        source?.entitiesChoice(amount.slot)?.entityIds?.size
-                            ?: source?.get<SpellOnStackComponent>()?.delvedCards?.size
-                            ?: 0
+                    com.wingedsheep.sdk.scripting.ChoiceSlot.DELVED_CARDS -> {
+                        val delved = source?.entitiesChoice(amount.slot)?.entityIds
+                            ?: source?.get<SpellOnStackComponent>()?.delvedCards?.keys
+                        countChoiceEntities(state, context, amount.filter, delved)
+                    }
                     // Any other numeric slot (e.g. CHOSEN_NUMBER for Shapeshifter) is read
                     // generically off the durable cast-choices bag as a NumberChoice — or, once an
                     // ability's source has left the battlefield, off its last-known snapshot
@@ -1495,6 +1499,26 @@ class DynamicAmountEvaluator(
     /** The predicate evaluator [conditions] is built over. */
     val predicates: PredicateEvaluator get() = conditions.predicates
     private val predicateEvaluator get() = predicates
+
+    /**
+     * Count the entities recorded for a cast-choice slot (the convoke/delve records), narrowed by
+     * [DynamicAmount.CastChoice.filter] when it carries one. The recorded objects live outside the
+     * battlefield (delved cards sit in exile; convoked creatures may have left), so the predicate
+     * reads base characteristics over an empty projection — the same rule as the non-battlefield
+     * zone reads in [evaluateUnifiedCount]. Null record → 0; null filter → the record's size.
+     */
+    private fun countChoiceEntities(
+        state: GameState,
+        context: EffectContext,
+        filter: GameObjectFilter?,
+        entityIds: Collection<EntityId>?,
+    ): Int {
+        val ids = entityIds ?: return 0
+        if (filter == null) return ids.size
+        val projection = ProjectedState(state, emptyMap())
+        val predicateContext = PredicateContext.fromEffectContext(context)
+        return ids.count { predicateEvaluator.matches(state, projection, it, filter, predicateContext) }
+    }
 
     private fun controllerOf(state: GameState, projection: ProjectedState, entityId: EntityId): EntityId? =
         projection.getController(entityId)

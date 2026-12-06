@@ -1027,7 +1027,11 @@ sealed interface DynamicAmount : TextReplaceable<DynamicAmount> {
      *
      * An entity-list slot reads as its size: `CastChoice(ChoiceSlot.CONVOKED_CREATURES)` is "the
      * number of creatures that convoked it" (CR 702.51c), counting every creature that tapped for
-     * convoke even if it has since left the battlefield.
+     * convoke even if it has since left the battlefield. [filter] narrows an entity-list read to
+     * the recorded objects matching it — `CastChoice(ChoiceSlot.DELVED_CARDS, filter =
+     * GameObjectFilter.InstantOrSorcery)` is "the number of instant and sorcery cards exiled with
+     * it" (Murktide Regent, CR 702.66a). Null (default): every recorded object counts, the
+     * unfiltered read. A numeric slot ignores [filter] — there is no object list to narrow.
      *
      * The non-numeric slots (color, creature type, mode) are read by conditions
      * ([com.wingedsheep.sdk.scripting.conditions.CastChoiceMade] /
@@ -1036,8 +1040,12 @@ sealed interface DynamicAmount : TextReplaceable<DynamicAmount> {
      */
     @SerialName("CastChoice")
     @Serializable
-    data class CastChoice(val slot: com.wingedsheep.sdk.scripting.ChoiceSlot) : DynamicAmount {
-        override val description: String = "X"
+    data class CastChoice(
+        val slot: com.wingedsheep.sdk.scripting.ChoiceSlot,
+        val filter: com.wingedsheep.sdk.scripting.GameObjectFilter? = null,
+    ) : DynamicAmount {
+        override val description: String =
+            if (filter == null) "X" else "the number of ${filter.description} among those recorded"
     }
 
     /**
