@@ -7,6 +7,7 @@ import com.wingedsheep.engine.handlers.PipelineState
 import com.wingedsheep.engine.handlers.effects.EffectExecutor
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.identity.CardComponent
+import com.wingedsheep.engine.state.components.player.LibrariesSearchedThisTurnComponent
 import com.wingedsheep.sdk.scripting.effects.EmitLibrarySearchedEventEffect
 import kotlin.reflect.KClass
 
@@ -53,8 +54,17 @@ class EmitLibrarySearchedEventExecutor : EffectExecutor<EmitLibrarySearchedEvent
             ?.let { state.getEntity(it)?.get<CardComponent>()?.name }
             ?: "Search"
 
+        // Stamp the player's per-turn search record alongside the event, so
+        // PlayerSearchedLibraryThisTurn (Archive Trap's gate) reads the same history the
+        // "whenever a player searches their library" triggers do.
+        val stamped = state.updateEntity(playerId) { container ->
+            val record = container.get<LibrariesSearchedThisTurnComponent>()
+                ?: LibrariesSearchedThisTurnComponent()
+            container.with(record.copy(count = record.count + 1))
+        }
+
         return EffectResult.success(
-            state,
+            stamped,
             listOf(LibrarySearchedEvent(playerId = playerId, sourceName = sourceName))
         )
     }

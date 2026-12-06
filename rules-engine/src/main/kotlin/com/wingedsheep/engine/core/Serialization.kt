@@ -786,6 +786,7 @@ val engineSerializersModule = SerializersModule {
         subclass(PlayerLeftGameComponent::class)
         subclass(LoseAtEndStepComponent::class)
         subclass(CardsDrawnThisTurnComponent::class)
+        subclass(com.wingedsheep.engine.state.components.player.LibrariesSearchedThisTurnComponent::class)
         subclass(com.wingedsheep.engine.state.components.player.VenturesThisTurnComponent::class)
         subclass(CardsInHandAtTurnStartComponent::class)
         subclass(UntappedLandsAtTurnStartComponent::class)

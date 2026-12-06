@@ -408,6 +408,7 @@ class ConditionEvaluator(
             YouSacrificedPermanentThisWay,
             YouWereAttackedThisStep,
             is com.wingedsheep.sdk.scripting.conditions.TriggeringAttackersAttackedPlayer,
+            is com.wingedsheep.sdk.scripting.conditions.PlayerSearchedLibraryThisTurn,
             YouWonTheClash -> null
         }
     }
@@ -665,6 +666,23 @@ class ConditionEvaluator(
                             ?.count
                     } ?: 0
                     drawn >= condition.atLeast
+                }
+            }
+            is com.wingedsheep.sdk.scripting.conditions.PlayerSearchedLibraryThisTurn -> {
+                // "if an opponent searched their library this turn" is existential — true when ANY
+                // opponent searched; resolvePlayer's first-opponent reading of AnOpponent misses
+                // the others in multiplayer.
+                fun searchedBy(playerId: EntityId?): Boolean = playerId?.let {
+                    (state.getEntity(it)
+                        ?.get<com.wingedsheep.engine.state.components.player.LibrariesSearchedThisTurnComponent>()
+                        ?.count ?: 0) > 0
+                } == true
+                if (condition.player is com.wingedsheep.sdk.scripting.references.Player.AnOpponent) {
+                    val controllerId = ctx.controllerId
+                        ?: ctx.sourceId?.let { state.getEntity(it)?.get<ControllerComponent>()?.playerId }
+                    controllerId != null && state.getOpponents(controllerId).any { searchedBy(it) }
+                } else {
+                    searchedBy(resolvePlayer(state, condition.player, ctx))
                 }
             }
             is com.wingedsheep.sdk.scripting.conditions.PlayerActivatedExhaustAbilitiesThisTurn -> {

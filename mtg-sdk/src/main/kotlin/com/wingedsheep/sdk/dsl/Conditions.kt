@@ -1891,6 +1891,13 @@ object Conditions {
         com.wingedsheep.sdk.scripting.conditions.PlayerDrewCardsThisTurn(Player.You, atLeast)
 
     /**
+     * If an opponent searched their library this turn (CR 701.23) — Archive Trap's gate on its
+     * {0} alternative cost, backed by the per-player `LibrariesSearchedThisTurnComponent`.
+     */
+    val AnOpponentSearchedLibraryThisTurn: ConditionInterface =
+        com.wingedsheep.sdk.scripting.conditions.PlayerSearchedLibraryThisTurn(Player.AnOpponent)
+
+    /**
      * As long as you've activated [atLeast] or more exhaust abilities this turn (CR 702.177),
      * backed by the per-player `ExhaustAbilitiesActivatedThisTurnComponent`.
      */

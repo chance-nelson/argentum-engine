@@ -406,6 +406,25 @@ data class PlayerDrewCardsThisTurn(
 }
 
 /**
+ * Condition: "if [player] searched their library this turn" (CR 701.23) — Archive Trap's gate on
+ * its {0} alternative cost.
+ *
+ * Backed by the per-player `LibrariesSearchedThisTurnComponent`, stamped by the engine when a
+ * library search completes (the same record the "whenever a player searches their library"
+ * triggers read), so a search that found no card still counts (CR 701.23b) and a player forbidden
+ * to search (Shadow of Doubt) doesn't. Pure turn history: once true, true for the rest of the
+ * turn, and it doesn't matter which card the search fetched or where it went.
+ */
+@SerialName("PlayerSearchedLibraryThisTurn")
+@Serializable
+data class PlayerSearchedLibraryThisTurn(
+    val player: Player = Player.You
+) : Condition {
+    override val description: String =
+        "if ${player.description} searched their library this turn"
+}
+
+/**
  * Condition: "as long as [player] has activated [atLeast] or more exhaust abilities this turn"
  * (CR 702.177).
  *

@@ -418,6 +418,7 @@ Families:
 - `PlayerHasMost(player: Player, amount: DynamicAmount, includeTies: Boolean)` — True when player has the most of amount among the players still in the game — the "max over every player" comparison a binary Compare can't express.
 - `PlayerIs(subject: Player, player: Player)` — Condition: "subject is player" — two resolved player references name the same player.
 - `PlayerPlayedLandThisTurn(player: Player, fromZone: Zone?, fromZoneOtherThan: Zone?)` — Condition: "if player has played a land this turn" (CR 305.1 special land-play action), reading the per-player `LandsPlayedThisTurnComponent` provenance recorded by `PlayLandHandler`.
+- `PlayerSearchedLibraryThisTurn(player: Player)` — Condition: "if player searched their library this turn" (CR 701.23) — Archive Trap's gate on its {0} alternative cost.
 - `PlayerTurnedPermanentFaceUpThisTurn(player: Player)` — Resolution condition: "if player turned a permanent face up this turn".
 - `PutCounterKindOnCreatureThisTurn(counterType: CounterType?, player: Player)` — Condition: "as long as player has put one or more counterType counters on a creature this turn" — Sigardian Paladin's trample-and-lifelink gate.
 - `RingHasTemptedPlayerAtLeast(times: Int, player: Player)` — Intervening-if / resolution condition: "if the Ring has tempted player times or more times this game" (CR 701.54).

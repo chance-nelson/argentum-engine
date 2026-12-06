@@ -1445,6 +1445,20 @@ data class CardsDrawnThisTurnComponent(
 ) : Component
 
 /**
+ * How many library searches this player has completed during the current turn (CR 701.23).
+ * Stamped by `EmitLibrarySearchedEventExecutor` alongside the [com.wingedsheep.engine.core.LibrarySearchedEvent]
+ * it emits — the same record, so the "if an opponent searched their library this turn" gate
+ * ([com.wingedsheep.sdk.scripting.conditions.PlayerSearchedLibraryThisTurn], Archive Trap) and the
+ * "whenever a player searches their library" triggers can never disagree. A forbidden search
+ * (Shadow of Doubt) stamps nothing; a search that found no card still stamps (CR 701.23b).
+ * Reset to 0 at the start of each turn with the other per-turn trackers.
+ */
+@Serializable
+data class LibrariesSearchedThisTurnComponent(
+    val count: Int = 0
+) : Component
+
+/**
  * How many cards this player had in hand **at the beginning of the current turn** — a snapshot,
  * not a running count. Written for every player in `BeginningPhaseManager.performUntapStep`, the
  * first turn-based action of every turn (CR 502), and overwritten there each turn.
