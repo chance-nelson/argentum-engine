@@ -74,6 +74,7 @@ import com.wingedsheep.sdk.scripting.RedirectZoneChangeWith
 import com.wingedsheep.sdk.scripting.ZoneChangeCause
 import com.wingedsheep.sdk.scripting.ReplacementRiderTiming
 import com.wingedsheep.sdk.scripting.predicates.CardPredicate
+import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
 import com.wingedsheep.sdk.scripting.predicates.evaluateWith
 
@@ -1036,7 +1037,7 @@ object ZoneMovementUtils {
                         if (event.from != null && event.from != fromZone) continue
 
                         // Check filter against the entity being moved
-                        if (!matchesZoneChangeFilter(state, entityId, container, event.filter, sourceControllerId, battlefieldSourceState, permanentId, enteringIsCreature)) continue
+                        if (!matchesZoneChangeFilter(state, entityId, container, event.filter, sourceControllerId, battlefieldSourceState, permanentId, enteringIsCreature, predicateEvaluator)) continue
 
                         // Honour any cause qualifier (e.g. "only when discarded by an opponent's
                         // spell or ability") the same way the self-replacement path above does.
@@ -1057,7 +1058,7 @@ object ZoneMovementUtils {
 
                         if (event.to != null && event.to != toZone) continue
                         if (event.from != null && event.from != fromZone) continue
-                        if (!effect.selfOnly && !matchesZoneChangeFilter(state, entityId, container, event.filter, sourceControllerId, battlefieldSourceState, permanentId, enteringIsCreature)) continue
+                        if (!effect.selfOnly && !matchesZoneChangeFilter(state, entityId, container, event.filter, sourceControllerId, battlefieldSourceState, permanentId, enteringIsCreature, predicateEvaluator)) continue
 
                         // Match found — redirect AND return additional effect. When the replacement
                         // links its exiled cards to the source (The Darkness Crystal), carry the
@@ -1093,7 +1094,7 @@ object ZoneMovementUtils {
 
             if (event.to != null && event.to != toZone) continue
             if (event.from != null && event.from != fromZone) continue
-            if (!matchesZoneChangeFilter(state, entityId, container, event.filter, grant.controllerId, enteringIsCreature = enteringIsCreature)) continue
+            if (!matchesZoneChangeFilter(state, entityId, container, event.filter, grant.controllerId, enteringIsCreature = enteringIsCreature, predicateEvaluator = predicateEvaluator)) continue
             if (!causeSatisfied(state, entityId, container, effect.requiredCause)) continue
 
             return ZoneChangeRedirectResult(effect.newDestination)
@@ -1126,7 +1127,8 @@ object ZoneMovementUtils {
         sourceControllerId: EntityId,
         sourceState: GameState = state,
         sourceId: EntityId? = null,
-        enteringIsCreature: Lazy<Boolean>? = null
+        enteringIsCreature: Lazy<Boolean>? = null,
+        predicateEvaluator: PredicateEvaluator
     ): Boolean {
         if (filter == GameObjectFilter.Any) return true
 
@@ -1206,9 +1208,24 @@ object ZoneMovementUtils {
                 CardPredicate.HasCycling -> cardComponent.hasCycling &&
                     !state.projectedState.hasLostAllAbilities(entityId) &&
                     !state.projectedState.isFaceDown(entityId)
-                else -> true // For unhandled predicates, don't filter out
+                else -> null // delegated to the canonical evaluator below
             }
-            if (!matches) return false
+            if (matches == false) return false
+        }
+
+        // Anything this site doesn't read locally is judged by the canonical
+        // PredicateEvaluator over the same projection, so a colour / mana-value /
+        // subtype / keyword predicate filters instead of matching everything
+        // (Sanctifier en-Vec reads a colour; Dryad Militant reads power).
+        val delegated = filter.cardPredicates.filterNot { predicateReadLocally(it) }
+        if (delegated.isNotEmpty()) {
+            val projection = onBattlefield ?: ProjectedState(state, emptyMap())
+            val context = PredicateContext(controllerId = sourceControllerId, sourceId = sourceId)
+            if (!predicateEvaluator.matches(
+                    state, projection, entityId,
+                    GameObjectFilter(cardPredicates = delegated), context
+                )
+            ) return false
         }
 
         // Check controller/owner predicate
@@ -1227,6 +1244,17 @@ object ZoneMovementUtils {
                 else -> null // leaf kinds this site can't evaluate don't constrain
             }
         }
+    }
+
+    /** The card predicates [matchesZoneChangeFilter] reads itself, with zone-change context. */
+    private fun predicateReadLocally(predicate: CardPredicate): Boolean = when (predicate) {
+        is CardPredicate.IsCreature, is CardPredicate.IsNoncreature,
+        is CardPredicate.IsNontoken, is CardPredicate.IsToken,
+        is CardPredicate.IsLand, is CardPredicate.IsArtifact, is CardPredicate.IsEnchantment,
+        is CardPredicate.IsNonland, is CardPredicate.IsNonenchantment, is CardPredicate.IsNonartifact,
+        is CardPredicate.IsPermanent, is CardPredicate.IsLegendary, is CardPredicate.IsSnow,
+        is CardPredicate.IsNonlegendary, is CardPredicate.IsDoubleFaced, is CardPredicate.HasCycling -> true
+        else -> false
     }
 
     /**
