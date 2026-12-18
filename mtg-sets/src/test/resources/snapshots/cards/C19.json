@@ -287,7 +287,9 @@
                     "type": "Not",
                     "condition": {
                         "type": "TriggeringEntityWasCast",
-                        "zone": "Hand"
+                        "zone": "Hand",
+                        "caster": "You",
+                        "zoneOwner": "You"
                     }
                 }
             }
@@ -457,7 +459,7 @@
                     "gate": {
                         "type": "Gate.WhenCondition",
                         "condition": {
-                            "type": "WasCastFromZone",
+                            "type": "WasCast",
                             "zone": "Graveyard"
                         }
                     },
@@ -690,7 +692,7 @@
                     "gate": {
                         "type": "Gate.WhenCondition",
                         "condition": {
-                            "type": "WasCastFromZone",
+                            "type": "WasCast",
                             "zone": "Graveyard"
                         }
                     },

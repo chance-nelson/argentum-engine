@@ -10,6 +10,7 @@ import com.wingedsheep.engine.core.EngineServices
 import com.wingedsheep.engine.handlers.actions.ActionHandler
 import com.wingedsheep.engine.handlers.effects.permanent.types.setDfcFace
 import com.wingedsheep.engine.handlers.effects.permanent.types.stampDoubleFacedFrontFace
+import com.wingedsheep.engine.mechanics.FlashTypeGrants
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.ZoneKey
@@ -76,10 +77,17 @@ class PlayLandHandler(
             // CR 805.4c — each player on the active team may play a land on the team's turn.
             return "You can only play lands on your turn"
         }
-        if (!duringResolution && !state.step.isMainPhase) {
+        // A land card that may be played as though it had flash (Scout's Warning over Dryad Arbor)
+        // needs only priority (CR 702.8a, 117.1a); everything below still applies.
+        val asThoughFlash = !duringResolution && (!state.step.isMainPhase || state.stack.isNotEmpty()) &&
+            state.hasPriority(action.playerId) &&
+            FlashTypeGrants.hasLandPlayFlash(
+                state, action.cardId, action.playerId, action.asBackFace, cardRegistry, predicateEvaluator
+            )
+        if (!duringResolution && !asThoughFlash && !state.step.isMainPhase) {
             return "You can only play lands during a main phase"
         }
-        if (!duringResolution && state.stack.isNotEmpty()) {
+        if (!duringResolution && !asThoughFlash && state.stack.isNotEmpty()) {
             return "You can only play lands when the stack is empty"
         }
 
@@ -127,7 +135,10 @@ class PlayLandHandler(
         // Check card is in hand, on top of library with PlayFromTopOfLibrary, in exile with MayPlayPermission,
         // or in graveyard with MayPlayPermanentsFromGraveyard permission (Muldrotha)
         val handZone = ZoneKey(action.playerId, Zone.HAND)
-        val inHand = action.cardId in state.getZone(handZone)
+        val inOwnHand = action.cardId in state.getZone(handZone)
+        // Another player's hand the player may play from (Sen Triplets) is still a hand.
+        val inHand = inOwnHand ||
+            com.wingedsheep.engine.legalactions.utils.HandPlayGrants.isInOpenHand(state, action.playerId, action.cardId)
         val onTopOfLibrary = !inHand && isOnTopOfLibraryWithPermission(state, action.playerId, action.cardId)
         val mayPlayFromExile = !inHand && !onTopOfLibrary && isInExileWithPlayPermission(state, action.playerId, action.cardId)
         // Lands exiled with a permanent granting "you may play cards exiled with this" (Valgavoth).
@@ -153,7 +164,7 @@ class PlayLandHandler(
 
         // Memory Vessel: "they can't play cards from their hand" — hand-scoped, so a land granted
         // a may-play permission from exile/graveyard still resolves.
-        if (inHand && state.getEntity(action.playerId)?.has<PlayerCantPlayFromHandComponent>() == true) {
+        if (inOwnHand && state.getEntity(action.playerId)?.has<PlayerCantPlayFromHandComponent>() == true) {
             return "You can't play cards from your hand"
         }
         // "… and can't play it" on this very hand object (Firestorm Phoenix).
@@ -199,7 +210,10 @@ class PlayLandHandler(
         val printedCardComponent = container.get<CardComponent>()
             ?: return ExecutionResult.error(state, "Not a card")
 
-        var newState = state
+        // "The next creature card you play this turn" (Scout's Warning) is this land when it matches.
+        var newState = FlashTypeGrants.spendOnLandPlay(
+            state, action.cardId, action.playerId, action.asBackFace, cardRegistry, predicateEvaluator
+        )
 
         // Remove from hand, library, exile, or graveyard (whichever zone the card is in)
         val handZone = ZoneKey(action.playerId, Zone.HAND)
@@ -213,8 +227,11 @@ class PlayLandHandler(
         // The top of another player's library, under Xanathar, Guild Kingpin's permission.
         val otherLibraryOwner = if (action.cardId in state.getZone(libraryZone)) null else
             state.turnOrder.firstOrNull { pid -> action.cardId in state.getZone(ZoneKey(pid, Zone.LIBRARY)) }
+        // Another player's hand, under Sen Triplets' permission.
+        val otherHandOwner = if (action.cardId in state.getZone(handZone)) null else
+            state.turnOrder.firstOrNull { pid -> action.cardId in state.getZone(ZoneKey(pid, Zone.HAND)) }
         val fromZone = when {
-            action.cardId in state.getZone(handZone) -> Zone.HAND
+            action.cardId in state.getZone(handZone) || otherHandOwner != null -> Zone.HAND
             action.cardId in state.getZone(libraryZone) || otherLibraryOwner != null -> Zone.LIBRARY
             exileOwner != null -> Zone.EXILE
             action.cardId in state.getZone(graveyardZone) -> Zone.GRAVEYARD
@@ -225,6 +242,8 @@ class PlayLandHandler(
             ZoneKey(exileOwner, Zone.EXILE)
         } else if (fromZone == Zone.LIBRARY && otherLibraryOwner != null) {
             ZoneKey(otherLibraryOwner, Zone.LIBRARY)
+        } else if (fromZone == Zone.HAND && otherHandOwner != null) {
+            ZoneKey(otherHandOwner, Zone.HAND)
         } else {
             ZoneKey(action.playerId, fromZone)
         }
@@ -304,6 +323,19 @@ class PlayLandHandler(
             ) ?: return ExecutionResult.error(state, "Card has no back face to play")
         }
 
+        // "If a creature would enter under an opponent's control, it enters under your control
+        // instead" (Gather Specimens) catches a played land creature (Dryad Arbor) too — judged on
+        // the face played (CR 712.12: a modal DFC's land face is chosen first), and before every
+        // other entry replacement, so its own and global ones judge it under the new
+        // controller, who also answers its as-enters questions. The land drop and the land-played
+        // signal stay the playing player's.
+        val entryControllerId = com.wingedsheep.engine.handlers.effects.EntryControllerRedirects.resolveCard(
+            newState, action.cardId, action.playerId, cardRegistry, predicateEvaluator,
+        )
+        if (entryControllerId != action.playerId) {
+            newState = newState.updateEntity(action.cardId) { c -> c.with(ControllerComponent(entryControllerId)) }
+        }
+
         // A single-use grant ("play one of those cards") is spent for its whole group, from exile or
         // a graveyard alike — before the land enters the battlefield, which makes it a new object
         // and drops it from every grant (CR 400.7), so the group could no longer be found.
@@ -319,7 +351,7 @@ class PlayLandHandler(
             newState, action.cardId, fromZone, Zone.BATTLEFIELD, predicateEvaluator = predicateEvaluator,
             entersAsCreature = {
                 com.wingedsheep.engine.handlers.effects.EntryCharacteristics.wouldBeCreature(
-                    newState, action.cardId, action.playerId, entryCopy = null, faceDown = false,
+                    newState, action.cardId, entryControllerId, entryCopy = null, faceDown = false,
                     cardRegistry, predicateEvaluator
                 )
             }
@@ -356,7 +388,7 @@ class PlayLandHandler(
         newState = com.wingedsheep.engine.handlers.effects.copy.GrantedEntryCopy
             .applyBeforeEntry(newState, action.cardId, cardRegistry, predicateEvaluator)
         newState = com.wingedsheep.engine.handlers.effects.BattlefieldEntry
-            .place(newState, action.playerId, action.cardId)
+            .place(newState, entryControllerId, action.cardId)
         val enteredObject = newState.objectRef(action.cardId)
 
         // Lands bypass ZoneTransitionService, which is where every other zone-change path
@@ -407,7 +439,7 @@ class PlayLandHandler(
         // below (permission-forced, shock-land "pay or tapped", conditional tapped duals). The
         // land is on the battlefield with its controller set, so the filter resolves correctly.
         val landEntersUntapped = com.wingedsheep.engine.handlers.effects.EnterUntappedReplacements
-            .entersUntapped(newState, action.cardId, action.playerId, predicateEvaluator = predicateEvaluator)
+            .entersUntapped(newState, action.cardId, entryControllerId, predicateEvaluator = predicateEvaluator)
 
         // A may-play permission's entersTapped rider forces the played land tapped regardless of
         // the card's own ETB script — Lightstall Inquisitor's "each land played this way enters
@@ -415,7 +447,7 @@ class PlayLandHandler(
         // The riders come from the pre-play `state` (the grants went as the card left its zone);
         // they are matched against the land as it entered, so an MDFC is judged by its played face.
         val permissionForcesTapped = permissionLandRiders(state, action.playerId, action.cardId, fromZone)
-            ?.let { newState.matchesEntersTappedRiders(action.cardId, action.playerId, it, predicateEvaluator) } == true
+            ?.let { newState.matchesEntersTappedRiders(action.cardId, entryControllerId, it, predicateEvaluator) } == true
         if (permissionForcesTapped && !landEntersUntapped) {
             newState = newState.updateEntity(action.cardId) { c -> c.with(TappedComponent) }
         }
@@ -450,7 +482,7 @@ class PlayLandHandler(
             graveyardLandGrant?.second?.takeIf { it.hasEntryRider }?.let { grant ->
                 val (afterRider, riderEvents) = com.wingedsheep.engine.handlers.effects.EntersWithReplacements
                     .applyCastFromGraveyardRider(
-                        newState, action.cardId, action.playerId,
+                        newState, action.cardId, entryControllerId,
                         grant.entersWithCounter, grant.addedSubtypeOnEntry, grant.grantedAbilityOnEntry,
                         predicateEvaluator = predicateEvaluator
                     )
@@ -461,9 +493,9 @@ class PlayLandHandler(
             .grantedChoice(newState, action.cardId, cardDef, cardRegistry, predicateEvaluator)
         val entersWithEvents: List<com.wingedsheep.engine.core.GameEvent> = landRiderEvents + (if (cardDef != null) {
             val (afterOwn, ownEvents) = if (ownEntryDef == null) newState to emptyList<com.wingedsheep.engine.core.GameEvent>() else com.wingedsheep.engine.handlers.effects.EntersWithReplacements
-                .applyFromDefinition(newState, action.cardId, ownEntryDef, action.playerId, predicateEvaluator = predicateEvaluator, preEntryZone = sourceZoneKey)
+                .applyFromDefinition(newState, action.cardId, ownEntryDef, entryControllerId, predicateEvaluator = predicateEvaluator, preEntryZone = sourceZoneKey)
             val (afterGlobal, globalEvents) = com.wingedsheep.engine.handlers.effects.EntersWithReplacements
-                .applyGlobal(afterOwn, action.cardId, action.playerId, cardRegistry, predicateEvaluator = predicateEvaluator, preEntryZone = sourceZoneKey)
+                .applyGlobal(afterOwn, action.cardId, entryControllerId, cardRegistry, predicateEvaluator = predicateEvaluator, preEntryZone = sourceZoneKey)
             newState = afterGlobal
             ownEvents + globalEvents
         } else emptyList()) + run {
@@ -527,7 +559,8 @@ class PlayLandHandler(
                         com.wingedsheep.engine.handlers.effects.composite.EffectProgramInterpreter.stepName(com.wingedsheep.sdk.scripting.OnEnterRun::class),
                         com.wingedsheep.engine.handlers.effects.composite.EffectProgramInterpreter.startedBy(PlayLandHandler::class)),
                     sourceId = action.cardId,
-                    controllerId = action.playerId,
+                    controllerId = entryControllerId,
+                    withinReplacedEvent = true,
                     objectReferences = com.wingedsheep.engine.handlers.ObjectReferenceEnvironment(
                         captured = true, origin = enteredObject, source = enteredObject,
                         resolutionKey = "entry:${action.cardId}:${enteredObject?.generation}"
@@ -559,7 +592,7 @@ class PlayLandHandler(
                 .firstOrNull { it.copyOf == null }
             if (entersAsCopy != null &&
                 com.wingedsheep.engine.handlers.effects.PermanentEntryReplacements
-                    .entersAsCopyCandidates(newState, action.cardId, action.playerId, entersAsCopy, predicateEvaluator = predicateEvaluator)
+                    .entersAsCopyCandidates(newState, action.cardId, entryControllerId, entersAsCopy, predicateEvaluator = predicateEvaluator)
                     .isNotEmpty()
             ) {
                 // Use up a land drop before pausing. The entry ZoneChangeEvent is emitted by the
@@ -577,7 +610,7 @@ class PlayLandHandler(
                     .pauseForEntersAsCopy(
                         state = newState,
                         entityId = action.cardId,
-                        controllerId = action.playerId,
+                        controllerId = entryControllerId,
                         cardComponent = cardComponent,
                         effect = entersAsCopy,
                         fromZone = fromZone,
@@ -626,7 +659,7 @@ class PlayLandHandler(
 
                     val continuation = com.wingedsheep.engine.core.PayLifeOrEnterTappedLandContinuation(
                         landId = action.cardId,
-                        controllerId = action.playerId,
+                        controllerId = entryControllerId,
                         lifeCost = entersTapped.payLifeCost!!,
                         fromZone = fromZone,
                         entryOldObject = state.objectRef(action.cardId),
@@ -636,7 +669,7 @@ class PlayLandHandler(
                         question = { decisionId ->
                             com.wingedsheep.engine.core.YesNoDecision(
                                 id = decisionId,
-                                playerId = action.playerId,
+                                playerId = entryControllerId,
                                 prompt = "Pay ${entersTapped.payLifeCost} life to have ${cardComponent.name} enter untapped?",
                                 context = com.wingedsheep.engine.core.DecisionContext(
                                     sourceId = action.cardId,
@@ -653,7 +686,7 @@ class PlayLandHandler(
                         // Conditional: enters tapped UNLESS condition is met
                         val context = EffectContext(
                             sourceId = action.cardId,
-                            controllerId = action.playerId,
+                            controllerId = entryControllerId,
                         )
                         !conditionEvaluator.evaluate(newState, entersTapped.unlessCondition!!, context)
                     } else {
@@ -675,7 +708,7 @@ class PlayLandHandler(
         // is a no-op).
         if (!landEntersUntapped &&
             com.wingedsheep.engine.handlers.effects.EnterTappedReplacements
-                .entersTapped(newState, action.cardId, action.playerId, predicateEvaluator = predicateEvaluator)
+                .entersTapped(newState, action.cardId, entryControllerId, predicateEvaluator = predicateEvaluator)
         ) {
             newState = newState.updateEntity(action.cardId) { c -> c.with(TappedComponent) }
         }
@@ -716,7 +749,7 @@ class PlayLandHandler(
                     .pauseForEntersWithChoice(
                         state = newState,
                         entityId = action.cardId,
-                        controllerId = action.playerId,
+                        controllerId = entryControllerId,
                         cardComponent = cardComponent,
                         choice = firstChoice,
                         fromZone = fromZone,
@@ -724,7 +757,7 @@ class PlayLandHandler(
                         entryNewObject = enteredObject,
                         carryEvents = events,
                         cardNameOptions = if (firstChoice.choiceType == ChoiceType.CARD_NAME) {
-                            com.wingedsheep.engine.handlers.effects.PermanentEntryReplacements.cardNameOptions(newState, cardRegistry, action.playerId, firstChoice)
+                            com.wingedsheep.engine.handlers.effects.PermanentEntryReplacements.cardNameOptions(newState, cardRegistry, entryControllerId, firstChoice)
                         } else emptyList(),
                         syntheticRiot = firstChoice === syntheticRiotChoice,
                         syntheticRiotRemaining = if (firstChoice === syntheticRiotChoice) grantedRiotCount - 1 else 0,

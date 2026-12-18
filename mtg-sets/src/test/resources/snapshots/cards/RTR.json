@@ -377,7 +377,8 @@
                                     "type": "ContextTarget",
                                     "index": 0
                                 },
-                                "duration": "UntilYourNextTurn"
+                                "duration": "UntilYourNextTurn",
+                                "gainsAbility": false
                             }
                         ]
                     }
@@ -1034,7 +1035,8 @@
                                 "type": "BoundVariable",
                                 "name": "t0"
                             },
-                            "duration": "UntilYourNextTurn"
+                            "duration": "UntilYourNextTurn",
+                            "gainsAbility": false
                         }
                     ]
                 },
@@ -1274,7 +1276,8 @@
                                     "type": "ContextTarget",
                                     "index": 0
                                 },
-                                "duration": "UntilYourNextTurn"
+                                "duration": "UntilYourNextTurn",
+                                "gainsAbility": false
                             }
                         ]
                     }
@@ -3120,14 +3123,16 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": {
-                            "cardPredicates": [
-                                "IsNonland",
-                                "IsPermanent"
-                            ],
-                            "controllerPredicate": {
-                                "type": "ControllerNot",
-                                "predicate": "ControlledByYou"
+                        "group": {
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsNonland",
+                                    "IsPermanent"
+                                ],
+                                "controllerPredicate": {
+                                    "type": "ControllerNot",
+                                    "predicate": "ControlledByYou"
+                                }
                             }
                         }
                     },
@@ -3765,14 +3770,16 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": {
-                                        "cardPredicates": [
-                                            "IsPermanent",
-                                            {
-                                                "type": "NameEqualsChosen",
-                                                "variableName": "cardName2"
-                                            }
-                                        ]
+                                    "group": {
+                                        "baseFilter": {
+                                            "cardPredicates": [
+                                                "IsPermanent",
+                                                {
+                                                    "type": "NameEqualsChosen",
+                                                    "variableName": "cardName2"
+                                                }
+                                            ]
+                                        }
                                     },
                                     "excludeChosenTargets": true
                                 },
@@ -5569,7 +5576,7 @@
         "staticAbilities": [
             {
                 "type": "MustBeBlockedStatic",
-                "allCreatures": true
+                "quota": "EVERY"
             }
         ]
     },
@@ -6764,7 +6771,8 @@
                         "type": "BoundVariable",
                         "name": "t0"
                     },
-                    "duration": "UntilYourNextTurn"
+                    "duration": "UntilYourNextTurn",
+                    "gainsAbility": false
                 },
                 {
                     "type": "DrawCards",
@@ -6879,7 +6887,8 @@
                                 "type": "BoundVariable",
                                 "name": "t0"
                             },
-                            "duration": "UntilYourNextTurn"
+                            "duration": "UntilYourNextTurn",
+                            "gainsAbility": false
                         }
                     ]
                 },
@@ -8092,7 +8101,8 @@
                                 "type": "BoundVariable",
                                 "name": "t0"
                             },
-                            "duration": "UntilYourNextTurn"
+                            "duration": "UntilYourNextTurn",
+                            "gainsAbility": false
                         }
                     ]
                 },
@@ -8278,7 +8288,8 @@
                                 "type": "BoundVariable",
                                 "name": "t0"
                             },
-                            "duration": "UntilYourNextTurn"
+                            "duration": "UntilYourNextTurn",
+                            "gainsAbility": false
                         }
                     ]
                 },
@@ -8802,7 +8813,8 @@
                                 "type": "BoundVariable",
                                 "name": "t1"
                             },
-                            "duration": "UntilYourNextTurn"
+                            "duration": "UntilYourNextTurn",
+                            "gainsAbility": false
                         }
                     ]
                 },
@@ -9438,7 +9450,7 @@
                     "type": "StoreNumber",
                     "name": "psychicSpiralCount",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard"
                     }
@@ -10440,12 +10452,12 @@
                     "scope": "AttachedTo"
                 },
                 "powerBonus": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "ControllerOfAffectedEntity",
                     "zone": "Hand"
                 },
                 "toughnessBonus": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "ControllerOfAffectedEntity",
                     "zone": "Hand"
                 }
@@ -10936,7 +10948,7 @@
                 {
                     "type": "GainLife",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": {
                             "type": "BoundVariable",
                             "name": "t0"
@@ -11685,7 +11697,7 @@
                 "interveningIf": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "TriggeringPlayer",
                         "zone": "Hand"
                     },
@@ -12334,7 +12346,8 @@
                                 "type": "BoundVariable",
                                 "name": "t0"
                             },
-                            "duration": "UntilYourNextTurn"
+                            "duration": "UntilYourNextTurn",
+                            "gainsAbility": false
                         }
                     ]
                 },
@@ -12938,7 +12951,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "creature"
+                        "group": {
+                            "baseFilter": "creature"
+                        }
                     },
                     "storeAs": "destroyAll_gathered"
                 },
@@ -14098,13 +14113,15 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": {
-                            "cardPredicates": [
-                                "IsArtifact"
-                            ],
-                            "controllerPredicate": {
-                                "type": "ControllerNot",
-                                "predicate": "ControlledByYou"
+                        "group": {
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsArtifact"
+                                ],
+                                "controllerPredicate": {
+                                    "type": "ControllerNot",
+                                    "predicate": "ControlledByYou"
+                                }
                             }
                         }
                     },
@@ -14676,16 +14693,24 @@
                     "body": {
                         "type": "ModifyStats",
                         "powerModifier": {
-                            "type": "IfPositive",
-                            "amount": {
+                            "type": "Max",
+                            "left": {
+                                "type": "Fixed",
+                                "amount": 0
+                            },
+                            "right": {
                                 "type": "EntityProperty",
                                 "entity": "Self",
                                 "numericProperty": "Power"
                             }
                         },
                         "toughnessModifier": {
-                            "type": "IfPositive",
-                            "amount": {
+                            "type": "Max",
+                            "left": {
+                                "type": "Fixed",
+                                "amount": 0
+                            },
+                            "right": {
                                 "type": "EntityProperty",
                                 "entity": "Self",
                                 "numericProperty": "Power"

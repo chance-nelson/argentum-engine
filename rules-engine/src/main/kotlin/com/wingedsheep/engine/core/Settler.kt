@@ -26,8 +26,10 @@ import com.wingedsheep.sdk.scripting.EventPattern
  * triggers until that point (CR 603.3), and those waiting abilities live in
  * [GameState.pendingTriggers]:
  *
- * 1. **Detect.** Triggers from the action's events, from a step it began (phase/step and delayed
- *    triggers), and from the state-trigger poll (CR 603.8) join the queue. Detection runs on the
+ * 1. **Detect.** Triggers from the action's events and from a step it began (phase/step and delayed
+ *    triggers) join the queue. State triggers (CR 603.8) are polled in the drain, and have already
+ *    joined the queue between the instructions of a resolution
+ *    ([com.wingedsheep.engine.handlers.effects.composite.EffectProgramInterpreter]). Detection runs on the
  *    post-action state, before any state-based action, so an ability whose source an SBA is about
  *    to remove still triggers (CR 603.6a, 603.10).
  * 2. **Pause.** If the action ended on a question, the queue waits in the state. A paused action
@@ -113,16 +115,20 @@ class Settler(
         if (state.pendingTriggers.isEmpty() && state.triggersBeingPlaced.isEmpty() &&
             result.events.all { it is PriorityChangedEvent }) return result
 
+        // A permanent asked what to copy as it's turned face up hasn't finished turning face up:
+        // its turn-up event waits on the question, so what triggers on it sees the copy.
+        val (parked, events) = com.wingedsheep.engine.handlers.effects.TurnedFaceUpChoice.park(state, result.events)
+
         // Once the triggers are queued, a Siege's defeat trigger spares it on its own (CR 704.5v);
         // the pre-detection marker combat damage armed is spent.
         val detected = com.wingedsheep.engine.mechanics.battle.Battles.disarmDefeatTriggers(
-            detect(state, triggeringEvents(result.events))
+            detect(parked, triggeringEvents(events))
         )
         if (detected.pendingDecision != null) {
-            return ExecutionResult.propagatePause(detected, result.events)
+            return ExecutionResult.propagatePause(detected, events)
         }
-        if (detected.pendingSubgame != null && subgames != null) return startSubgame(detected, result.events)
-        return finishCleanupStep(drain(detected, result.events), result.events.size)
+        if (detected.pendingSubgame != null && subgames != null) return startSubgame(detected, events)
+        return finishCleanupStep(drain(detected, events), events.size)
     }
 
     /**
@@ -261,8 +267,7 @@ class Settler(
                 if (sba.pendingDecision != null) return ExecutionResult.propagatePause(state, events)
                 if (state.gameOver) return ExecutionResult.success(state.withoutPendingTriggers(), events)
 
-                val poll = stateTriggerPoller.poll(state)
-                state = poll.newState.enqueue(poll.pendingTriggers)
+                state = stateTriggerPoller.queueTriggered(state)
 
                 if (state.pendingTriggers.isEmpty()) break
             }

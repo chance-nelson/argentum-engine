@@ -395,7 +395,7 @@
                             "amount": 1
                         },
                         "right": {
-                            "type": "Count",
+                            "type": "AggregateZone",
                             "player": "You",
                             "zone": "Graveyard",
                             "filter": "name:Ancestral Anger"
@@ -1871,7 +1871,7 @@
                                 "condition": {
                                     "type": "Compare",
                                     "left": {
-                                        "type": "Count",
+                                        "type": "AggregateZone",
                                         "player": "You",
                                         "zone": "Graveyard",
                                         "filter": "creature"
@@ -1941,13 +1941,13 @@
                 {
                     "type": "SetBasePowerToughnessDynamicStatic",
                     "power": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "creature"
                     },
                     "toughness": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "creature"
@@ -4604,7 +4604,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "nonland permanent"
+                        "group": {
+                            "baseFilter": "nonland permanent"
+                        }
                     },
                     "storeAs": "gathered0"
                 },
@@ -4646,13 +4648,13 @@
                         "condition": {
                             "type": "Compare",
                             "left": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": "You",
                                 "zone": "Hand"
                             },
                             "operator": "GT",
                             "right": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": "ControllerOfSource",
                                 "zone": "Hand"
                             }
@@ -6602,14 +6604,16 @@
                                     "type": "GatherCards",
                                     "source": {
                                         "type": "BattlefieldMatching",
-                                        "filter": {
-                                            "cardPredicates": [
-                                                "IsCreature",
-                                                {
-                                                    "type": "NotSubtype",
-                                                    "subtype": "Demon"
-                                                }
-                                            ]
+                                        "group": {
+                                            "baseFilter": {
+                                                "cardPredicates": [
+                                                    "IsCreature",
+                                                    {
+                                                        "type": "NotSubtype",
+                                                        "subtype": "Demon"
+                                                    }
+                                                ]
+                                            }
                                         },
                                         "player": "You"
                                     },
@@ -7722,7 +7726,7 @@
                 "powerBonus": {
                     "type": "Multiply",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard"
                     },
@@ -8486,8 +8490,9 @@
                     "toughnessBonus": 2
                 },
                 "condition": {
-                    "type": "EnchantedCreatureHasSubtype",
-                    "subtype": "Vampire"
+                    "type": "EntityMatches",
+                    "entity": "EnchantedPermanent",
+                    "filter": "Vampire"
                 }
             },
             {
@@ -8500,8 +8505,9 @@
                 "condition": {
                     "type": "Not",
                     "condition": {
-                        "type": "EnchantedCreatureHasSubtype",
-                        "subtype": "Vampire"
+                        "type": "EntityMatches",
+                        "entity": "EnchantedPermanent",
+                        "filter": "Vampire"
                     }
                 }
             }
@@ -13789,7 +13795,7 @@
                             "type": "AddDynamicCounters",
                             "counterType": "PLUS_ONE_PLUS_ONE",
                             "amount": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": "You",
                                 "zone": "Graveyard",
                                 "filter": "creature"
@@ -15401,7 +15407,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "creature mv<=2"
+                        "group": {
+                            "baseFilter": "creature mv<=2"
+                        }
                     },
                     "storeAs": "destroyAll_gathered"
                 },
@@ -15423,7 +15431,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "creature"
+                        "group": {
+                            "baseFilter": "creature"
+                        }
                     },
                     "storeAs": "destroyAll_gathered"
                 },
@@ -15942,7 +15952,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "creature"
@@ -16497,9 +16507,8 @@
                 "effect": {
                     "type": "DealDamage",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateBattlefield",
                         "player": "You",
-                        "zone": "Battlefield",
                         "filter": {
                             "cardPredicates": [
                                 {
@@ -18491,7 +18500,9 @@
                                     "type": "GatherCards",
                                     "source": {
                                         "type": "BattlefieldMatching",
-                                        "filter": "land Forest",
+                                        "group": {
+                                            "baseFilter": "land Forest"
+                                        },
                                         "player": "You"
                                     },
                                     "storeAs": "gathered0"
@@ -18525,7 +18536,7 @@
                     "then": {
                         "type": "GrantKeyword",
                         "keyword": "TRAMPLE",
-                        "target": "EquippedCreature"
+                        "target": "TriggeringEntity"
                     }
                 }
             }
@@ -20268,7 +20279,7 @@
                 "effect": {
                     "type": "CreateToken",
                     "count": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "creature"

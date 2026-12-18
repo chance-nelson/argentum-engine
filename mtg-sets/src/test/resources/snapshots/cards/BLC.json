@@ -301,80 +301,6 @@
     ]
 }
 
-// Beastmaster Ascension
-{
-    "name": "Beastmaster Ascension",
-    "manaCost": "{2}{G}",
-    "typeLine": "Enchantment",
-    "oracleText": "Whenever a creature you control attacks, you may put a quest counter on Beastmaster Ascension.\nAs long as Beastmaster Ascension has seven or more quest counters on it, creatures you control get +5/+5.",
-    "script": {
-        "triggeredAbilities": [
-            {
-                "id": "Beastmaster Ascension:1",
-                "trigger": {
-                    "type": "AttackEvent",
-                    "filter": "creature ctrl:you"
-                },
-                "binding": "ANY",
-                "effect": {
-                    "type": "Gated",
-                    "gate": "Gate.MayDecide",
-                    "then": {
-                        "type": "AddCounters",
-                        "counterType": "QUEST",
-                        "count": 1,
-                        "target": "Self"
-                    }
-                }
-            }
-        ],
-        "staticAbilities": [
-            {
-                "type": "ConditionalStaticAbility",
-                "ability": {
-                    "type": "ModifyStats",
-                    "powerBonus": 5,
-                    "toughnessBonus": 5,
-                    "filter": {
-                        "baseFilter": "creature ctrl:you"
-                    }
-                },
-                "condition": {
-                    "type": "Compare",
-                    "left": {
-                        "type": "EntityProperty",
-                        "entity": "Self",
-                        "numericProperty": {
-                            "type": "CounterCount",
-                            "counterType": "QUEST"
-                        }
-                    },
-                    "operator": "GTE",
-                    "right": {
-                        "type": "Fixed",
-                        "amount": 7
-                    }
-                }
-            }
-        ]
-    },
-    "metadata": {
-        "collectorNumber": "118",
-        "rarity": "RARE",
-        "artist": "Justin Gerard",
-        "imageUri": "https://cards.scryfall.io/normal/front/1/b/1bccf8a9-d135-431e-bcc0-15ab29f8f8cb.jpg?1721428757",
-        "rulings": [
-            {
-                "date": "2009-10-01",
-                "text": "If you attack with multiple creatures, Beastmaster Ascension's first ability triggers multiple times."
-            }
-        ]
-    },
-    "colorIdentityOverride": [
-        "GREEN"
-    ]
-}
-
 // Bello, Bard of the Brambles
 {
     "name": "Bello, Bard of the Brambles",
@@ -1397,58 +1323,6 @@
     ]
 }
 
-// Explore
-{
-    "name": "Explore",
-    "manaCost": "{1}{G}",
-    "typeLine": "Sorcery",
-    "oracleText": "You may play an additional land this turn.\nDraw a card.",
-    "script": {
-        "spellEffect": {
-            "type": "Composite",
-            "effects": [
-                {
-                    "type": "PlayAdditionalLands",
-                    "count": {
-                        "type": "Fixed",
-                        "amount": 1
-                    }
-                },
-                {
-                    "type": "DrawCards",
-                    "count": {
-                        "type": "Fixed",
-                        "amount": 1
-                    }
-                }
-            ]
-        }
-    },
-    "metadata": {
-        "collectorNumber": "216",
-        "artist": "Borja Pindado",
-        "flavorText": "As he crested the final peak, Nidd gasped at the beauty laid out before him. Finally, he had found a place to rest his weary legs. A place to call home.",
-        "imageUri": "https://cards.scryfall.io/normal/front/1/8/18e5fdee-1ec4-44a2-b84c-35897f1d2912.jpg?1721429259",
-        "rulings": [
-            {
-                "date": "2017-03-14",
-                "text": "The effects of multiple Explores in the same turn are cumulative. They're also cumulative with other effects that let you play additional lands."
-            },
-            {
-                "date": "2017-03-14",
-                "text": "Explore's effect allows you to play an additional land during your main phase. Doing so follows the normal timing rules for playing lands. You don't get to play a land as Explore resolves; Explore fully resolves first and you draw a card."
-            },
-            {
-                "date": "2017-03-14",
-                "text": "If you somehow manage to cast Explore when it's not your turn, you'll draw a card when it resolves, but you won't be able to play a land that turn."
-            }
-        ]
-    },
-    "colorIdentityOverride": [
-        "GREEN"
-    ]
-}
-
 // Fisher's Talent
 {
     "name": "Fisher's Talent",
@@ -2264,7 +2138,7 @@
                                     "condition": {
                                         "type": "Compare",
                                         "left": {
-                                            "type": "Count",
+                                            "type": "AggregateZone",
                                             "player": "You",
                                             "zone": "Graveyard"
                                         },
@@ -2692,16 +2566,20 @@
                         {
                             "type": "DrawCards",
                             "count": {
-                                "type": "IfPositive",
-                                "amount": {
+                                "type": "Max",
+                                "left": {
+                                    "type": "Fixed",
+                                    "amount": 0
+                                },
+                                "right": {
                                     "type": "Subtract",
                                     "left": {
-                                        "type": "Count",
+                                        "type": "AggregateZone",
                                         "player": "DefendingPlayer",
                                         "zone": "Hand"
                                     },
                                     "right": {
-                                        "type": "Count",
+                                        "type": "AggregateZone",
                                         "player": "You",
                                         "zone": "Hand"
                                     }
@@ -3012,7 +2890,8 @@
                             "controller": {
                                 "type": "PlayerRef",
                                 "player": "ChosenOpponent"
-                            }
+                            },
+                            "templateSource": "KEYWORD"
                         },
                         "GiftGiven"
                     ]
@@ -3115,68 +2994,60 @@
                         "type": "Composite",
                         "effects": [
                             {
-                                "type": "ChooseOpponentForSource",
-                                "prompt": "Choose an opponent to receive the gift"
+                                "type": "TakeExtraTurn",
+                                "target": {
+                                    "type": "PlayerRef",
+                                    "player": "ChosenOpponent"
+                                }
                             },
                             {
-                                "type": "Composite",
-                                "effects": [
-                                    {
-                                        "type": "TakeExtraTurn",
-                                        "target": {
-                                            "type": "PlayerRef",
-                                            "player": "ChosenOpponent"
-                                        }
-                                    },
-                                    {
-                                        "type": "CreateToken",
-                                        "count": {
-                                            "type": "Fixed",
-                                            "amount": 4
-                                        },
-                                        "power": 2,
-                                        "toughness": 2,
-                                        "colors": [
-                                            "BLUE"
-                                        ],
-                                        "creatureTypes": [
-                                            "Bird"
-                                        ],
-                                        "keywords": [
-                                            "FLYING"
-                                        ],
-                                        "imageUri": "https://cards.scryfall.io/normal/front/e/0/e0796ccd-b8ba-49c9-b76b-4fce55c242dc.jpg?1783909759"
-                                    },
-                                    {
-                                        "type": "ForEach",
-                                        "space": {
-                                            "type": "IterationSpace.Group",
-                                            "filter": {
-                                                "baseFilter": "permanent ctrl:you"
-                                            }
-                                        },
-                                        "body": {
-                                            "type": "PhaseOut",
-                                            "target": "IterationEntity"
-                                        }
-                                    },
-                                    {
-                                        "type": "LockLifeGain",
-                                        "target": "Controller",
-                                        "duration": "UntilYourNextTurn"
-                                    },
-                                    {
-                                        "type": "LockLifeLoss",
-                                        "target": "Controller",
-                                        "duration": "UntilYourNextTurn"
-                                    },
-                                    "GrantPlayerProtection",
-                                    "GiftGiven"
-                                ]
-                            }
+                                "type": "CreateToken",
+                                "count": {
+                                    "type": "Fixed",
+                                    "amount": 4
+                                },
+                                "power": 2,
+                                "toughness": 2,
+                                "colors": [
+                                    "BLUE"
+                                ],
+                                "creatureTypes": [
+                                    "Bird"
+                                ],
+                                "keywords": [
+                                    "FLYING"
+                                ],
+                                "imageUri": "https://cards.scryfall.io/normal/front/e/0/e0796ccd-b8ba-49c9-b76b-4fce55c242dc.jpg?1783909759"
+                            },
+                            {
+                                "type": "ForEach",
+                                "space": {
+                                    "type": "IterationSpace.Group",
+                                    "filter": {
+                                        "baseFilter": "permanent ctrl:you"
+                                    }
+                                },
+                                "body": {
+                                    "type": "PhaseOut",
+                                    "target": "IterationEntity"
+                                }
+                            },
+                            {
+                                "type": "LockLifeGain",
+                                "target": "Controller",
+                                "duration": "UntilYourNextTurn"
+                            },
+                            {
+                                "type": "LockLifeLoss",
+                                "target": "Controller",
+                                "duration": "UntilYourNextTurn"
+                            },
+                            "GrantPlayerProtection",
+                            "GiftGiven"
                         ]
                     },
-                    "description": "Promise a gift — an opponent takes an extra turn; create four Birds, phase out your permanents, and until your next turn your life total can't change and you have protection from everything"
+                    "description": "Promise a gift — an opponent takes an extra turn; create four Birds, phase out your permanents, and until your next turn your life total can't change and you have protection from everything",
+                    "giftKind": "EXTRA_TURN"
                 }
             ],
             "countsAsModalSpell": false
@@ -4004,9 +3875,8 @@
                         "powerModifier": {
                             "type": "Multiply",
                             "amount": {
-                                "type": "Count",
+                                "type": "AggregateBattlefield",
                                 "player": "You",
-                                "zone": "Battlefield",
                                 "filter": {
                                     "cardPredicates": [
                                         "IsCreature",
@@ -4027,9 +3897,8 @@
                         "toughnessModifier": {
                             "type": "Multiply",
                             "amount": {
-                                "type": "Count",
+                                "type": "AggregateBattlefield",
                                 "player": "You",
-                                "zone": "Battlefield",
                                 "filter": {
                                     "cardPredicates": [
                                         "IsCreature",
@@ -4149,9 +4018,8 @@
                     "scope": "AttachedTo"
                 },
                 "powerBonus": {
-                    "type": "Count",
+                    "type": "AggregateBattlefield",
                     "player": "You",
-                    "zone": "Battlefield",
                     "filter": {
                         "cardPredicates": [
                             "IsCreature",
@@ -4172,9 +4040,8 @@
                     }
                 },
                 "toughnessBonus": {
-                    "type": "Count",
+                    "type": "AggregateBattlefield",
                     "player": "You",
-                    "zone": "Battlefield",
                     "filter": {
                         "cardPredicates": [
                             "IsCreature",
@@ -4694,7 +4561,7 @@
                                 {
                                     "type": "Compare",
                                     "left": {
-                                        "type": "Count",
+                                        "type": "AggregateZone",
                                         "player": "You",
                                         "zone": "Hand"
                                     },

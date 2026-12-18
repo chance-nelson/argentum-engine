@@ -2195,7 +2195,8 @@
                             "target": {
                                 "type": "BoundVariable",
                                 "name": "t0"
-                            }
+                            },
+                            "gainsAbility": false
                         }
                     ]
                 },
@@ -2443,9 +2444,8 @@
             {
                 "type": "EntersWithDynamicCounters",
                 "count": {
-                    "type": "Count",
+                    "type": "AggregateBattlefield",
                     "player": "You",
-                    "zone": "Battlefield",
                     "filter": {
                         "cardPredicates": [
                             {

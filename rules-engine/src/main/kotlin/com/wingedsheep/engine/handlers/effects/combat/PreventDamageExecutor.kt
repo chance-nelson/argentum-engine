@@ -5,13 +5,17 @@ import com.wingedsheep.engine.handlers.CapturedObjectBinding
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.core.suspendForDecision
 import com.wingedsheep.engine.core.DecisionContext
+import com.wingedsheep.engine.core.DecisionPhase
 import com.wingedsheep.engine.core.DeflectDamageSourceChoiceContinuation
+import com.wingedsheep.engine.core.DistributeDamageContinuation
+import com.wingedsheep.engine.core.DistributeDecision
 import com.wingedsheep.engine.core.EffectResult
 import com.wingedsheep.engine.core.PreventDamageFromChosenSourceContinuation
 import com.wingedsheep.engine.core.SelectCardsDecision
 import com.wingedsheep.engine.handlers.DynamicAmountEvaluator
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PredicateContext
+import com.wingedsheep.engine.handlers.effects.AnnouncedDivision
 import com.wingedsheep.engine.handlers.effects.EffectExecutor
 import com.wingedsheep.engine.handlers.effects.ResolutionFilterBaker
 import com.wingedsheep.engine.mechanics.layers.Layer
@@ -20,6 +24,7 @@ import com.wingedsheep.engine.mechanics.layers.addFloatingEffect
 import com.wingedsheep.engine.mechanics.layers.addFloatingEffects
 import com.wingedsheep.engine.mechanics.layers.createFloatingEffect
 import com.wingedsheep.engine.handlers.effects.TargetResolutionUtils
+import com.wingedsheep.engine.handlers.effects.TargetResolutionUtils.toEntityId
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.battlefield.chosenSubtype
 import com.wingedsheep.engine.state.components.identity.CardComponent
@@ -32,6 +37,7 @@ import com.wingedsheep.sdk.scripting.effects.PreventionDirection
 import com.wingedsheep.sdk.scripting.effects.PreventionScope
 import com.wingedsheep.sdk.scripting.effects.PreventionSourceFilter
 import com.wingedsheep.sdk.scripting.predicates.CardPredicate
+import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlin.reflect.KClass
 
 /**
@@ -55,7 +61,7 @@ class PreventDamageExecutor(
         state: GameState,
         effect: PreventDamageEffect,
         context: EffectContext
-    ): EffectResult = when (val sources = effect.sourceFilter) {
+    ): EffectResult = if (effect.dividedAmongTargets) divideAmongTargets(state, effect, context) else when (val sources = effect.sourceFilter) {
         // A chosen source needs a player decision before the shield exists.
         is PreventionSourceFilter.Chosen -> handleChosenSource(state, effect, sources.eligible, context)
         is PreventionSourceFilter.Matching -> {
@@ -73,6 +79,88 @@ class PreventDamageExecutor(
         PreventionSourceFilter.AnySource -> createFloatingEffect(state, effect, sourceFilter = null, context)
         is PreventionSourceFilter.Specific -> handleSpecificSource(state, effect, sources.source, context)
         PreventionSourceFilter.TargetingRecipient -> handleTargetingRecipient(state, effect, context)
+    }
+
+    /**
+     * "Prevent the next 5 damage that would be dealt this turn to any number of targets, divided as
+     * you choose" (Angel of Salvation): one ordinary amount shield per target, each for its share.
+     *
+     * The shares are the ones announced with the targets (CR 601.2d), honored verbatim: a target
+     * that became illegal is gone from the context's targets and its share is lost (CR 608.2b). With
+     * none announced, a lone target takes the whole pool and several are divided among now — the
+     * path a controller that submitted no split takes.
+     */
+    private fun divideAmongTargets(
+        state: GameState,
+        effect: PreventDamageEffect,
+        context: EffectContext
+    ): EffectResult {
+        val pool = effect.amount
+        if (pool == null || effect.direction != PreventionDirection.ToTarget ||
+            effect.sourceFilter != PreventionSourceFilter.AnySource || effect.recipientGroup != null ||
+            effect.recipientGroupIncludesController || effect.onPrevented != null || !effect.preventDamage ||
+            effect.nextInstanceOnly || effect.halvePreventedDamage || effect.gainLifeFromColors.isNotEmpty() ||
+            effect.toPlayersOnly
+        ) {
+            return EffectResult.error(
+                state,
+                "PreventDamageEffect.dividedAmongTargets supports only an amount shield to its targets from any source"
+            )
+        }
+        val targets = context.targets.map { it.toEntityId() }.distinct()
+        if (targets.isEmpty()) return EffectResult.success(state)
+
+        val shares = context.damageDistribution
+            ?: run {
+                val total = amountEvaluator.evaluate(state, pool, context)
+                if (total <= 0) return EffectResult.success(state)
+                if (targets.size > 1) return askForDivision(state, effect, context, targets, total)
+                mapOf(targets.single() to total)
+            }
+        return targets.fold(EffectResult.success(state)) { result, targetId ->
+            createFloatingEffect(
+                result.state,
+                effect.copy(
+                    target = EffectTarget.SpecificEntity(targetId),
+                    amount = DynamicAmount.Fixed(shares[targetId] ?: 0),
+                    dividedAmongTargets = false
+                ),
+                sourceFilter = null,
+                context
+            )
+        }
+    }
+
+    private fun askForDivision(
+        state: GameState,
+        effect: PreventDamageEffect,
+        context: EffectContext,
+        targets: List<EntityId>,
+        total: Int
+    ): EffectResult {
+        val decision = { decisionId: String -> DistributeDecision(
+            id = decisionId,
+            playerId = context.controllerId,
+            prompt = AnnouncedDivision.prompt(effect, total, targets.size),
+            context = DecisionContext(
+                sourceId = context.sourceId,
+                sourceName = context.sourceId?.let { state.getEntity(it)?.get<CardComponent>()?.name },
+                phase = DecisionPhase.RESOLUTION
+            ),
+            totalAmount = total,
+            targets = targets,
+            minPerTarget = AnnouncedDivision.minPerTarget(effect),
+            preventsDamage = true
+        ) }
+        val continuation = DistributeDamageContinuation(
+            sourceId = context.sourceId,
+            objectReferences = context.objectReferences,
+            controllerId = context.controllerId,
+            targets = targets,
+            effect = effect,
+            context = context
+        )
+        return EffectResult.from(state.suspendForDecision(decision, continuation, eventType = "DISTRIBUTE"))
     }
 
     /**
@@ -181,7 +269,8 @@ class PreventDamageExecutor(
      * - "sources of the color of your choice" (Avacyn, Guardian Angel) reads the color chosen while
      *   this effect resolves (an enclosing `ChooseColorThen`). Only the color is pinned: whether
      *   a source has it is read when the damage would be dealt, so a source that turns that
-     *   color later is covered.
+     *   color later is covered. With no enclosing choice, the color chosen as the source
+     *   entered is read instead (see [chosenColorFor]).
      * Null when the filter asks for a choice that was never made.
      */
     private fun bindChosenValues(
@@ -194,7 +283,7 @@ class PreventDamageExecutor(
         val needsColor = CardPredicate.HasChosenColor in predicates
         if (!needsType && !needsColor) return filter
         val chosenType = if (needsType) context.sourceId?.let { state.getEntity(it) }?.chosenSubtype() ?: return null else null
-        val chosenColor = if (needsColor) context.chosenColor ?: return null else null
+        val chosenColor = if (needsColor) chosenColorFor(state, context) ?: return null else null
         return filter.copy(
             cardPredicates = predicates.map {
                 when {
@@ -205,6 +294,19 @@ class PreventDamageExecutor(
             }
         )
     }
+
+    /**
+     * "The chosen color" for a shield being created: the color chosen while this effect resolves
+     * (an enclosing `ChooseColorThen`) wins; otherwise the color chosen as the ability's source
+     * entered the battlefield ("As this enchantment enters, choose a color" — Story Circle), read
+     * from its last-known information when it has left play with the ability on the stack.
+     */
+    private fun chosenColorFor(state: GameState, context: EffectContext) =
+        context.chosenColor ?: context.sourceId?.let {
+            com.wingedsheep.engine.state.components.stack.sourceChosenColors(
+                state, it, context.lastKnownSourceSnapshot
+            ).firstOrNull()
+        }
 
     private fun handleChosenSource(
         state: GameState,
@@ -219,7 +321,13 @@ class PreventDamageExecutor(
         // stack spells, which have no projection, on their base characteristics. The filter is
         // evaluated *relative to the ability's source*, so it can name something hanging off it —
         // "the card exiled with this artifact" (Mourner's Shield).
-        val predicateContext = PredicateContext(controllerId = controllerId, sourceId = context.sourceId)
+        // "A source of your choice of the chosen color" (Story Circle) reads the color chosen as
+        // the source entered when nothing chose one during this resolution.
+        val predicateContext = PredicateContext(
+            controllerId = controllerId,
+            sourceId = context.sourceId,
+            chosenColor = chosenColorFor(state, context)
+        )
         val sourceIds = (state.getBattlefield() + state.stack).filter { entityId ->
             state.getEntity(entityId)?.get<CardComponent>() != null &&
                 predicateEvaluator.matches(state, state.projectedState, entityId, eligible, predicateContext)

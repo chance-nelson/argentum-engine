@@ -33,6 +33,8 @@ data class CardIntent(
      * leaves reach null: its size is only known on the stack, so no static reading can bound it.
      */
     val removalReach: Int?,
+    /** Whether [removalReach] is damage, which absorb reduces, rather than -N/-N, which it doesn't. */
+    val removalReachIsDamage: Boolean = false,
     /** Cards drawn on a single resolution, or null when the card draws none. */
     val cardsDrawn: Int?,
     /** Whether any recognized effect points at an opponent's stuff rather than our own. */
@@ -313,6 +315,8 @@ enum class IntentTag {
      * battlefield, no longer a threat or a blocker worth the name. Removing an opponent's creature
      * from combat (Spires of Orazca, False Orders) reads the same way: that attacker or blocker is
      * answered for the fight that matters, though it stays on the battlefield.
+     * A battlefield-wide static base of 1/1 or less that reaches the opponent's creatures (Godhead
+     * of Awe's "other creatures have base power and toughness 1/1") does the same to their whole board.
      */
     NEUTRALIZE,
 
@@ -429,7 +433,8 @@ enum class IntentTag {
      * happen, but no permanent on the board: never [REMOVAL], and worth little in Limited on its own.
      * A granted "if a creature would enter and it wasn't cast, exile it instead" (Mistcaller,
      * Hallowed Moonlight) is the same answer given as the reanimation happens — and it catches
-     * flickers and creature tokens too.
+     * flickers and creature tokens too. "Cards in graveyards lose all abilities" (Yixlid Jailer)
+     * leaves the cards where they are but with nothing left to use.
      */
     GRAVEYARD_HATE,
 
@@ -439,7 +444,10 @@ enum class IntentTag {
     /** Makes a player discard. */
     DISCARD,
 
-    /** Returns cards from a graveyard, or onto our battlefield from the pile a permanent exiled. */
+    /**
+     * Returns cards from a graveyard, or from our own exile (Mirror of Fate), or onto our battlefield
+     * from the pile a permanent exiled.
+     */
     RECURSION,
 
     /** Creates tokens. */
@@ -521,7 +529,8 @@ enum class IntentTag {
     /**
      * Makes its controller's own spells cost more — Geist-Fueled Scarecrow's "creature spells you
      * cast cost {1} more", the Invasion Leeches' "white spells you cast cost {W} more", Derelor's
-     * "black spells you cast cost {B} more". A drawback on the card, like [COMBAT_RESTRICTION]: the
+     * "black spells you cast cost {B} more" — or forbids some of them outright, Steel Golem's "you
+     * can't cast creature spells". A drawback on the card, like [COMBAT_RESTRICTION]: the
      * price of an oversized body, never a payoff. Tagged so the static reads as understood instead
      * of "abilities not recognised", and kept apart from [SPELL_TAX] (which taxes the opponent and
      * counts as disruption) and [COST_REDUCER] (a discount) — either would price the tax as a plus.
@@ -631,6 +640,16 @@ enum class IntentTag {
     CAST_CAP,
 
     /**
+     * Caps how many permanents every player untaps — Stoic Angel's "players can't untap more than one
+     * creature during their untap steps", Damping Field's "… more than one artifact", Winter Orb's
+     * lands. The untap-side sibling of [DRAW_LOCK]: it moves nothing, and its payoff is the attackers
+     * and mana an opponent never gets back, which no board simulation sees. Only the symmetric cap
+     * earns it — it binds its controller too, so it is a lock to build around (vigilance, few tappers),
+     * not a plan on its own; an opponents-only cap (Dovin Baan's emblem) reads as [TAPPER] instead.
+     */
+    UNTAP_LOCK,
+
+    /**
      * Takes the tokens an opponent would create — Crafty Cutpurse's "each token that would be
      * created under an opponent's control this turn is created under your control instead".
      *
@@ -641,6 +660,19 @@ enum class IntentTag {
      * is not opponent-facing either.
      */
     TOKEN_THEFT,
+
+    /**
+     * Takes the creatures an opponent would put onto the battlefield — Gather Specimens' "if a
+     * creature would enter the battlefield under an opponent's control this turn, it enters under
+     * your control instead": their creature spells, reanimation and creature tokens arrive on our
+     * side.
+     *
+     * The [TOKEN_THEFT] sibling for a redirect that isn't limited to tokens. Like it, it takes
+     * nothing on its own — its payoff is the opponent's next creature, which a flash response to a
+     * creature spell secures — so it is neither a removal nor a control-change read, which would
+     * count a creature that may never come.
+     */
+    ENTRY_THEFT,
 
     /**
      * Shields its controller's hand against effect discards — Library of Leng's "if an effect causes
@@ -733,6 +765,74 @@ enum class IntentTag {
      * recognised". A symmetric grant ("each player may …") helps the opponent as much and earns none.
      */
     OFF_TURN_PLAY,
+
+    /**
+     * Sets an opponent's land to another land type — Spreading Seas's "enchanted land is an
+     * Island", Phantasmal Terrain's and Convincing Mirage's "enchanted land is the chosen type".
+     * The land loses its other land types and the abilities its rules text gives it (CR 305.7), so
+     * it taps for the wrong colour, and a utility land is stripped. Like a lock it moves no
+     * permanent: its payoff is the colour of mana the opponent no longer has, which no board
+     * simulation sees, so without the tag the static read as "abilities not recognised". The enchant
+     * slot is aimed at an opponent's land by the polarity reader; this tag says what the card is for.
+     * A land-play lock on an opponent is the same denial one step earlier — the land never arrives:
+     * Turf Wound's and Moonhold's "target player can't play lands this turn"
+     * ([com.wingedsheep.sdk.scripting.effects.PreventLandPlaysThisTurnEffect]) and Ward of Bones's
+     * opponents-only [com.wingedsheep.sdk.scripting.PlayersCantPlayLands]. Kismet's and Loxodon
+     * Gatekeeper's "lands your opponents control enter tapped" ([com.wingedsheep.sdk.scripting.PermanentsEnterTapped])
+     * is the same denial, the land's mana a turn late. Blood Moon's and Magus of the Moon's
+     * "nonbasic lands are Mountains" is the board-wide form: every nonbasic land at once.
+     */
+    MANA_DENIAL,
+
+    /**
+     * Lifts its controller's maximum hand size — Spellbook's and Reliquary Tower's "you have no
+     * maximum hand size" static, Praetor's Counsel's and Enter the Infinite's one-shot grant
+     * ([com.wingedsheep.sdk.scripting.effects.RemoveMaximumHandSizeEffect]). Its payoff is the cards
+     * the cleanup step would have discarded, which no board simulation sees, so without the tag the
+     * static read as "abilities not recognised". In Limited a hand rarely passes seven: a rider worth
+     * very little on its own, and only a grant that covers its controller earns the tag.
+     */
+    NO_HAND_SIZE_LIMIT,
+
+    /**
+     * Has the activated abilities of other cards — Necrotic Ooze's "all activated abilities of all
+     * creature cards in all graveyards", Skill Borrower's and Conspicuous Snoop's "of the top card of
+     * your library", Myr Welder's imprinted cards. What it gains depends on cards outside the
+     * battlefield, which no board simulation sees, so without the tag the static read as "abilities
+     * not recognised". Often nothing in Limited, now and then a strong engine: a little under a pump.
+     */
+    BORROWED_ABILITIES,
+
+    /**
+     * Recolors objects beyond the battlefield — Painter's Servant's "All cards that aren't on the
+     * battlefield, spells, and permanents are the chosen color in addition to their other colors",
+     * Mycosynth Lattice's "… are colorless" (a [com.wingedsheep.sdk.scripting.GrantChosenColor] or
+     * [com.wingedsheep.sdk.scripting.SetColors] with an off-battlefield reach). It moves nothing and
+     * its payoff is the color checks it switches on or off (protection, color hosers, "spells of
+     * the chosen color"), which no board simulation sees, so without the tag the static read as
+     * "abilities not recognised". On its own it does next to nothing in Limited.
+     *
+     * Widened to every board-wide rewrite of a characteristic, not just color: a battlefield-scoped
+     * non-creature [com.wingedsheep.sdk.scripting.GrantCardType] — Enchanted Evening's "All
+     * permanents are enchantments in addition to their other types", Mycosynth Lattice's "… are
+     * artifacts", March of the Machines's "each noncreature artifact is an artifact creature" —
+     * switches type checks on the same way. A type grant on the source or its host (a man-land, an
+     * animation Aura) is read elsewhere.
+     */
+    RECOLOR,
+
+    /**
+     * Rewrites a rule for every player alike — Furnace of Rath's and Dictate of the Twin Gods'
+     * "if a source would deal damage …, it deals double that damage instead" over any source and
+     * recipient, Root Maze's "artifacts and lands enter tapped", Upwelling's "players don't lose
+     * unspent mana as steps and phases end". It hits its controller as hard as the opponent, so it
+     * is neither a payoff nor a drawback: a build-around that favours whichever side the deck is
+     * built to exploit it (the aggressor under a damage doubler, the deck already on board under an
+     * entry tax). Tagged so the card reads as understood instead of a blank, and kept apart from the
+     * one-sided tags — [DAMAGE_AMPLIFIER] for "sources you control", [MANA_DENIAL] for an
+     * opponents-only entry tax — which would price it as pure upside. Priced like a hoser.
+     */
+    SYMMETRIC_RULE,
 }
 
 /** When a card's payoff happens — the axis the hold policy reasons about. */

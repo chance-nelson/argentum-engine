@@ -61,6 +61,13 @@ class MoveCollectionExecutor(
 
     override val effectType: KClass<MoveCollectionEffect> = MoveCollectionEffect::class
 
+    /** A completed move replaces its tracked result even when none of the candidates moved. */
+    private fun MoveCollectionEffect.nothingMoved(state: GameState, events: List<GameEvent> = emptyList()): EffectResult {
+        val result = EffectResult.success(state, events)
+        val output = storeMovedAs ?: return result
+        return result.copy(updatedCollections = mapOf(output to emptyList()))
+    }
+
     override fun execute(
         state: GameState,
         effect: MoveCollectionEffect,
@@ -160,10 +167,10 @@ class MoveCollectionExecutor(
                     val cleared = LibraryRevealUtils.clearLibraryReveals(state, destPlayerId)
                     val (shuffledLibrary, shuffledState) = cleared.nextRandom { shuffle(cleared.getZone(destZoneKey)) }
                     val newState = shuffledState.reorderZone(destZoneKey, shuffledLibrary)
-                    return EffectResult.success(newState, listOf(LibraryShuffledEvent(destPlayerId)))
+                    return effect.nothingMoved(newState, listOf(LibraryShuffledEvent(destPlayerId)))
                 }
             }
-            return EffectResult.success(state)
+            return effect.nothingMoved(state)
         }
 
         if (effect.moveType == MoveType.Discard && (!context.discardIsCost || context.discardCostCausedBy != null) &&
@@ -188,10 +195,17 @@ class MoveCollectionExecutor(
             }.associateWith { id ->
                 val owner = state.getEntity(id)?.get<OwnerComponent>()?.playerId
                     ?: state.getEntity(id)?.get<CardComponent>()?.ownerId ?: context.controllerId
-                if (effect.underOwnersControl) owner else when (destination) {
+                val wouldBe = if (effect.underOwnersControl) owner else when (destination) {
                     is CardDestination.ToZone -> resolvePlayer(destination.player, context, state) ?: context.controllerId
                     is CardDestination.ToZoneExiledFrom -> context.controllerId
                 }
+                // "If a creature would enter under an opponent's control, it enters under your
+                // control instead" (Gather Specimens) comes before every entry question below, so
+                // they're asked of the player it really enters under; the move re-resolves it.
+                com.wingedsheep.engine.handlers.effects.EntryControllerRedirects.resolveCard(
+                    state, id, wouldBe, cardRegistry, predicateEvaluator,
+                    entersWith = effect.entersWith,
+                )
             }
             com.wingedsheep.engine.handlers.effects.copy.EffectCopyEntry.prepare(
                 state, effect, context, entrants, cardRegistry, predicateEvaluator
@@ -374,7 +388,12 @@ class MoveCollectionExecutor(
         for ((index, cardId) in cards.withIndex()) {
             if (cardId !in newState.getBattlefield()) continue
             val defender = defenders.getOrNull(index)
-            newState = if (defender == null || !newState.projectedState.isCreature(cardId)) {
+            // CR 506.3b: entering under a player who isn't attacking (an entry Gather Specimens
+            // redirected), it enters but is never attacking.
+            val enteredUnder = newState.projectedState.getController(cardId)
+            newState = if (defender == null || !newState.projectedState.isCreature(cardId) ||
+                (enteredUnder != null && !CombatDefenders.isAttackingPlayer(newState, enteredUnder))
+            ) {
                 newState.updateEntity(cardId) { it.without<AttackingComponent>() }
             } else {
                 AttackedPermanents.markAttacked(
@@ -573,6 +592,7 @@ class MoveCollectionExecutor(
             // exile → exile transition, which would emit a spurious ZoneChangeEvent and strip the
             // face-down / suspend / madness / paradigm markers off a card that went nowhere.
             .filterKeys { it != Zone.EXILE }
+        if (byZone.isEmpty()) return effect.nothingMoved(state)
         // Zones that cannot pause first; library then battlefield last (see the doc comment).
         val orderedZones = byZone.keys.sortedBy { zone ->
             when (zone) {
@@ -656,7 +676,7 @@ class MoveCollectionExecutor(
                 c.with(com.wingedsheep.engine.state.components.battlefield.EnteredViaAbilityComponent(sourceId))
             }
         }
-        return EffectResult.success(newState, result.events).copy(updatedCollections = result.updatedCollections)
+        return result.copy(state = newState)
     }
 
     /**
@@ -690,7 +710,7 @@ class MoveCollectionExecutor(
         newState = newState.updateEntity(sourceId) { c ->
             c.with(com.wingedsheep.engine.state.components.battlefield.LinkedExileComponent(remaining))
         }
-        return EffectResult.success(newState, result.events)
+        return result.copy(state = newState)
     }
 
     private fun moveToZone(
@@ -1286,6 +1306,7 @@ class MoveCollectionExecutor(
             val entryOptions = com.wingedsheep.engine.handlers.effects.ZoneEntryOptions(
                 controllerId = actualDestPlayerId,
                 exiledBy = context.controllerId,
+                destroyedBy = context.controllerId.takeIf { moveType == MoveType.Destroy },
                 simultaneousEntryGroup = entryGroup,
                 entryCounters = listOfNotNull(entryCounterType?.takeIf { destZone == Zone.BATTLEFIELD }
                     ?.let { com.wingedsheep.engine.handlers.effects.SuppliedEntryCounter(it) }),

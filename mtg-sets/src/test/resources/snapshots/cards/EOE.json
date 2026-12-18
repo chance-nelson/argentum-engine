@@ -2551,7 +2551,7 @@
                 "binding": "ATTACHED",
                 "effect": {
                     "type": "MoveToZone",
-                    "target": "EnchantedCreature",
+                    "target": "TriggeringEntity",
                     "destination": "Graveyard",
                     "byDestruction": true
                 }
@@ -2562,7 +2562,7 @@
                 "binding": "ATTACHED",
                 "effect": {
                     "type": "MoveToZone",
-                    "target": "EnchantedCreature",
+                    "target": "TriggeringEntity",
                     "destination": "Graveyard",
                     "byDestruction": true
                 }
@@ -3344,29 +3344,29 @@
     "oracleText": "Create X tokens that are copies of target artifact or creature you control. Those tokens gain haste until end of turn. Sacrifice them at the beginning of the next end step.",
     "script": {
         "spellEffect": {
-            "type": "CreateTokenCopyOfTarget",
-            "target": {
-                "type": "BoundVariable",
-                "name": "t0"
-            },
-            "count": "XValue",
-            "triggeredAbilities": [
+            "type": "Composite",
+            "effects": [
                 {
-                    "id": "Devastating Onslaught:1",
-                    "trigger": {
-                        "type": "StepEvent",
-                        "step": "END",
-                        "player": "Each"
+                    "type": "CreateTokenCopyOfTarget",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
                     },
-                    "binding": "ANY",
-                    "effect": {
-                        "type": "SacrificeTarget",
-                        "target": "Self"
+                    "count": "XValue",
+                    "sacrificeAtStep": "END"
+                },
+                {
+                    "type": "ForEach",
+                    "space": {
+                        "type": "IterationSpace.Collection",
+                        "collection": "createdTokens"
+                    },
+                    "body": {
+                        "type": "GrantKeyword",
+                        "keyword": "HASTE",
+                        "target": "IterationEntity"
                     }
                 }
-            ],
-            "addedKeywords": [
-                "HASTE"
             ]
         },
         "targetRequirements": [
@@ -4034,17 +4034,19 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": {
-                                        "cardPredicates": [
-                                            "IsCreature"
-                                        ],
-                                        "statePredicates": [
-                                            {
-                                                "type": "HasCounter",
-                                                "counterType": "PLUS_ONE_PLUS_ONE"
-                                            }
-                                        ],
-                                        "controllerPredicate": "ControlledByYou"
+                                    "group": {
+                                        "baseFilter": {
+                                            "cardPredicates": [
+                                                "IsCreature"
+                                            ],
+                                            "statePredicates": [
+                                                {
+                                                    "type": "HasCounter",
+                                                    "counterType": "PLUS_ONE_PLUS_ONE"
+                                                }
+                                            ],
+                                            "controllerPredicate": "ControlledByYou"
+                                        }
                                     },
                                     "player": "You"
                                 },
@@ -10334,11 +10336,13 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": {
-                                        "cardPredicates": [
-                                            "IsCreature",
-                                            "ManaValueIsOdd"
-                                        ]
+                                    "group": {
+                                        "baseFilter": {
+                                            "cardPredicates": [
+                                                "IsCreature",
+                                                "ManaValueIsOdd"
+                                            ]
+                                        }
                                     }
                                 },
                                 "storeAs": "destroyAll_gathered"
@@ -10406,11 +10410,13 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": {
-                                        "cardPredicates": [
-                                            "IsCreature",
-                                            "ManaValueIsEven"
-                                        ]
+                                    "group": {
+                                        "baseFilter": {
+                                            "cardPredicates": [
+                                                "IsCreature",
+                                                "ManaValueIsEven"
+                                            ]
+                                        }
                                     }
                                 },
                                 "storeAs": "destroyAll_gathered"
@@ -10936,7 +10942,7 @@
                         "type": "PlayerRef",
                         "player": "EachOpponent"
                     },
-                    "damageSource": "EnchantedCreature"
+                    "damageSource": "TriggeringEntity"
                 }
             }
         ],
@@ -11689,7 +11695,7 @@
                     {
                         "type": "Compare",
                         "left": {
-                            "type": "Count",
+                            "type": "AggregateZone",
                             "player": "You",
                             "zone": "Hand"
                         },
@@ -13617,7 +13623,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "creature"
+                        "group": {
+                            "baseFilter": "creature"
+                        }
                     },
                     "storeAs": "destroyAll_gathered"
                 },
@@ -13643,7 +13651,7 @@
                                     "count": {
                                         "type": "Divide",
                                         "numerator": {
-                                            "type": "Count",
+                                            "type": "AggregateZone",
                                             "player": {
                                                 "type": "ContextPlayer",
                                                 "index": 0
@@ -14036,7 +14044,9 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": "creature",
+                                    "group": {
+                                        "baseFilter": "creature"
+                                    },
                                     "player": "You"
                                 },
                                 "storeAs": "gathered0"
@@ -14163,7 +14173,10 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "TopOfLibrary",
-                        "count": "YourLifeTotal",
+                        "count": {
+                            "type": "LifeTotal",
+                            "player": "You"
+                        },
                         "player": {
                             "type": "BoundVariable",
                             "name": "t0"
@@ -19097,7 +19110,10 @@
                         }
                     ]
                 },
-                "interveningIf": "WasCast"
+                "interveningIf": {
+                    "type": "WasCast",
+                    "caster": "You"
+                }
             }
         ],
         "staticAbilities": [
@@ -19382,16 +19398,18 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsCreature",
-                                        {
-                                            "type": "CompareNumericProperty",
-                                            "property": "TOUGHNESS",
-                                            "operator": "LTE",
-                                            "amount": "XValue"
-                                        }
-                                    ]
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsCreature",
+                                            {
+                                                "type": "CompareNumericProperty",
+                                                "property": "TOUGHNESS",
+                                                "operator": "LTE",
+                                                "amount": "XValue"
+                                            }
+                                        ]
+                                    }
                                 }
                             },
                             "storeAs": "destroyAll_gathered"

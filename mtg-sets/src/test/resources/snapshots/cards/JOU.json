@@ -1069,7 +1069,9 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": "permanent"
+                                    "group": {
+                                        "baseFilter": "permanent"
+                                    }
                                 },
                                 "storeAs": "destroyAll_gathered"
                             },
@@ -3226,11 +3228,13 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": {
-                            "cardPredicates": [
-                                "IsCreature",
-                                "IsNonenchantment"
-                            ]
+                        "group": {
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsCreature",
+                                    "IsNonenchantment"
+                                ]
+                            }
                         }
                     },
                     "storeAs": "destroyAll_gathered"
@@ -6409,7 +6413,7 @@
             "powerModifier": {
                 "type": "Multiply",
                 "amount": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "You",
                     "zone": "Hand"
                 },
@@ -6418,7 +6422,7 @@
             "toughnessModifier": {
                 "type": "Multiply",
                 "amount": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "You",
                     "zone": "Hand"
                 },
@@ -7793,7 +7797,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "enchantment",
+                                "group": {
+                                    "baseFilter": "enchantment"
+                                },
                                 "player": "You"
                             },
                             "storeAs": "gathered0"
@@ -8324,21 +8330,23 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsCreature",
-                                        {
-                                            "type": "CompareNumericProperty",
-                                            "property": "TOUGHNESS",
-                                            "operator": "LTE",
-                                            "amount": {
-                                                "type": "AggregateBattlefield",
-                                                "player": "You",
-                                                "filter": "land Island"
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsCreature",
+                                            {
+                                                "type": "CompareNumericProperty",
+                                                "property": "TOUGHNESS",
+                                                "operator": "LTE",
+                                                "amount": {
+                                                    "type": "AggregateBattlefield",
+                                                    "player": "You",
+                                                    "filter": "land Island"
+                                                }
                                             }
-                                        }
-                                    ],
-                                    "controllerPredicate": "ControlledByOpponent"
+                                        ],
+                                        "controllerPredicate": "ControlledByOpponent"
+                                    }
                                 }
                             },
                             "storeAs": "returnAllToHand_gathered"
@@ -9044,7 +9052,7 @@
                 {
                     "type": "DealDamage",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "instant|sorcery"
@@ -9405,13 +9413,13 @@
                 "effect": {
                     "type": "ModifyStats",
                     "powerModifier": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "creature"
                     },
                     "toughnessModifier": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "creature"
@@ -9965,45 +9973,55 @@
                 },
                 "binding": "ANY",
                 "effect": {
-                    "type": "ForEach",
-                    "space": {
-                        "type": "IterationSpace.Players",
-                        "players": "EachOpponent"
-                    },
-                    "body": {
-                        "type": "Composite",
-                        "effects": [
-                            {
-                                "type": "GatherCards",
-                                "source": {
-                                    "type": "FromZone",
-                                    "zone": "Hand"
-                                },
-                                "storeAs": "hand"
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "ForEach",
+                            "space": {
+                                "type": "IterationSpace.Players",
+                                "players": "EachOpponent"
                             },
-                            {
-                                "type": "SelectFromCollection",
-                                "from": "hand",
-                                "selection": {
-                                    "type": "ChooseExactly",
-                                    "count": {
-                                        "type": "Fixed",
-                                        "amount": 1
+                            "body": {
+                                "type": "Composite",
+                                "effects": [
+                                    {
+                                        "type": "GatherCards",
+                                        "source": {
+                                            "type": "FromZone",
+                                            "zone": "Hand"
+                                        },
+                                        "storeAs": "gathered1"
+                                    },
+                                    {
+                                        "type": "SelectFromCollection",
+                                        "from": "gathered1",
+                                        "selection": {
+                                            "type": "ChooseExactly",
+                                            "count": {
+                                                "type": "Fixed",
+                                                "amount": 1
+                                            }
+                                        },
+                                        "storeSelected": "selected2",
+                                        "prompt": "Choose a card to discard"
                                     }
-                                },
-                                "storeSelected": "discarded"
+                                ]
                             },
-                            {
-                                "type": "MoveCollection",
-                                "from": "discarded",
-                                "destination": {
-                                    "type": "ToZone",
-                                    "zone": "Graveyard"
-                                },
-                                "moveType": "Discard"
+                            "collectCollections": {
+                                "selected2": "collected3"
                             }
-                        ]
-                    }
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "collected3",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Graveyard"
+                            },
+                            "moveType": "Discard"
+                        }
+                    ],
+                    "descriptionOverride": "Each opponent discards a card"
                 },
                 "descriptionOverride": "Constellation — Whenever this creature or another enchantment you control enters, each opponent discards a card."
             }

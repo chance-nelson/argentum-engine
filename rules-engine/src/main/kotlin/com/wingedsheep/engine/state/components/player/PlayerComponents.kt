@@ -12,6 +12,7 @@ import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Step
 import com.wingedsheep.sdk.core.TurnPart
 import com.wingedsheep.sdk.core.Zone
+import com.wingedsheep.sdk.scripting.effects.FlashGrantScope
 import com.wingedsheep.sdk.scripting.effects.CombatDeclaration
 import com.wingedsheep.sdk.scripting.effects.HijackScope
 import com.wingedsheep.sdk.scripting.effects.ManaExpiry
@@ -1326,14 +1327,18 @@ data class FlashGrantsComponent(
  *   the grant. Null → the grant's holder (the normal case: "you may cast …").
  * @property nextSpellOnly A one-shot "the next [filter] spell you cast this turn" grant (Quicken):
  *   [com.wingedsheep.engine.handlers.actions.spell.CastTriggers] removes it once the holder casts a
- *   matching spell, whether or not that spell needed flash.
+ *   matching spell, whether or not that spell needed flash. With
+ *   [FlashGrantScope.CARDS_PLAYED] a matching land play spends it too (`PlayLandHandler`).
+ * @property scope Whether the grant covers spells cast or every card played, lands included
+ *   (Scout's Warning).
  */
 @Serializable
 data class FlashGrant(
     val filter: GameObjectFilter,
     val removeOn: PlayerEffectRemoval = PlayerEffectRemoval.EndOfTurn,
     val expiresForPlayerId: EntityId? = null,
-    val nextSpellOnly: Boolean = false
+    val nextSpellOnly: Boolean = false,
+    val scope: FlashGrantScope = FlashGrantScope.SPELLS_CAST
 )
 
 /** Independent casting bans; cleanup removes only entries whose duration has ended. */
@@ -1387,6 +1392,22 @@ fun GameState.bindingCastBans(playerId: EntityId): List<SpellCastRestriction> =
  */
 @Serializable
 data class CantSearchLibrariesComponent(
+    val removeOn: PlayerEffectRemoval = PlayerEffectRemoval.EndOfTurn
+) : Component
+
+/**
+ * Marks a player as unable to play lands for the rest of this turn — applied by
+ * [com.wingedsheep.sdk.scripting.effects.PreventLandPlaysThisTurnEffect] (Turf Wound, Rock
+ * Jockey, Moonhold: "target player can't play lands this turn"). A lock rather than a count:
+ * zeroing [LandDropsComponent.remaining] alone would still let a static extra land drop
+ * (Fastbond, Azusa) or a later "you may play an additional land" (Explore) through.
+ *
+ * Read by [com.wingedsheep.engine.legalactions.utils.LandDropUtils.playerCantPlayLands], so the
+ * legal-action enumerator and `PlayLandHandler` both honour it. Putting a land onto the
+ * battlefield isn't playing it and stays legal. Removed at cleanup.
+ */
+@Serializable
+data class CantPlayLandsComponent(
     val removeOn: PlayerEffectRemoval = PlayerEffectRemoval.EndOfTurn
 ) : Component
 
@@ -1808,6 +1829,53 @@ data class CreatureDeathsThisTurnComponent(
 ) : Component
 
 /**
+ * One permanent destroyed by a spell or ability this turn: its last-known characteristics (a
+ * filter-ready [com.wingedsheep.engine.state.components.stack.EntitySnapshot]) and [destroyedBy],
+ * the player who controlled the spell or ability that destroyed it.
+ */
+@Serializable
+data class PermanentDestructionRecord(
+    val permanent: com.wingedsheep.engine.state.components.stack.EntitySnapshot,
+    val destroyedBy: EntityId
+)
+
+/**
+ * Records each permanent destroyed by a spell or ability (CR 701.8a) while under this player's
+ * control this turn — credited to the last-known controller, in destruction order. Written by
+ * `ZoneTransitionService` from `ZoneEntryOptions.destroyedBy`; a destruction replaced by another
+ * destination, a sacrifice, and state-based destruction (no spell or ability performs it) aren't
+ * recorded. Cleared at end of turn by CleanupPhaseManager. Backs
+ * [com.wingedsheep.sdk.scripting.conditions.PermanentDestroyedThisTurn] (Cobra Trap).
+ */
+@Serializable
+data class PermanentsDestroyedThisTurnComponent(
+    val destructions: List<PermanentDestructionRecord> = emptyList()
+) : Component
+
+/**
+ * One spell countered this turn: its characteristics as it last existed on the stack (a filter-ready
+ * [com.wingedsheep.engine.state.components.stack.EntitySnapshot]) and [counteredBy], the player who
+ * controlled the spell or ability that countered it.
+ */
+@Serializable
+data class SpellCounterRecord(
+    val spell: com.wingedsheep.engine.state.components.stack.EntitySnapshot,
+    val counteredBy: EntityId
+)
+
+/**
+ * Records each spell this player cast that a spell or ability countered this turn (CR 701.6a), in
+ * counter order — whatever the destination (graveyard, hand, library, exile). Written by
+ * `SpellCounterer`; a counter replaced by "exile it instead" and a spell that doesn't resolve for
+ * want of legal targets aren't recorded. Cleared at end of turn by CleanupPhaseManager. Backs
+ * [com.wingedsheep.sdk.scripting.conditions.SpellCounteredThisTurn] (Summoning Trap).
+ */
+@Serializable
+data class SpellsCounteredThisTurnComponent(
+    val counters: List<SpellCounterRecord> = emptyList()
+) : Component
+
+/**
  * Tracks the number of permanents — of any type, token or nontoken — that left the
  * battlefield this turn while under this player's control. Credited to the last-known
  * controller at the moment of departure (so a Threaten-style steal-and-sacrifice
@@ -1970,12 +2038,14 @@ data class SpellsCastThisGameComponent(
  *   activated" (Kang the Conqueror) — global, not scoped to the turn's taker.
  * @property damageCantBePrevented "During that turn, damage can't be prevented" (Alchemist's
  *   Gambit) — global too.
+ * @property skipUntapStep "Skip the untap step of that turn" (Savor the Moment).
  */
 @Serializable
 data class PendingExtraTurn(
     val loseAtEndStep: Boolean = false,
     val powerUpAbilitiesCantBeActivated: Boolean = false,
     val damageCantBePrevented: Boolean = false,
+    val skipUntapStep: Boolean = false,
 )
 
 /**
@@ -2116,6 +2186,17 @@ data class LandsPlayedThisTurnComponent(
  */
 @Serializable
 data class RedNoncombatDamageDealtThisTurnComponent(val amount: Int = 0) : Component
+
+/**
+ * The creature types of every source this player controlled that dealt combat damage to a player
+ * *this turn*, each read as the source was at the moment it dealt that damage (projected, so a
+ * changeling or a type-changing effect counts). Recorded on the source's controller by
+ * `CombatDamageManager` and cleared at end of turn by `CleanupPhaseManager`. Backs prowl's
+ * legality gate (CR 702.76a): "a player was dealt combat damage this turn by a source that, at the
+ * time it dealt that damage, was under your control and had any of this spell's creature types".
+ */
+@Serializable
+data class ProwlDamageTypesThisTurnComponent(val creatureTypes: Set<String> = emptySet()) : Component
 
 /**
  * One damage source, identified as the *object* it was when it dealt the damage.
@@ -2407,12 +2488,14 @@ data class NontokenPermanentsPutOntoBattlefieldThisTurnComponent(
  * `TurnManager.startTurn` when that turn ends and kept until their next turn ends — a player's
  * record survives every other player's turn in between. Absent until the player has finished a
  * turn. Backs `TurnTracker.SPELLS_CAST_DURING_THEIR_LAST_TURN` and
- * `NONTOKEN_PERMANENTS_PUT_DURING_THEIR_LAST_TURN` (Arboria).
+ * `NONTOKEN_PERMANENTS_PUT_DURING_THEIR_LAST_TURN` (Arboria). [endedOnTurn] is that turn's
+ * `GameState.turnNumber` — "since your last turn ended" (`StatePredicate.EnteredSinceYourLastTurnEnded`).
  */
 @Serializable
 data class LastTurnActivityComponent(
     val spellsCast: Int = 0,
-    val nontokenPermanentsPutOntoBattlefield: Int = 0
+    val nontokenPermanentsPutOntoBattlefield: Int = 0,
+    val endedOnTurn: Int = 0
 ) : Component
 
 /**
@@ -2599,37 +2682,48 @@ data class CombatDamageReceivedThisTurnComponent(
 ) : Component
 
 /**
- * Every source that dealt *combat* damage to this player this turn, each frozen as it stood when it
- * dealt the damage ([com.wingedsheep.engine.state.components.battlefield.DamageSourceLki]: controller,
- * creature-ness, card types, legendary-ness, subtypes, name). Amounts aren't kept — only which
- * sources connected. Recorded at the one place all damage to a player funnels
- * through ([com.wingedsheep.engine.handlers.effects.DamageUtils.trackDamageReceivedByPlayer]), so only
+ * Every source that dealt damage to this player this turn, each frozen as it stood when it dealt the
+ * damage ([com.wingedsheep.engine.state.components.battlefield.DamageSourceLki]: controller,
+ * creature-ness, card types, legendary-ness, subtypes, name) — combat hits in [combatSources], noncombat
+ * hits in [noncombatSources]. Amounts aren't kept — only which sources connected. Recorded at the
+ * one place all damage to a player funnels through
+ * ([com.wingedsheep.engine.handlers.effects.DamageUtils.trackDamageReceivedByPlayer]), so only
  * damage actually dealt is recorded; cleared at end of turn by CleanupPhaseManager.
  *
- * Backs `DynamicAmount.CombatDamageSourcesThisTurn` — "target nonland permanent controlled by a
- * player who was dealt combat damage by three or more Pirates this turn" (Admiral Beckett Brass),
- * "an opponent was dealt combat damage by a legendary creature this turn" (Blitzball). Its rulings
- * (Beckett's) fix the shape: the sources count as they were when they dealt the damage,
- * whether or not they are still on the battlefield or still Pirates, and a source that dealt combat
- * damage twice (double strike) counts once — [countMatching] counts distinct source objects.
+ * Backs `DynamicAmount.DamageSourcesThisTurn` — "target nonland permanent controlled by a player who
+ * was dealt combat damage by three or more Pirates this turn" (Admiral Beckett Brass), "an opponent
+ * was dealt combat damage by a legendary creature this turn" (Blitzball), "if you've been dealt
+ * damage by two or more creatures this turn" (Inferno Trap). Its rulings (Beckett's) fix the shape:
+ * the sources count as they were when they dealt the damage, whether or not they are still on the
+ * battlefield or still Pirates, and a source that dealt damage twice (double strike, or combat and
+ * then noncombat) counts once — [countMatching] counts distinct source objects.
  */
 @Serializable
-data class CombatDamageSourcesThisTurnComponent(
-    val sources: Set<com.wingedsheep.engine.state.components.battlefield.DamageSourceLki> = emptySet()
+data class DamageReceivedSourcesThisTurnComponent(
+    val combatSources: Set<com.wingedsheep.engine.state.components.battlefield.DamageSourceLki> = emptySet(),
+    val noncombatSources: Set<com.wingedsheep.engine.state.components.battlefield.DamageSourceLki> = emptySet(),
 ) : Component {
     /** Record a hit; a source already on record with the same snapshot is not added twice. */
-    fun adding(source: com.wingedsheep.engine.state.components.battlefield.DamageSourceLki): CombatDamageSourcesThisTurnComponent {
+    fun adding(
+        source: com.wingedsheep.engine.state.components.battlefield.DamageSourceLki,
+        isCombatDamage: Boolean,
+    ): DamageReceivedSourcesThisTurnComponent {
         val key = source.copy(amount = 0)
-        return if (key in sources) this else copy(sources = sources + key)
+        return when {
+            isCombatDamage -> if (key in combatSources) this else copy(combatSources = combatSources + key)
+            else -> if (key in noncombatSources) this else copy(noncombatSources = noncombatSources + key)
+        }
     }
 
     /**
-     * How many distinct source objects matched [filter] when they dealt this player combat damage,
-     * "you" being [youId]. A source recorded twice with different snapshots (it changed between first-
-     * strike and regular damage) is one source, matching if either snapshot does.
+     * How many distinct source objects matched [filter] when they dealt this player damage — combat
+     * damage only when [combatOnly] — "you" being [youId]. A source recorded twice with different
+     * snapshots (it changed between first-strike and regular damage) is one source, matching if
+     * either snapshot does.
      */
-    fun countMatching(filter: GameObjectFilter, youId: EntityId): Int =
-        sources.filter { it.matches(filter, youId) }.distinctBy { it.sourceId ?: it }.size
+    fun countMatching(filter: GameObjectFilter, youId: EntityId, combatOnly: Boolean): Int =
+        (if (combatOnly) combatSources else combatSources + noncombatSources)
+            .filter { it.matches(filter, youId) }.distinctBy { it.sourceId ?: it }.size
 }
 
 

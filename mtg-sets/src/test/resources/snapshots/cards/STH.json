@@ -247,6 +247,55 @@
     ]
 }
 
+// Duct Crawler
+{
+    "name": "Duct Crawler",
+    "manaCost": "{R}",
+    "typeLine": "Creature — Insect",
+    "oracleText": "{1}{R}: Target creature can't block this creature this turn.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 1
+    },
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Duct Crawler:1",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomMana",
+                        "cost": "{1}{R}"
+                    }
+                },
+                "effect": {
+                    "type": "CantBlockTargetCreatures",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "attacker": "Self"
+                },
+                "targetRequirements": [
+                    {
+                        "type": "TargetObject",
+                        "filter": {
+                            "baseFilter": "creature"
+                        },
+                        "id": "t0"
+                    }
+                ]
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "79",
+        "artist": "Stephen Daniele",
+        "flavorText": "\"The mountain's ducts will be like organ pipes, amplifying the glorious roar of the dying.\"\n—Stronghold architect, journal",
+        "imageUri": "https://cards.scryfall.io/normal/front/9/0/90af852f-57a2-4a00-82dc-7c0f23899361.jpg?1783946557"
+    }
+}
+
 // Ensnaring Bridge
 {
     "name": "Ensnaring Bridge",
@@ -266,7 +315,7 @@
                                 "property": "POWER",
                                 "operator": "GT",
                                 "amount": {
-                                    "type": "Count",
+                                    "type": "AggregateZone",
                                     "player": "You",
                                     "zone": "Hand"
                                 }
@@ -290,6 +339,49 @@
         ]
     },
     "colorIdentityOverride": []
+}
+
+// Evacuation
+{
+    "name": "Evacuation",
+    "manaCost": "{3}{U}{U}",
+    "typeLine": "Instant",
+    "oracleText": "Return all creatures to their owners' hands.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "GatherCards",
+                    "source": {
+                        "type": "BattlefieldMatching",
+                        "group": {
+                            "baseFilter": "creature"
+                        }
+                    },
+                    "storeAs": "returnAllToHand_gathered"
+                },
+                {
+                    "type": "MoveCollection",
+                    "from": "returnAllToHand_gathered",
+                    "destination": {
+                        "type": "ToZone",
+                        "zone": "Hand"
+                    }
+                }
+            ]
+        }
+    },
+    "metadata": {
+        "collectorNumber": "30",
+        "rarity": "RARE",
+        "artist": "Rob Alexander",
+        "flavorText": "The first step of every exodus is from the blood and the fire onto the trail.",
+        "imageUri": "https://cards.scryfall.io/normal/front/1/c/1cb8ae53-a53f-4a0f-94f7-559aca041797.jpg?1783946569"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
 }
 
 // Fling
@@ -1053,7 +1145,7 @@
         "power": {
             "type": "Dynamic",
             "source": {
-                "type": "Count",
+                "type": "AggregateZone",
                 "player": "You",
                 "zone": "Graveyard",
                 "filter": "creature"
@@ -1062,7 +1154,7 @@
         "toughness": {
             "type": "Dynamic",
             "source": {
-                "type": "Count",
+                "type": "AggregateZone",
                 "player": "You",
                 "zone": "Graveyard",
                 "filter": "creature"

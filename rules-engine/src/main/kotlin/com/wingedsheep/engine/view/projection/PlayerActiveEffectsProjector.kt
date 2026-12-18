@@ -12,6 +12,8 @@ import com.wingedsheep.engine.mechanics.targeting.ControllerHexproof
 import com.wingedsheep.engine.mechanics.targeting.ControllerShroud
 import com.wingedsheep.engine.state.ComponentContainer
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.state.components.identity.CardComponent
+import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.engine.state.faceDownDisplayName
 import com.wingedsheep.engine.view.Visibility
 import com.wingedsheep.engine.state.components.battlefield.*
@@ -25,7 +27,6 @@ import com.wingedsheep.engine.view.ClientPlayerEffect
 import com.wingedsheep.sdk.core.Step
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.EntityId
-import com.wingedsheep.engine.mechanics.durations.GrantDurationGate
 import com.wingedsheep.sdk.scripting.AttackTax
 import com.wingedsheep.sdk.scripting.CardsInZonesCantBeTargeted
 import com.wingedsheep.sdk.scripting.Duration
@@ -35,6 +36,7 @@ import com.wingedsheep.sdk.scripting.predicates.StatePredicate
 import com.wingedsheep.sdk.scripting.effects.DelayedTriggerExpiry
 import com.wingedsheep.sdk.scripting.effects.DelayedTriggerStepScope
 import com.wingedsheep.sdk.scripting.effects.Effect
+import com.wingedsheep.sdk.scripting.effects.FlashGrantScope
 import com.wingedsheep.sdk.scripting.effects.GrantNextSpellRiderEffect
 import com.wingedsheep.sdk.scripting.effects.ManaSpellRider
 import com.wingedsheep.sdk.scripting.events.DamageType
@@ -79,7 +81,7 @@ internal class PlayerActiveEffectsProjector(
             designations(state, playerId, container, audience) +
             attackRequirements(container) +
             attackTaxGrants(state, playerId) +
-            targetLockGrants(state, playerId) +
+            targetLockGrants(state, playerId, audience) +
             blockRestrictions(container) +
             pendingSpellRiders(state, playerId) +
             emblemsAndDelayedTriggers(state, playerId, container, audience)
@@ -542,28 +544,30 @@ internal class PlayerActiveEffectsProjector(
         container.get<FlashGrantsComponent>()?.let { component ->
             // One-shot "the next sorcery spell you cast this turn" grants (Quicken) get their own
             // badge: they cover a single spell, not every matching spell for the window.
+            // A grant over cards played (Scout's Warning) reads "card you play" and covers lands too.
             val (nextSpell, lasting) = component.grants.partition { it.nextSpellOnly }
-            if (nextSpell.isNotEmpty()) {
-                val rendered = nextSpell.map { it.filter }
-                    .map { if (it == GameObjectFilter.Any) "" else it.description.lowercase() }
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-                val spellPhrase = if (rendered.isEmpty()) "spell" else "${rendered.joinToString(" or ")} spell"
-                effects.add(
-                    ClientPlayerEffect(
-                        effectId = "flash_grants_next_spell",
-                        name = "Flash",
-                        description = "The next $spellPhrase you cast this turn can be cast as though it had flash",
-                        icon = "lightning"
-                    )
-                )
-            }
-            for ((removeOn, grants) in lasting.groupBy { it.removeOn }) {
+            for ((scope, grants) in nextSpell.groupBy { it.scope }) {
                 val rendered = grants.map { it.filter }
                     .map { if (it == GameObjectFilter.Any) "" else it.description.lowercase() }
                     .filter { it.isNotEmpty() }
                     .distinct()
-                val spellPhrase = if (rendered.isEmpty()) "spells" else "${rendered.joinToString(" or ")} spells"
+                val spellPhrase = if (rendered.isEmpty()) scope.noun else "${rendered.joinToString(" or ")} ${scope.noun}"
+                effects.add(
+                    ClientPlayerEffect(
+                        effectId = "flash_grants_next_${scope.noun}",
+                        name = "Flash",
+                        description = "The next $spellPhrase you ${scope.verb} this turn can be ${scope.participle} as though it had flash",
+                        icon = "lightning"
+                    )
+                )
+            }
+            for ((lifetime, grants) in lasting.groupBy { it.removeOn to it.scope }) {
+                val (removeOn, scope) = lifetime
+                val rendered = grants.map { it.filter }
+                    .map { if (it == GameObjectFilter.Any) "" else it.description.lowercase() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                val spellPhrase = if (rendered.isEmpty()) "${scope.noun}s" else "${rendered.joinToString(" or ")} ${scope.noun}s"
                 val (idSuffix, window) = when (removeOn) {
                     PlayerEffectRemoval.EndOfTurn -> "this_turn" to " this turn"
                     PlayerEffectRemoval.UntilYourNextTurn -> "until_next_turn" to " until your next turn"
@@ -573,9 +577,9 @@ internal class PlayerActiveEffectsProjector(
                 }
                 effects.add(
                     ClientPlayerEffect(
-                        effectId = "flash_grants_$idSuffix",
+                        effectId = if (scope == FlashGrantScope.SPELLS_CAST) "flash_grants_$idSuffix" else "flash_grants_cards_$idSuffix",
                         name = "Flash",
-                        description = "You may cast $spellPhrase$window as though they had flash",
+                        description = "You may ${scope.verb} $spellPhrase$window as though they had flash",
                         icon = "lightning"
                     )
                 )
@@ -806,7 +810,7 @@ internal class PlayerActiveEffectsProjector(
      */
     private fun attackTaxGrants(state: GameState, playerId: EntityId): List<ClientPlayerEffect> =
         // Indexed among this player's own taxes, so an unrelated grant expiring doesn't renumber it.
-        state.grantedStaticAbilities.filter { it.entityId == playerId && it.ability is AttackTax }.mapIndexed { index, grant ->
+        state.projectedState.liveStaticGrants.filter { it.entityId == playerId && it.ability is AttackTax }.mapIndexed { index, grant ->
             val tax = grant.ability as AttackTax
             val description = if (grant.duration is Duration.Permanent) {
                 tax.description.replaceFirstChar { it.uppercase() }
@@ -826,17 +830,15 @@ internal class PlayerActiveEffectsProjector(
      * can't be the targets of blue or black spells your opponents control this turn" (Display of
      * Dominance). The player holds it, so it shows on them rather than on any one permanent.
      */
-    private fun targetLockGrants(state: GameState, playerId: EntityId): List<ClientPlayerEffect> =
-        state.grantedStaticAbilities.filter {
-            it.entityId == playerId && it.ability is CardsInZonesCantBeTargeted &&
-                GrantDurationGate.holds(state, it.entityId, it.sourceId, it.duration)
-        }
+    private fun targetLockGrants(state: GameState, playerId: EntityId, audience: Audience): List<ClientPlayerEffect> =
+        state.projectedState.liveStaticGrants.filter { it.entityId == playerId && it.ability is CardsInZonesCantBeTargeted }
             .mapIndexed { index, grant ->
                 val lock = grant.ability as CardsInZonesCantBeTargeted
+                val text = pinnedLockDescription(state, playerId, lock, audience) ?: lock.description
                 val description = if (grant.duration is Duration.Permanent) {
-                    lock.description
+                    text
                 } else {
-                    "${lock.description} ${grant.duration.description}".trimEnd()
+                    "$text ${grant.duration.description}".trimEnd()
                 }
                 ClientPlayerEffect(
                     effectId = "target_lock_${grant.sourceId?.value ?: "none"}_$index",
@@ -845,6 +847,32 @@ internal class PlayerActiveEffectsProjector(
                     icon = "shield"
                 )
             }
+
+    /**
+     * A lock pinned at resolution to one object (Vines of Vastwood's "that creature") reads its
+     * filter as an entity id; name the object instead (masked for a face-down one), and name the
+     * holder rather than "your", since the badge is read from both seats. Null for every other lock.
+     */
+    private fun pinnedLockDescription(
+        state: GameState,
+        holderId: EntityId,
+        lock: CardsInZonesCantBeTargeted,
+        audience: Audience
+    ): String? {
+        val pinned = lock.filter.statePredicates.firstNotNullOfOrNull {
+            ((it as? StatePredicate.IsEntity)?.reference as? EffectTarget.SpecificEntity)?.entityId
+        } ?: return null
+        val name = state.getEntity(pinned)?.get<CardComponent>()?.name
+            ?.let { audience.name(state, pinned, it) } ?: return null
+        val sources = when (val spells = lock.spellFilter) {
+            null -> "spells or abilities"
+            GameObjectFilter.Any -> "spells"
+            else -> "${spells.description} spells"
+        }
+        val holder = state.getEntity(holderId)?.get<PlayerComponent>()?.name ?: "its holder"
+        val scope = if (lock.sourceController == Player.EachOpponent) " $holder's opponents control" else ""
+        return "$name can't be the target of $sources$scope"
+    }
 
     /** A per-combat cap on how many creatures this player may block with (Mirri, Weatherlight Duelist). */
     private fun blockRestrictions(container: ComponentContainer): List<ClientPlayerEffect> {

@@ -18,6 +18,7 @@ import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import com.wingedsheep.sdk.scripting.conditions.ComparisonOperator
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 import com.wingedsheep.sdk.scripting.values.CardNumericProperty
 
 /**
@@ -137,7 +138,12 @@ sealed interface CardPredicate : TextReplaceable<CardPredicate> {
         override val description: String = "double-faced card"
     }
 
-    /** Matches a card whose Oracle rules-text box is empty. */
+    /**
+     * Matches an object with no abilities. On the battlefield that is the object as it is now:
+     * abilities it gained count against it, and losing all of them (or being face down) qualifies it.
+     * A quality an effect merely states ("can't be blocked this turn") is no ability (CR 113.12).
+     * Reminder text is not an ability, and a land's basic land type gives it one (CR 305.6).
+     */
     @SerialName("HasNoAbilities")
     @Serializable
     data object HasNoAbilities : CardPredicate {
@@ -341,6 +347,12 @@ sealed interface CardPredicate : TextReplaceable<CardPredicate> {
     // Name Predicates
     // =============================================================================
 
+    /**
+     * Matches an object that has [name] as one of its names. A split card has both halves' names
+     * (CR 709.4a), a spell cast as one half only that half's (CR 709.3b), an Adventure or Omen on
+     * the stack only its own, a Room only its unlocked doors'; a face-down object has none. The
+     * chosen-name predicates below read names the same way.
+     */
     @SerialName("NameEquals")
     @Serializable
     data class NameEquals(val name: String) : CardPredicate {
@@ -1531,11 +1543,19 @@ sealed interface CardPredicate : TextReplaceable<CardPredicate> {
      * A subfilter that names no zone means permanents on the battlefield (CR 109.2): "a spell
      * that targets a creature" ignores a creature card targeted in a graveyard and a creature
      * spell targeted on the stack. Add `currentlyIn(zone)` to the subfilter to look elsewhere.
+     *
+     * [only] is "that targets **only** a single creature" / "only this creature" (Muck Drubb,
+     * Torchling): one object was chosen for every instance of the word "target" — players count as
+     * objects here, and a target that has since become illegal still counts — and that object
+     * matches [subfilter] now (CR 115.9c). Unlike
+     * [StatePredicate.HasSingleTarget], a spell aimed at the same creature three times qualifies.
+     * Same axis as [com.wingedsheep.sdk.scripting.events.SpellCastPredicate.TargetsMatching.only].
      */
     @SerialName("TargetsMatching")
     @Serializable
-    data class TargetsMatching(val subfilter: GameObjectFilter) : CardPredicate {
-        override val description: String = "that targets ${subfilter.description}"
+    data class TargetsMatching(val subfilter: GameObjectFilter, val only: Boolean = false) : CardPredicate {
+        override val description: String =
+            if (only) "that targets only ${subfilter.description}" else "that targets ${subfilter.description}"
         override fun applyTextReplacement(replacer: TextReplacer): CardPredicate {
             val newSubfilter = subfilter.applyTextReplacement(replacer)
             return if (newSubfilter !== subfilter) copy(subfilter = newSubfilter) else this
@@ -1605,31 +1625,20 @@ sealed interface CardPredicate : TextReplaceable<CardPredicate> {
      * **Last known information.** Once an ability is on the stack it exists independently of its
      * source, and the source is routinely gone by the time the ability is targeted — a dies trigger's
      * source is already in the graveyard, a self-sacrifice ability's source is already sacrificed
-     * (CR 113.7a, and CR 608.2b for the resolution-time re-check). The engine reads the source in
-     * two steps: its *projected* characteristics while it is on the battlefield, falling back to its
-     * printed ones once it has left, so "from a creature source" still matches a dead creature's
-     * dies trigger; and, when the source entity no longer exists at all — a **token** swept by
-     * CR 704.5d — the frozen `EntitySnapshot` the activation captured before the self-sacrifice cost
-     * took it, so "from an artifact source" matches a cracked Clue's draw ability. Equivalent
-     * source-characteristic resolution to `CantBeTargetedBySourceTypeAbilities` /
-     * protection-from-card-type (a parallel implementation, not shared code).
+     * (CR 113.7a, and CR 608.2b for the resolution-time re-check). Once the source
+     * has paid itself as a cost or left the battlefield while the ability is on the stack, the engine
+     * reads the `EntitySnapshot` frozen on the stack object at that moment, so "from an artifact
+     * source" matches a cracked Clue's draw ability and "from a creature source" a crewed Vehicle
+     * that has since died. Otherwise the live source answers, wherever it is.
      *
      * Applied to a spell on the stack, or to any object that is not an ability, this is false — a
      * spell is its own source and the clause deliberately does not reach it.
      *
-     * **Known limits of that last-known read**, inherited from where the engine captures snapshots
-     * rather than from this predicate:
-     *  - a **nontoken** source that left the battlefield some other way (it died, it was exiled)
-     *    is read from the card sitting in that zone, so a type a continuous effect had granted it
-     *    (an animated land, a crewed Vehicle) is no longer visible — its *printed* types answer.
-     *    Only the self-sacrifice/self-exile cost path freezes the projected type line;
-     *  - a deleted-token source is only recoverable for an **activated** ability whose cost
-     *    sacrificed/exiled it (the Clue / Food / Blood / Treasure shape, which is where the clause
-     *    actually comes up). A *triggered* ability whose token source has since ceased to exist has
-     *    no equivalent snapshot on its stack object and stays unmatchable;
-     *  - the snapshot arm answers only card types, sub/supertypes, keywords, token-ness and
-     *    controller. A subfilter asking for anything else (mana value, color, a P/T comparison)
-     *    does not match a deleted-token source.
+     * **Known limits of that last-known read**:
+     *  - a *token* source that was already gone when its trigger was put onto the stack (a dies
+     *    trigger) has no snapshot there and stays unmatchable;
+     *  - the snapshot answers the characteristics a "from an X source" clause is written against
+     *    (types, keywords, token-ness, controller, …); a predicate it can't answer doesn't match.
      */
     @SerialName("AbilitySourceMatches")
     @Serializable
@@ -1651,7 +1660,7 @@ sealed interface CardPredicate : TextReplaceable<CardPredicate> {
     data class And(val predicates: List<CardPredicate>) : CardPredicate {
         override val description: String = predicates.joinToString(" ") { it.description }
         override fun applyTextReplacement(replacer: TextReplacer): CardPredicate {
-            val new = predicates.map { it.applyTextReplacement(replacer) }
+            val new = predicates.applyTextReplacement(replacer)
             return if (new == predicates) this else And(new)
         }
     }
@@ -1661,7 +1670,7 @@ sealed interface CardPredicate : TextReplaceable<CardPredicate> {
     data class Or(val predicates: List<CardPredicate>) : CardPredicate {
         override val description: String = predicates.joinToString(" or ") { it.description }
         override fun applyTextReplacement(replacer: TextReplacer): CardPredicate {
-            val new = predicates.map { it.applyTextReplacement(replacer) }
+            val new = predicates.applyTextReplacement(replacer)
             return if (new == predicates) this else Or(new)
         }
     }

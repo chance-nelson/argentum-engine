@@ -8,6 +8,7 @@ import com.wingedsheep.engine.mechanics.mana.withSpendingColors
 import com.wingedsheep.engine.core.*
 import com.wingedsheep.engine.handlers.effects.stack.ChangeTargetExecutor
 import com.wingedsheep.engine.handlers.effects.stack.ContestedRetargetLogic
+import com.wingedsheep.engine.handlers.effects.stack.StackRetargeting
 import com.wingedsheep.engine.handlers.costs.CollectEvidenceResolver
 import com.wingedsheep.engine.handlers.effects.BattlefieldFilterUtils
 import com.wingedsheep.engine.handlers.effects.ZoneTransitionService
@@ -31,6 +32,7 @@ import com.wingedsheep.sdk.scripting.effects.CounterDestination
 import com.wingedsheep.engine.handlers.effects.stack.counterSpellToLibrary
 import com.wingedsheep.engine.handlers.effects.stack.counteredThisWay
 import com.wingedsheep.engine.handlers.PredicateContext
+import com.wingedsheep.engine.handlers.outputsFoldedInto
 import com.wingedsheep.engine.handlers.effects.composite.payManaCostFromPool
 
 class ManaPaymentContinuationResumer(
@@ -1029,25 +1031,17 @@ class ManaPaymentContinuationResumer(
                 targetsComponent.targets.getOrNull(slot)
                     ?.let { ContestedRetargetLogic.entityIdOf(it) } == selectedEntityId
             } ?: return checkForMore(state, emptyList())
-            return checkForMore(
-                ChangeTargetExecutor.replaceTargetSlot(state, continuation.spellEntityId, slot, fixed),
-                emptyList()
-            )
+            val redirected =
+                ChangeTargetExecutor.replaceTargetSlots(state, continuation.spellEntityId, listOf(slot), fixed)
+            return checkForMore(redirected.state, redirected.events)
         }
 
-        // Determine the appropriate ChosenTarget type based on the selected entity
-        val newTarget = if (state.turnOrder.contains(selectedEntityId)) {
-            ChosenTarget.Player(selectedEntityId)
-        } else {
-            ChosenTarget.Permanent(selectedEntityId)
-        }
+        // One target, or — "targets only" — several that all named the same object: each becomes
+        // the chosen one.
+        val newTargets = targetsComponent.targets.map { entityIdToChosenTarget(state, selectedEntityId) }
+        val retargeted = StackRetargeting.replaceTargets(state, continuation.spellEntityId, newTargets)
 
-        val newTargets = listOf(newTarget)
-        val updatedState = state.updateEntity(continuation.spellEntityId) { container ->
-            container.with(targetsComponent.retargeted(state, newTargets))
-        }
-
-        return checkForMore(updatedState, emptyList())
+        return checkForMore(retargeted.state, retargeted.events)
     }
 
     /**
@@ -1106,10 +1100,14 @@ class ManaPaymentContinuationResumer(
                 )
             }
 
-            val effectResult = services.effectExecutorRegistry.execute(currentState, continuation.effect, continuation.effectContext).toExecutionResult()
+            val branchResult = services.effectExecutorRegistry.execute(currentState, continuation.effect, continuation.effectContext)
+            val effectResult = branchResult.toExecutionResult()
             if (effectResult.error != null) return effectResult
             if (effectResult.outcome is Outcome.Paused) return effectResult
-            return checkForMore(effectResult.state, effectResult.events)
+            return checkForMore(
+                exposeOutputsToNextFrame(effectResult.state, branchResult.outputsFoldedInto(continuation.effectContext)),
+                effectResult.events
+            )
         }
 
         // Need to tap sources — show mana source selection UI
@@ -1185,10 +1183,14 @@ class ManaPaymentContinuationResumer(
         if (response.isDecline(floatingCovers(state, playerId, continuation.manaCost, SpellPaymentContext.forResolutionCost(continuation.manaCost)))) {
             val otherwise = continuation.otherwise
                 ?: return checkForMore(state, emptyList())
-            val otherwiseResult = services.effectExecutorRegistry
-                .execute(state, otherwise, continuation.effectContext).toExecutionResult()
+            val branchResult = services.effectExecutorRegistry
+                .execute(state, otherwise, continuation.effectContext)
+            val otherwiseResult = branchResult.toExecutionResult()
             if (otherwiseResult.error != null || otherwiseResult.outcome is Outcome.Paused) return otherwiseResult
-            return checkForMore(otherwiseResult.state, otherwiseResult.events)
+            return checkForMore(
+                exposeOutputsToNextFrame(otherwiseResult.state, branchResult.outputsFoldedInto(continuation.effectContext)),
+                otherwiseResult.events
+            )
         }
 
         var currentState = state
@@ -1284,13 +1286,17 @@ class ManaPaymentContinuationResumer(
             )
         }
 
-        // Execute the inner effect
-        val effectResult = services.effectExecutorRegistry.execute(currentState, continuation.effect, continuation.effectContext).toExecutionResult()
+        // Execute the inner effect; what it stores belongs to the frame beneath.
+        val branchResult = services.effectExecutorRegistry.execute(currentState, continuation.effect, continuation.effectContext)
+        val effectResult = branchResult.toExecutionResult()
         if (effectResult.error != null) return effectResult
         if (effectResult.outcome is Outcome.Paused) return effectResult
 
         val allEvents = events + effectResult.events
-        return checkForMore(effectResult.state, allEvents)
+        return checkForMore(
+            exposeOutputsToNextFrame(effectResult.state, branchResult.outputsFoldedInto(continuation.effectContext)),
+            allEvents
+        )
     }
 
     /**
@@ -1307,10 +1313,12 @@ class ManaPaymentContinuationResumer(
         if (response is YesNoResponse && continuation.maxX == null) {
             if (!response.choice) {
                 val otherwise = continuation.otherwise ?: return checkForMore(state, emptyList())
-                val result = services.effectExecutorRegistry
-                    .execute(state, otherwise, continuation.effectContext).toExecutionResult()
+                val branchResult = services.effectExecutorRegistry
+                    .execute(state, otherwise, continuation.effectContext)
+                val result = branchResult.toExecutionResult()
                 if (result.error != null || result.outcome is Outcome.Paused) return result
-                return checkForMore(result.state, result.events.toList())
+                val handedOn = exposeOutputsToNextFrame(result.state, branchResult.outputsFoldedInto(continuation.effectContext))
+                return checkForMore(handedOn, result.events.toList())
             }
             val maxX = maxAffordableX(state, continuation.playerId, continuation.additionalManaCost)
             if (maxX <= 0) return payMayPayX(state, continuation, 0, checkForMore)
@@ -1447,7 +1455,8 @@ class ManaPaymentContinuationResumer(
         checkForMore: CheckForMore
     ): ExecutionResult {
         val context = continuation.effectContext.copy(xValue = paidX)
-        val effectResult = services.effectExecutorRegistry.execute(state, continuation.effect, context).toExecutionResult()
+        val branchResult = services.effectExecutorRegistry.execute(state, continuation.effect, context)
+        val effectResult = branchResult.toExecutionResult()
 
         if (effectResult.error != null) {
             return effectResult
@@ -1457,7 +1466,9 @@ class ManaPaymentContinuationResumer(
             return ExecutionResult.propagatePause(effectResult.state, paymentEvents + effectResult.events)
         }
 
-        return checkForMore(effectResult.state, paymentEvents + effectResult.events)
+        // The branch's pipeline storage belongs to the frame beneath, as for the yes/no gates.
+        val handedOn = exposeOutputsToNextFrame(effectResult.state, branchResult.outputsFoldedInto(context))
+        return checkForMore(handedOn, paymentEvents + effectResult.events)
     }
 
     /** Outcome of [tapManualSelection]. */

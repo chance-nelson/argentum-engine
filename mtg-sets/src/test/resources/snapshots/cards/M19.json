@@ -755,7 +755,10 @@
                 "effect": {
                     "type": "AddDynamicCounters",
                     "counterType": "PLUS_ONE_PLUS_ONE",
-                    "amount": "YourLifeTotal",
+                    "amount": {
+                        "type": "LifeTotal",
+                        "player": "You"
+                    },
                     "target": {
                         "type": "BoundVariable",
                         "name": "t0"
@@ -1024,7 +1027,11 @@
                     "type": "Gated",
                     "gate": {
                         "type": "Gate.WhenCondition",
-                        "condition": "WasCastFromHand"
+                        "condition": {
+                            "type": "WasCast",
+                            "zone": "Hand",
+                            "zoneOwner": "You"
+                        }
                     },
                     "then": {
                         "type": "AddManaOfChoice",
@@ -1882,7 +1889,9 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": "creature"
+                                    "group": {
+                                        "baseFilter": "creature"
+                                    }
                                 },
                                 "storeAs": "destroyAll_gathered"
                             },
@@ -1907,7 +1916,9 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": "artifact|enchantment"
+                                    "group": {
+                                        "baseFilter": "artifact|enchantment"
+                                    }
                                 },
                                 "storeAs": "destroyAll_gathered"
                             },
@@ -3031,7 +3042,7 @@
                 "binding": "ATTACHED",
                 "effect": {
                     "type": "MoveToZone",
-                    "target": "EnchantedCreature",
+                    "target": "TriggeringEntity",
                     "destination": "Graveyard",
                     "byDestruction": true
                 },
@@ -5090,9 +5101,8 @@
                 "effect": {
                     "type": "CreateToken",
                     "count": {
-                        "type": "Count",
+                        "type": "AggregateBattlefield",
                         "player": "You",
-                        "zone": "Battlefield",
                         "filter": "creature nontoken"
                     },
                     "power": 1,
@@ -6369,7 +6379,7 @@
                     "to": "Graveyard"
                 },
                 "selfOnly": true,
-                "shuffleIntoLibrary": true,
+                "placement": "Shuffled",
                 "reveal": true
             }
         ]
@@ -6415,45 +6425,55 @@
                     "to": "Battlefield"
                 },
                 "effect": {
-                    "type": "ForEach",
-                    "space": {
-                        "type": "IterationSpace.Players",
-                        "players": "EachOpponent"
-                    },
-                    "body": {
-                        "type": "Composite",
-                        "effects": [
-                            {
-                                "type": "GatherCards",
-                                "source": {
-                                    "type": "FromZone",
-                                    "zone": "Hand"
-                                },
-                                "storeAs": "hand"
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "ForEach",
+                            "space": {
+                                "type": "IterationSpace.Players",
+                                "players": "EachOpponent"
                             },
-                            {
-                                "type": "SelectFromCollection",
-                                "from": "hand",
-                                "selection": {
-                                    "type": "ChooseExactly",
-                                    "count": {
-                                        "type": "Fixed",
-                                        "amount": 1
+                            "body": {
+                                "type": "Composite",
+                                "effects": [
+                                    {
+                                        "type": "GatherCards",
+                                        "source": {
+                                            "type": "FromZone",
+                                            "zone": "Hand"
+                                        },
+                                        "storeAs": "gathered1"
+                                    },
+                                    {
+                                        "type": "SelectFromCollection",
+                                        "from": "gathered1",
+                                        "selection": {
+                                            "type": "ChooseExactly",
+                                            "count": {
+                                                "type": "Fixed",
+                                                "amount": 1
+                                            }
+                                        },
+                                        "storeSelected": "selected2",
+                                        "prompt": "Choose a card to discard"
                                     }
-                                },
-                                "storeSelected": "discarded"
+                                ]
                             },
-                            {
-                                "type": "MoveCollection",
-                                "from": "discarded",
-                                "destination": {
-                                    "type": "ToZone",
-                                    "zone": "Graveyard"
-                                },
-                                "moveType": "Discard"
+                            "collectCollections": {
+                                "selected2": "collected3"
                             }
-                        ]
-                    }
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "collected3",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Graveyard"
+                            },
+                            "moveType": "Discard"
+                        }
+                    ],
+                    "descriptionOverride": "Each opponent discards a card"
                 },
                 "descriptionOverride": "When Nicol Bolas enters, each opponent discards a card."
             }
@@ -6569,11 +6589,15 @@
                                 "source": {
                                     "type": "TopOfLibrary",
                                     "count": {
-                                        "type": "IfPositive",
-                                        "amount": {
+                                        "type": "Max",
+                                        "left": {
+                                            "type": "Fixed",
+                                            "amount": 0
+                                        },
+                                        "right": {
                                             "type": "Subtract",
                                             "left": {
-                                                "type": "Count",
+                                                "type": "AggregateZone",
                                                 "player": "TargetPlayer",
                                                 "zone": "Library"
                                             },

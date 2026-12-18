@@ -224,7 +224,7 @@ object DecisionValidators {
             ) return "Targets for requirement $reqIndex must be selected from one compatible group"
             if (req.exclusiveGroups != null && selectedIds.any { id ->
                 req.exclusiveGroups.any { group -> id in group && selectedIds.count { it in group } > 1 }
-            }) return "Targets for requirement $reqIndex must come from different owner groups"
+            }) return "Targets for requirement $reqIndex must each come from a different group, as the ability says"
             // "... from a single graveyard" — every chosen card target must share an owner.
             if (req.sameOwner && selectedIds.size > 1 && state != null) {
                 val owners = selectedIds.mapNotNull { id ->
@@ -317,6 +317,14 @@ object DecisionValidators {
         }
         if (response.selectedCards.size > decision.maxSelections) {
             return "Too many cards selected: maximum is ${decision.maxSelections}"
+        }
+        // Selection groups ("reveal two cards that share a color"): some one group must hold every
+        // pick. A multicolored card sits in several groups, so every group is checked.
+        val groups = decision.selectionGroups
+        if (groups != null && response.selectedCards.isNotEmpty() &&
+            groups.none { group -> response.selectedCards.all { it in group } }
+        ) {
+            return "Invalid selection: the chosen cards must all come from one group"
         }
         // "... with total mana value N or greater" — collect evidence N (CR 701.59a). Unlike the
         // `maxTotalManaValue` cap, an under-total selection can't be trimmed into legality, so it

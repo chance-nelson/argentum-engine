@@ -88,7 +88,9 @@
                                     "type": "GatherCards",
                                     "source": {
                                         "type": "BattlefieldMatching",
-                                        "filter": "artifact|enchantment"
+                                        "group": {
+                                            "baseFilter": "artifact|enchantment"
+                                        }
                                     },
                                     "storeAs": "destroyAll_gathered"
                                 },
@@ -338,7 +340,8 @@
                                     "type": "CantAttackYou",
                                     "coversPlaneswalkers": true
                                 },
-                                "target": "IterationEntity"
+                                "target": "IterationEntity",
+                                "gainsAbility": false
                             }
                         ]
                     }

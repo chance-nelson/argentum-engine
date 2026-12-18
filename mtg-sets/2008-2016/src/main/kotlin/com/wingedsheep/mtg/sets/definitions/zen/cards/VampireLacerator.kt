@@ -9,14 +9,15 @@ import com.wingedsheep.sdk.model.Rarity
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 
 /**
- * Vampire Lacerator — Zendikar #115 (canonical / earliest real printing, 2009)
- * {B} · Creature — Vampire Warrior · 2/2
- *
+ * Vampire Lacerator
+ * {B}
+ * Creature — Vampire Warrior
+ * 2/2
  * At the beginning of your upkeep, you lose 1 life unless an opponent has 10 or less life.
  *
- * The upkeep toll is an upkeep trigger with [Effects.If] inverted: the loss is the default branch and
- * the escape hatch is [Conditions.AnOpponentLifeAtMost]. That makes the card self-limiting in a fast
- * mirror — it stops draining you exactly when the life total it feeds on is already low.
+ * "Unless" is not an intervening-if: the ability always triggers, and the opponents' life totals
+ * are checked only as it resolves (see ruling) — so the test sits in an [Effects.If] on the
+ * effect, not in `interveningIf`.
  */
 val VampireLacerator = card("Vampire Lacerator") {
     manaCost = "{B}"
@@ -29,17 +30,21 @@ val VampireLacerator = card("Vampire Lacerator") {
     triggeredAbility {
         trigger = Triggers.you.beginningOf(Step.UPKEEP)
         effect = Effects.If(
-            condition = Conditions.AnOpponentLifeAtMost(10),
-            then = Effects.Nothing,
-            otherwise = Effects.LoseLife(1, EffectTarget.Controller),
+            condition = Conditions.Not(Conditions.AnOpponentLifeAtMost(10)),
+            then = Effects.LoseLife(1, EffectTarget.Controller),
         )
-        description = "Lose 1 life unless an opponent has 10 or less life"
     }
 
     metadata {
         rarity = Rarity.COMMON
         collectorNumber = "115"
         artist = "Steve Argyle"
+        flavorText = "The lacerators cut themselves before each hunt. They must feed before the sun rises or " +
+            "bleed to death."
         imageUri = "https://cards.scryfall.io/normal/front/1/1/114eca6c-76de-4b87-8174-78e2d17ad0e3.jpg?1783942148"
+        ruling(
+            "2018-03-16",
+            "Whether an opponent has 10 or less life is checked only as Vampire Lacerator's ability resolves.",
+        )
     }
 }

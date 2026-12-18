@@ -11,6 +11,7 @@ import com.wingedsheep.engine.state.GameState
 internal fun AnswerContinuation.objectReferences(): ObjectReferenceEnvironment? = when (this) {
     is EffectCopyAuraEntryContinuation -> context.objectReferences
     is EnteringAttackDefenderContinuation -> context.objectReferences
+    is DevourEnteringTokenContinuation -> context.objectReferences
     is EffectCopyEntryContinuation -> context.objectReferences
     is GrantedEntryCopyOrderContinuation -> when (val replay = replay) {
         is EffectReplay -> replay.context.objectReferences
@@ -99,6 +100,7 @@ internal fun AnswerContinuation.objectReferences(): ObjectReferenceEnvironment? 
     is CascadePutOntoBattlefieldContinuation -> objectReferences
     is DiscoverMayCastContinuation -> objectReferences
     is CastAnyNumberFromCollectionContinuation -> effectContext.objectReferences
+    is CastFromCollectionHalfContinuation -> effectContext.objectReferences
     is ReplacementChoiceContinuation -> context?.objectReferences
     is TokenCreationReplacementContinuation -> effectContext.objectReferences
     is TokenSubstitutionChoiceContinuation -> effectContext.objectReferences
@@ -148,6 +150,7 @@ internal fun ContinuationFrame.objectReferences(): ObjectReferenceEnvironment? =
 internal fun AnswerContinuation.withObjectReferences(refs: ObjectReferenceEnvironment): AnswerContinuation = when (this) {
     is EffectCopyAuraEntryContinuation -> copy(context = context.copy(objectReferences = refs))
     is EnteringAttackDefenderContinuation -> copy(context = context.copy(objectReferences = refs))
+    is DevourEnteringTokenContinuation -> copy(context = context.copy(objectReferences = refs))
     is EffectCopyEntryContinuation -> copy(context = context.copy(objectReferences = refs))
     is GrantedEntryCopyOrderContinuation -> copy(replay = when (val replay = replay) {
         is EffectReplay -> replay.copy(context = replay.context.copy(objectReferences = refs))
@@ -236,6 +239,7 @@ internal fun AnswerContinuation.withObjectReferences(refs: ObjectReferenceEnviro
     is CascadePutOntoBattlefieldContinuation -> copy(objectReferences = refs)
     is DiscoverMayCastContinuation -> copy(objectReferences = refs)
     is CastAnyNumberFromCollectionContinuation -> copy(effectContext = effectContext.copy(objectReferences = refs))
+    is CastFromCollectionHalfContinuation -> copy(effectContext = effectContext.copy(objectReferences = refs))
     is ReplacementChoiceContinuation -> copy(context = context?.copy(objectReferences = refs))
     is TokenCreationReplacementContinuation -> copy(effectContext = effectContext.copy(objectReferences = refs))
     is TokenSubstitutionChoiceContinuation -> copy(effectContext = effectContext.copy(objectReferences = refs))

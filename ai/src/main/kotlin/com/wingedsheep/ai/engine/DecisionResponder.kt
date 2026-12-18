@@ -13,7 +13,9 @@ import com.wingedsheep.ai.engine.knowledge.GraveyardSynergy
 import com.wingedsheep.ai.engine.knowledge.IntentCatalog
 import com.wingedsheep.ai.engine.knowledge.TargetPolarity
 import com.wingedsheep.ai.engine.knowledge.TargetPolarityAnalyzer
+import com.wingedsheep.engine.mechanics.AbsorbInstances
 import com.wingedsheep.engine.core.*
+import com.wingedsheep.engine.mechanics.cost.isFreeManaPayment
 import com.wingedsheep.engine.handlers.effects.composite.asConditional
 import com.wingedsheep.engine.mechanics.layers.ActiveFloatingEffect
 import com.wingedsheep.engine.mechanics.targeting.NumericTargetEquality
@@ -278,6 +280,13 @@ class DecisionResponder(
             }
         if (decision.targetRequirements.size == 1) {
             val req = decision.targetRequirements.first()
+            val shieldPool = if (targetPolarityFromEffect) TargetSelection.dividedPreventionPool(state, decision) else null
+            if (shieldPool != null) {
+                val shielded = PreventionDivision.targets(
+                    state, decision.legalTargets[req.index].orEmpty(), playerId, shieldPool, req.maxTargets,
+                ) { creatureKillValue(state, it) }
+                if (shielded.size >= req.minTargets) return TargetsResponse(decision.id, mapOf(req.index to shielded))
+            }
             if (req.exclusiveGroups != null || req.distinctCategories != null) {
                 val picks = constrainedTargetSelection(decision.legalTargetsFor(req.index, emptyMap()), req.minTargets, req.maxTargets,
                     req.selectionGroups, req.exclusiveGroups, heuristicFor(req), req.distinctCategories)
@@ -584,9 +593,12 @@ class DecisionResponder(
 
     private fun respondSelectCards(
         state: GameState,
-        decision: SelectCardsDecision,
+        offered: SelectCardsDecision,
         playerId: EntityId
     ): DecisionResponse {
+        // A pick that must stay inside one selection group (reveal cards that share a color) is
+        // answered over that group alone, so every ranking below stays legal.
+        val decision = offered.narrowedToSelectionGroup()
         if (decision.selectionLimits != null) {
             val allocation = CounterAllocation.fullPayment(decision)
             val decline = CardsSelectedResponse(decision.id, emptyList())
@@ -702,6 +714,14 @@ class DecisionResponder(
             return CardsSelectedResponse(decision.id, ranked.take(min))
         }
 
+        // "Sacrifice it unless you [cost]" / "you may [cost]" answered with cards: all of the cost or none
+        // of it. The prompt-word routing below offered one card for "sacrifice two lands" (Cosmic
+        // Larva), which the engine reads as declining.
+        val payment = (state.peekContinuation() as? Suspension)?.takeIf { it.question.id == decision.id }?.answer
+        if (min == 0 && (payment is CostPaymentContinuation || payment is PayOrSufferContinuation)) {
+            return payOrDecline(state, decision, playerId)
+        }
+
         // Context-aware ranking
         val prompt = decision.prompt.lowercase()
         // A library search says so on the decision; its prompt and label name the filter and the
@@ -773,6 +793,28 @@ class DecisionResponder(
     }
 
     /**
+     * A resolution-time cost paid with cards ([CostPaymentContinuation], [PayOrSufferContinuation]): the full count of the ones
+     * we can best spare, or nothing, whichever leaves the better board.
+     */
+    private fun payOrDecline(state: GameState, decision: SelectCardsDecision, playerId: EntityId): DecisionResponse {
+        val decline = CardsSelectedResponse(decision.id, emptyList())
+        if (decision.options.size < decision.maxSelections) return decline
+        val battlefield = state.getBattlefield().toSet()
+        val ranked = if (decision.options.all { it in battlefield }) {
+            decision.options.sortedBy { id ->
+                val card = state.getEntity(id)?.get<CardComponent>() ?: return@sortedBy 0.0
+                BoardPresence.permanentValue(state, state.projectedState, id, card, intents)
+            }
+        } else {
+            rankCardsContextual(state, decision.options, playerId, wantToKeep = false)
+        }
+        val payment = CardsSelectedResponse(decision.id, ranked.take(decision.maxSelections))
+        val payScore = evaluateChoice(state, simulator.simulateDecision(state, payment), playerId)
+        val declineScore = evaluateChoice(state, simulator.simulateDecision(state, decline), playerId)
+        return if (payScore >= declineScore) payment else decline
+    }
+
+    /**
      * The proliferate recipients worth another counter of each kind for [playerId]: every option
      * whose one-recipient simulation scores above choosing none. Where the evaluation can't tell
      * (a charge counter, a counter it doesn't price) the counters' own polarity decides — ours
@@ -822,7 +864,7 @@ class DecisionResponder(
      * span several owners, or the probe moves nothing before the next decision — the prompt-word
      * routing answers those.
      *
-     * The prompt cannot carry this: Tinybones' "each opponent discards a card" asks "Choose 1
+     * The prompt cannot carry this: Tinybones' "each opponent discards a card" once asked "Choose 1
      * card", and the generic branch then *kept* the best card, i.e. discarded it.
      */
     private fun selectionFate(state: GameState, decision: SelectCardsDecision): SelectionFate? {
@@ -1030,7 +1072,38 @@ class DecisionResponder(
         if (yesScore >= noScore && yesOnlyDeclinesThePayment(state, decision)) {
             return YesNoResponse(decision.id, false)
         }
+        if (castabilityAwareCardSelection) {
+            returnedCardsGain(state, yesResult, noResult, playerId)?.let { gain ->
+                return YesNoResponse(decision.id, yesScore + gain * RETURNED_CARD_WEIGHT > noScore)
+            }
+        }
         return YesNoResponse(decision.id, yesScore >= noScore)
+    }
+
+    /**
+     * How much better the cards yes brings back are than the ones no does, on [CardSelectionValue]'s
+     * scale, when the question only decides *which* of our graveyard cards return to hand: "you may
+     * pay {B}. If you do, [that opponent chooses another card]" (Shrouded Lore). The evaluator counts
+     * cards in hand and not how good they are, so on its own it tied the two branches with floating
+     * mana and paid to swap the Angel it was getting for a one-drop, and never paid by tapping a land.
+     * Null when either branch returns nothing, or they return different numbers of cards, which the
+     * evaluator does see. Only graveyard cards are compared, so nothing hidden is read.
+     */
+    private fun returnedCardsGain(
+        state: GameState,
+        yesResult: SimulationResult,
+        noResult: SimulationResult,
+        playerId: EntityId,
+    ): Double? {
+        fun returned(result: SimulationResult): Set<EntityId> =
+            result.events.filterIsInstance<ZoneChangeEvent>()
+                .filter { it.ownerId == playerId && it.fromZone == Zone.GRAVEYARD && it.toZone == Zone.HAND }
+                .mapTo(HashSet()) { it.entityId }
+        val withYes = returned(yesResult)
+        val withNo = returned(noResult)
+        if (withYes.isEmpty() || withYes.size != withNo.size) return null
+        val value = CardSelectionValue.of(state, playerId, intents)
+        return withYes.sumOf(value::score) - withNo.sumOf(value::score)
     }
 
     /**
@@ -1247,6 +1320,9 @@ class DecisionResponder(
 
     // ── Number choice ────────────────────────────────────────────────────
 
+    /** How many of the smallest numbers a wide "choose a number" range tries one by one. */
+    private val SMALL_NUMBER_SPAN = 20
+
     private fun respondNumber(
         state: GameState,
         decision: ChooseNumberDecision,
@@ -1257,7 +1333,11 @@ class DecisionResponder(
             range <= 10 -> (decision.minValue..decision.maxValue).toList()
             range <= 50 -> (decision.minValue..decision.maxValue step (range / 10).coerceAtLeast(1)).toList() +
                 listOf(decision.maxValue)
-            else -> listOf(decision.minValue, decision.maxValue, (decision.minValue + decision.maxValue) / 2)
+            // "Any number" (Volcano Hellion's "an amount of damage of your choice to you and target
+            // creature"): the bounds alone are 0 and a lethal amount, so the small amounts that do
+            // the work — exactly enough to kill the target — are tried one by one too.
+            else -> (decision.minValue..decision.minValue + SMALL_NUMBER_SPAN).toList() +
+                listOf(decision.maxValue, decision.minValue + range / 2)
         }
 
         val best = candidates.maxByOrNull { n ->
@@ -1276,6 +1356,13 @@ class DecisionResponder(
         decision: DistributeDecision,
         playerId: EntityId
     ): DecisionResponse {
+        // A divided prevention shield goes to what should live, the reverse of the damage reading below.
+        if (decision.preventsDamage) {
+            return DistributionResponse(
+                decision.id,
+                PreventionDivision.shares(state, decision, playerId) { creatureKillValue(state, it) },
+            )
+        }
         val projected = state.projectedState
 
         val distribution = mutableMapOf<EntityId, Int>()
@@ -1298,7 +1385,10 @@ class DecisionResponder(
                 isOpponentCreature(state, target, playerId) -> {
                     val toughness = projected.getToughness(target) ?: 0
                     val damage = state.getEntity(target)?.get<com.wingedsheep.engine.state.components.battlefield.DamageComponent>()?.amount ?: 0
-                    val remainingToughness = toughness - damage
+                    // Absorb comes off the one hit this source deals, so killing it takes that much
+                    // more damage; it does nothing against -1/-1 counters.
+                    val absorbed = if (decision.dealsDamage) AbsorbInstances.total(state, projected, target) else 0
+                    val remainingToughness = toughness - damage + absorbed
                     val alreadyAssigned = distribution[target] ?: 0
                     val neededToKill = (remainingToughness - alreadyAssigned).coerceAtLeast(0)
 
@@ -1380,6 +1470,7 @@ class DecisionResponder(
             topOrBottomByDraw(state, decision)?.let { return it }
         }
         enteringPlayerChoice(state, decision, playerId)?.let { return it }
+        freeCostLeg(state, decision, playerId)?.let { return it }
         if (priors != null) return respondOptionInformed(state, decision, playerId, priors)
 
         val best = decision.options.indices.maxByOrNull { index ->
@@ -1388,6 +1479,30 @@ class DecisionResponder(
                 playerId
             )
         }!!
+        return OptionChosenResponse(decision.id, best)
+    }
+
+    /**
+     * "Pay {1}{R}" / "Pay {0}" / "Sacrifice it" — a resolution-time cost choice with a {0} leg (a
+     * [com.wingedsheep.sdk.scripting.FreeKeywordCosts] waiver: Thick-Skinned Goblin on an echo
+     * cost). Picking a dearer leg only selects it — its mana is asked for next — so it simulates to
+     * the same board as the {0} leg, and the plain tie fell to the first option, the printed cost.
+     * Ties lean to the free leg; a simulated difference (a sacrifice that is better) still wins.
+     * Null for any other question.
+     */
+    private fun freeCostLeg(
+        state: GameState,
+        decision: ChooseOptionDecision,
+        playerId: EntityId,
+    ): OptionChosenResponse? {
+        val payment = (state.peekContinuation() as? Suspension)?.takeIf { it.question.id == decision.id }
+            ?.answer as? CostPaymentContinuation ?: return null
+        val choice = payment.cost as? com.wingedsheep.sdk.scripting.costs.PayCost.Choice ?: return null
+        val free = choice.options.indexOfFirst(::isFreeManaPayment)
+        if (free < 0) return null
+        val best = bestWithTieBreak(decision.options.indices.toList(), { if (it == free) 1.0 else 0.0 }) { index ->
+            evaluateResult(state, simulator.simulateDecision(state, OptionChosenResponse(decision.id, index)), playerId)
+        }
         return OptionChosenResponse(decision.id, best)
     }
 
@@ -1495,8 +1610,9 @@ class DecisionResponder(
         }
 
         val creatureTypes = options.all { it.lowercase() in CREATURE_TYPES_LOWER }
-        if (!creatureTypes && options.take(3).any { simulator.cardRegistry.getCard(it) == null }) {
-            // A long list that is neither creature types nor card names: no prior applies.
+        if (!creatureTypes && options.none { simulator.cardRegistry.getCard(it) != null }) {
+            // A long list that is neither creature types nor card names: no prior applies. One hit
+            // is enough: a split half or an Adventure is a name to choose but no registered card.
             return OptionChosenResponse(decision.id, options.indices.maxByOrNull(simulate)!!)
         }
         val ours = listOf(playerId)
@@ -2131,6 +2247,12 @@ class DecisionResponder(
     private companion object {
         /** Score movement below this is the evaluation not seeing a proliferate recipient. */
         const val PROLIFERATE_EPSILON = 1e-6
+
+        /**
+         * The evaluator's points per [CardSelectionValue] point, for [returnedCardsGain]: an average
+         * spell scores about six there and is worth about two points in a hand of a few cards.
+         */
+        const val RETURNED_CARD_WEIGHT = 0.3
 
         /** The most opponent permanents [opponentPermanentPick] simulates one pick each for. */
         const val OPPONENT_PICK_SIMULATION_CAP = 8

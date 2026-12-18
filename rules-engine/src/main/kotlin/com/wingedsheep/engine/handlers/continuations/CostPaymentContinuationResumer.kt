@@ -306,13 +306,16 @@ class CostPaymentContinuationResumer(
         if (response !is OptionChosenResponse) {
             return ExecutionResult.error(state, "Expected option-choice response for cost payment")
         }
-        // The trailing option (index == options.size) is "Don't pay".
+        // The trailing option (index == options.size) declines.
         if (response.optionIndex >= cost.options.size) {
             return declined(state, continuation, checkForMore)
         }
         // Re-enter the service with the chosen sub-cost, carrying the same follow-up. It pushes a
         // fresh CostPaymentContinuation and pauses again — handling a sub-cost that itself needs input.
         val chosen = cost.options[response.optionIndex]
+        // A {0} leg (a FreeKeywordCosts waiver: "Pay {0}") has nothing to pay and nothing left to
+        // confirm — picking it is paying it.
+        if (com.wingedsheep.engine.mechanics.cost.isFreeManaPayment(chosen)) return paid(state, emptyList(), continuation, checkForMore)
         val result = paymentService.pay(state, continuation.payerId, chosen, continuation.sourceId, contextOf(continuation))
         return when (result) {
             is PaymentResult.Pending -> ExecutionResult.propagatePause(result.state, result.events)
@@ -375,5 +378,6 @@ class CostPaymentContinuationResumer(
             namedTargets = continuation.namedTargets,
             storedCollections = continuation.storedCollections,
             effectContext = continuation.effectContext,
+            consequence = continuation.consequence,
         )
 }

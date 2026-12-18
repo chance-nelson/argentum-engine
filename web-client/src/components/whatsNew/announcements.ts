@@ -30,6 +30,126 @@ export interface Announcement {
 
 export const ANNOUNCEMENTS: readonly Announcement[] = [
   {
+    id: 'set-fut',
+    date: '2026-12-16',
+    kind: 'set',
+    setCode: 'FUT',
+    title: 'Future Sight is complete',
+    body:
+      "Future Sight is complete and draftable, with a keyword on nearly every card: shadow attackers slip past blockers, hellbent rewards an empty hand, delve and convoke make big spells cheap, its futureshifted cards preview mechanics from sets yet to come, and six new Slivers join the hive.",
+    tryIf: 'a different keyword on every card and racing with shadow creatures',
+  },
+  {
+    id: 'set-plc',
+    date: '2026-12-15',
+    kind: 'set',
+    setCode: 'PLC',
+    title: 'Planar Chaos is complete',
+    body:
+      "Dominaria through a warped mirror, now draftable: colour-shifted classics like Damnation and Sunlance turn up in new colours, vanishing creatures hit hard before they fade, suspend spells arrive turns later for free, and a Sliver for every enemy pair rewards a hive of your own.",
+    tryIf: 'old cards in new colours and planning a few turns ahead',
+  },
+  {
+    id: 'set-10e',
+    date: '2026-12-11',
+    kind: 'set',
+    setCode: '10E',
+    title: 'Tenth Edition is complete',
+    body:
+      "The last of the classic core sets, now draftable: a clean, creature-driven format where Pacifism, Terror and Incinerate keep boards honest, fliers race over stalled ground, and green ramps into Enormous Baloth. Each colour pair drafts its own deck, from white-blue Skyhunters to black-green Gravedigger value.",
+    tryIf: 'classic core-set Limited with clean colour-pair decks',
+  },
+  {
+    id: 'set-mor',
+    date: '2026-12-11',
+    kind: 'set',
+    setCode: 'MOR',
+    title: 'Morningtide is complete',
+    body:
+      "Lorwyn's tribes pick up their classes: kinship rewards a deck full of one creature type at every upkeep, prowl lets Rogues cast spells cheap after they connect, reinforce turns spare creatures in hand into +1/+1 counters, and the Bannerets make a tribe's spells cost less. Kithkin Soldiers, Faerie Rogues, Treefolk Shamans and Warriors each draft as their own deck.",
+    tryIf: 'tribal decks and building around one creature type',
+  },
+  {
+    id: 'set-shm',
+    date: '2026-12-10',
+    kind: 'set',
+    setCode: 'SHM',
+    title: 'Shadowmoor is complete',
+    body:
+      "Lorwyn's dark mirror: allied-colour hybrid cards fit either half of a pair, -1/-1 counters run the board as wither creatures maim blockers and persist creatures come back for a second life, and the untap symbol rewards creatures that sit tapped. Lieges, Cohorts and the Witch signposts reward a deck that commits to one allied pair.",
+    tryIf: 'two-colour decks, sticky creatures and fighting over -1/-1 counters',
+  },
+  {
+    id: 'set-eve',
+    date: '2026-12-09',
+    kind: 'set',
+    setCode: 'EVE',
+    title: 'Eventide is complete',
+    body:
+      "The other half of Shadowmoor's twilight: every gold card is an enemy-colour hybrid you can cast with either colour. Hatchlings shed their -1/-1 counters as you cast spells of their colours, Mimics grow when a spell is both of theirs, Hedge-Mages reward a deck split evenly between two basics, chroma counts the coloured pips you've stacked up, and retrace turns spare lands into spells.",
+    tryIf: 'two-colour decks that commit hard, and cards that count your mana symbols',
+  },
+  {
+    id: 'set-ala',
+    date: '2026-12-09',
+    kind: 'set',
+    setCode: 'ALA',
+    title: 'Shards of Alara is complete',
+    body:
+      "Five shards of a broken plane, each built on three allied colours: Bant swings with one exalted attacker, Esper fills the air with artifact creatures, Grixis brings its dead back with unearth, Jund feeds tokens to devour creatures, and Naya stomps in with creatures of power 5 or more. Pick a shard, grab the tri-lands and Panoramas to fix it, and fight over Ajani Vengeant, Sarkhan Vol and the Ultimatums.",
+    tryIf: 'three-colour decks, gold cards and a clear plan for every shard',
+  },
+  {
+    id: 'set-con',
+    date: '2026-12-08',
+    kind: 'set',
+    setCode: 'CON',
+    title: 'Conflux is complete',
+    body:
+      "The shards of Alara start to merge: domain cards grow with every basic land type you control, five-colour bombs like Progenitus and Maelstrom Archangel tempt you to splash everything, and the gold cards pull each shard toward its neighbours. Bant swings with one exalted attacker, Esper fills the air with artifacts, Grixis and Jund grind with removal and devour, and the best decks are the ones that fix their mana.",
+    tryIf: 'splashing every colour, mana fixing and domain',
+  },
+  {
+    id: 'set-arb',
+    date: '2026-12-08',
+    kind: 'set',
+    setCode: 'ARB',
+    title: 'Alara Reborn is complete',
+    body:
+      "The set where every card is gold: the five shards of Alara crash back together, and every pick is a pair or a whole shard. Cascade casts a second spell for free, Bant swings with one exalted attacker, Jund devours its own tokens, Grixis buries the board in removal and Naya smashes in with giants. Drafts and sealed pools are three-colour decks that trade two-for-ones all game.",
+    tryIf: 'three-colour decks, gold cards and free spells from cascade',
+  },
+  {
+    id: 'set-m10',
+    date: '2026-12-07',
+    kind: 'set',
+    setCode: 'M10',
+    title: 'Magic 2010 is complete',
+    body:
+      "The core set that rewrote the rules: Baneslayer Angel, Lightning Bolt, Doom Blade and Fireball sit beside five planeswalkers, Dragons and Demons, and lifelink and deathtouch matter in every combat. Drafts are clean colour-pair decks: fliers in white-blue, ramp into big green creatures, burn-backed aggro in black-red, so it plays cleanly and teaches well.",
+    tryIf: 'classic core-set drafting with clean colour-pair decks',
+  },
+  {
+    id: 'set-zen',
+    date: '2026-12-07',
+    kind: 'set',
+    setCode: 'ZEN',
+    title: 'Zendikar is complete',
+    body:
+      "Adventure on a world where the land itself fights back: landfall creatures that hit harder with every land drop, kicker spells that pay off later in the game, Allies that grow as the party gathers, quests that fill up with counters, and Traps you can spring for a fraction of their cost when an opponent oversteps. Games are fast and aggressive, decided by who hits their land drops.",
+    tryIf: 'fast landfall aggro, kicker spells and cheap tricks that punish your opponent',
+  },
+  {
+    id: 'set-wwk',
+    date: '2026-12-06',
+    kind: 'set',
+    setCode: 'WWK',
+    title: 'Worldwake is complete',
+    body:
+      "Zendikar's adventure continues: every land drop still matters, with landfall creatures, multikicker spells that scale with your mana, Allies that grow as the party gathers, and manlands like Celestial Colonnade and Raging Ravine that turn into creatures. Decks are fast and aggressive, racing on the back of a steady stream of lands.",
+    tryIf: 'aggressive land-drop synergies and spells that scale with your mana',
+  },
+  {
     id: 'set-roe',
     date: '2026-12-05',
     kind: 'set',

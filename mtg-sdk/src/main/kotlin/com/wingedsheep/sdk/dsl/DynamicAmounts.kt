@@ -1,6 +1,8 @@
 package com.wingedsheep.sdk.dsl
 
 import com.wingedsheep.sdk.core.Color
+import com.wingedsheep.sdk.core.ManaType
+import com.wingedsheep.sdk.scripting.costs.CardMeasure
 import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.scripting.values.Aggregation
@@ -20,7 +22,7 @@ import com.wingedsheep.sdk.scripting.values.TurnTracker
 /**
  * Convenience factory for common DynamicAmount expressions.
  *
- * These build on the generic AggregateBattlefield/Count/math primitives
+ * These build on the generic AggregateBattlefield/AggregateZone/math primitives
  * without adding to the sealed hierarchy.
  *
  * Usage:
@@ -99,7 +101,8 @@ object DynamicAmounts {
 
     /** The number of cards [player] has in [zone] matching [filter]. */
     fun count(player: Player, zone: Zone, filter: GameObjectFilter = GameObjectFilter.Any): DynamicAmount =
-        DynamicAmount.Count(player, zone, filter)
+        if (zone == Zone.BATTLEFIELD) DynamicAmount.AggregateBattlefield(player, filter)
+        else DynamicAmount.AggregateZone(player, zone, filter)
 
     // =========================================================================
     // Arithmetic — see DynamicAmountOperators.kt for `+ - * /` and unary minus
@@ -126,7 +129,7 @@ object DynamicAmounts {
     fun min(a: DynamicAmount, b: DynamicAmount): DynamicAmount = DynamicAmount.Min(a, b)
 
     /** [amount], or 0 when it would be negative — for differences that can't go below zero. */
-    fun nonNegative(amount: DynamicAmount): DynamicAmount = DynamicAmount.IfPositive(amount)
+    fun nonNegative(amount: DynamicAmount): DynamicAmount = max(fixed(0), amount)
 
     /** [base] raised to the [exponent] ("2^X" — Mathemagics). */
     fun pow(base: Int, exponent: DynamicAmount): DynamicAmount = DynamicAmount.Power(base, exponent)
@@ -137,9 +140,6 @@ object DynamicAmounts {
 
     /** [player]'s life total. */
     fun lifeTotal(player: Player): DynamicAmount = DynamicAmount.LifeTotal(player)
-
-    /** Your life total. */
-    fun yourLifeTotal(): DynamicAmount = DynamicAmount.YourLifeTotal
 
     /** The number of players in [scope] ("the number of opponents you have"). */
     fun playerCount(scope: Player = Player.EachOpponent): DynamicAmount = DynamicAmount.PlayerCount(scope)
@@ -178,7 +178,12 @@ object DynamicAmounts {
     fun snowManaSpent(): DynamicAmount = DynamicAmount.SnowManaSpent
 
     /** The amount of unspent mana in [player]'s pool — only mana of [color] when one is given. */
-    fun unspentMana(player: Player, color: Color? = null): DynamicAmount = DynamicAmount.UnspentMana(player, color)
+    fun unspentMana(player: Player, color: Color? = null): DynamicAmount =
+        DynamicAmount.UnspentMana(player, color?.let { ManaType.of(it) })
+
+    /** The amount of unspent mana of [type] in [player]'s pool — [ManaType.COLORLESS] included. */
+    fun unspentMana(player: Player, type: ManaType): DynamicAmount =
+        DynamicAmount.UnspentMana(player, type)
 
     /** The greatest number of creatures [player] controls that share a creature type. */
     fun largestSharedCreatureTypeCount(player: Player = Player.You): DynamicAmount =
@@ -333,6 +338,19 @@ object DynamicAmounts {
 
         fun sumManaValue(): DynamicAmount = aggregate(Aggregation.SUM, CardNumericProperty.MANA_VALUE)
 
+        /**
+         * The number of mana symbols of [colors] in the mana costs of the matched permanents —
+         * chroma over permanents: "the number of green mana symbols in the mana costs of
+         * permanents you control" (Primalcrux). Hybrid and Phyrexian pips count for their
+         * colour(s); generic and `{X}` don't; a face-down permanent counts 0. Not devotion: no
+         * devotion bonus applies — that is [DynamicAmount.DevotionTo].
+         */
+        fun sumManaSymbols(vararg colors: Color): DynamicAmount =
+            DynamicAmount.AggregateBattlefield(
+                player, filter, Aggregation.SUM, excludeSelf = excludeSelf,
+                measure = CardMeasure.ColoredManaSymbols(colors.toList()),
+            )
+
         /** The number of colors among the matched permanents. */
         fun distinctColors(): DynamicAmount = aggregate(Aggregation.DISTINCT_COLORS)
 
@@ -387,7 +405,7 @@ object DynamicAmounts {
 
     class ZoneQuery(private val player: Player, private val zone: Zone, private val filter: GameObjectFilter) {
         fun count(): DynamicAmount =
-            DynamicAmount.AggregateZone(player, zone, filter)
+            DynamicAmounts.count(player, zone, filter)
 
         fun maxManaValue(): DynamicAmount =
             DynamicAmount.AggregateZone(player, zone, filter, Aggregation.MAX, CardNumericProperty.MANA_VALUE)
@@ -412,6 +430,18 @@ object DynamicAmounts {
         /** The total toughness of the matched cards — the [sumPower] counterpart. */
         fun sumToughness(): DynamicAmount =
             DynamicAmount.AggregateZone(player, zone, filter, Aggregation.SUM, CardNumericProperty.TOUGHNESS)
+
+        /**
+         * The number of mana symbols of [colors] in the mana costs of the matched cards — chroma
+         * over a zone: "the number of black mana symbols in the mana costs of cards in your
+         * graveyard" (Umbra Stalker). Hybrid and Phyrexian pips count for their colour(s); generic
+         * and `{X}` don't. Permanents you control are [DynamicAmount.DevotionTo] instead.
+         */
+        fun sumManaSymbols(vararg colors: Color): DynamicAmount =
+            DynamicAmount.AggregateZone(
+                player, zone, filter, Aggregation.SUM,
+                measure = CardMeasure.ColoredManaSymbols(colors.toList()),
+            )
 
         /** The number of card types among the matched cards ("card types among cards in your graveyard"). */
         fun distinctTypes(): DynamicAmount =
@@ -714,19 +744,36 @@ object DynamicAmounts {
         DynamicAmount.DistinctNamesInCollections(collections.toList())
 
     /**
+     * How many times [player] (default: the iterated player inside a per-player loop) is recorded in
+     * a tally kept by `storePlayer(times = …)` — "for each 1 life they paid this way". See
+     * [DynamicAmount.TallyInCollection].
+     */
+    fun tallyIn(tally: CollectionSlot, player: Player = Player.You): DynamicAmount =
+        DynamicAmount.TallyInCollection(tally.key, player)
+
+    /**
      * Total mana value of every card in a named pipeline collection (e.g. the cards just milled
      * into a "milled" collection). Reads each card by entity id, so it stays correct after the
-     * collection has moved zones. See [DynamicAmount.ManaValueSumOfCollection].
+     * collection has moved zones. See [DynamicAmount.SumOfCollection].
      */
     fun manaValueSumOf(collectionName: String): DynamicAmount =
-        DynamicAmount.ManaValueSumOfCollection(collectionName)
+        DynamicAmount.SumOfCollection(collectionName)
+
+    /**
+     * The number of mana symbols of [colors] in the mana costs of every card in a named pipeline
+     * collection — chroma over a chosen or revealed pile: "for each blue mana symbol in the mana
+     * costs of the revealed cards" (Sanity Grinding). Hybrid and Phyrexian pips count for their
+     * colour(s); generic and `{X}` don't. See [DynamicAmount.SumOfCollection].
+     */
+    fun manaSymbolsIn(collectionName: String, vararg colors: Color): DynamicAmount =
+        DynamicAmount.SumOfCollection(collectionName, CardMeasure.ColoredManaSymbols(colors.toList()))
 
     // =========================================================================
     // Graveyard counting
     // =========================================================================
 
     fun cardsInYourGraveyard(player: Player = Player.You): DynamicAmount =
-        DynamicAmount.Count(player, Zone.GRAVEYARD)
+        count(player, Zone.GRAVEYARD)
 
     /**
      * Creature cards in [player]'s graveyard. Defaults to [Player.You] ("creature cards in your
@@ -734,7 +781,7 @@ object DynamicAmounts {
      * Scavenger's entry counter count.
      */
     fun creatureCardsInYourGraveyard(player: Player = Player.You): DynamicAmount =
-        DynamicAmount.Count(player, Zone.GRAVEYARD, GameObjectFilter.Creature)
+        count(player, Zone.GRAVEYARD, GameObjectFilter.Creature)
 
     // =========================================================================
     // Hand counting
@@ -742,7 +789,7 @@ object DynamicAmounts {
 
     /** The number of cards in your hand (e.g. Stingerback Terror's "-1/-1 for each card in your hand"). */
     fun cardsInYourHand(): DynamicAmount =
-        DynamicAmount.Count(Player.You, Zone.HAND)
+        count(Player.You, Zone.HAND)
 
     // =========================================================================
     // Opponent-relative counting
@@ -767,10 +814,10 @@ object DynamicAmounts {
         battlefield(Player.TargetOpponent, GameObjectFilter.Creature.tapped()).count()
 
     fun handSizeDifferenceFromTargetOpponent(): DynamicAmount =
-        DynamicAmount.IfPositive(
+        nonNegative(
             DynamicAmount.Subtract(
-                DynamicAmount.Count(Player.TargetOpponent, Zone.HAND),
-                DynamicAmount.Count(Player.You, Zone.HAND)
+                count(Player.TargetOpponent, Zone.HAND),
+                count(Player.You, Zone.HAND)
             )
         )
 
@@ -871,7 +918,9 @@ object DynamicAmounts {
      * "That many" read off the damage itself rather than off what was prevented — the amount that
      * reached a prevention effect, readable inside its `onPrevented` rider. Damage that can't be
      * prevented still counts in full (Gloom Surgeon: "prevent that damage and exile that many cards
-     * from the top of your library"); [preventedDamage] would read 0 there.
+     * from the top of your library"); [preventedDamage] would read 0 there. Also "that many" inside a
+     * [com.wingedsheep.sdk.scripting.ReplaceDamageWith] — the damage replaced instead of dealt
+     * (Dralnu, Lich Lord's "sacrifice that many permanents instead").
      */
     fun wouldBeDamage(): DynamicAmount =
         DynamicAmount.ContextProperty(ContextPropertyKey.WOULD_BE_DAMAGE_AMOUNT)
@@ -957,7 +1006,11 @@ object DynamicAmounts {
     fun untappedLandsAtTurnStart(player: Player = Player.You): DynamicAmount =
         DynamicAmount.TurnTracking(player, TurnTracker.UNTAPPED_LANDS_AT_TURN_START)
 
-    /** The damage [player] has been dealt this turn. */
+    /**
+     * The damage [player] has been dealt this turn, from any source. Over `Player.EachOpponent` it is
+     * "the damage dealt to your opponents this turn" (Notorious Throng), counting opponents who have
+     * since lost the game.
+     */
     fun damageReceivedThisTurn(player: Player = Player.You): DynamicAmount =
         DynamicAmount.TurnTracking(player, TurnTracker.DAMAGE_RECEIVED)
 
@@ -1542,6 +1595,10 @@ object DynamicAmounts {
 
     /** The total mana value of the cards in [collection]. */
     fun manaValueSumOf(collection: CollectionSlot): DynamicAmount = manaValueSumOf(collection.key)
+
+    /** The number of mana symbols of [colors] in the mana costs of the cards in [collection] (typed form). */
+    fun manaSymbolsIn(collection: CollectionSlot, vararg colors: Color): DynamicAmount =
+        manaSymbolsIn(collection.key, *colors)
 
     /** The mana value of the (first) card in [collection]. */
     fun manaValueOf(collection: CollectionSlot): DynamicAmount = DynamicAmount.StoredCardManaValue(collection.key)

@@ -16,10 +16,10 @@ import com.wingedsheep.engine.state.LifePaymentPurpose
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.ControllerComponent
 import com.wingedsheep.sdk.model.EntityId
-import com.wingedsheep.sdk.core.Keyword
-import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.scripting.CompelledAction
 import com.wingedsheep.sdk.scripting.effects.CompositeEffect
+import com.wingedsheep.sdk.scripting.effects.Effect
+import com.wingedsheep.sdk.scripting.effects.IterationSpace
 import com.wingedsheep.sdk.scripting.effects.MoveCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.MoveType
 import com.wingedsheep.sdk.scripting.effects.Chooser
@@ -28,6 +28,7 @@ import com.wingedsheep.sdk.scripting.effects.SelectFromCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.SelectionMode
 import com.wingedsheep.sdk.scripting.effects.SelectionRestriction
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
+import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlin.reflect.KClass
 
 /**
@@ -52,6 +53,21 @@ class SelectFromCollectionExecutor(
     private val faceCastable: (state: GameState, casterId: EntityId, cardId: EntityId, face: Int) -> Boolean,
 ) : EffectExecutor<SelectFromCollectionEffect> {
     private val amountEvaluator = predicateEvaluator.amounts
+
+    /** Only the current player loop's collected battlefield picks are public. Never expose hand choices. */
+    private fun previousPicks(state: GameState, effect: SelectFromCollectionEffect): List<EntityId> {
+        if (!effect.useTargetingUI) return emptyList()
+        val loop = state.continuationStack.lastOrNull { it is ForEachContinuation } as? ForEachContinuation
+            ?: return emptyList()
+        if (loop.effect.space !is IterationSpace.Players) return emptyList()
+        val body = loop.effect.body
+        if (body != effect && (body !is CompositeEffect || effect !in body.effects)) return emptyList()
+        val aggregate = loop.effect.collectCollections[effect.storeSelected] ?: return emptyList()
+        val picks = loop.effectContext.pipeline.storedCollections[aggregate].orEmpty()
+        if (picks.isEmpty()) return emptyList()
+        val battlefield = state.getBattlefield()
+        return picks.filter { it in battlefield }
+    }
 
     override val effectType: KClass<SelectFromCollectionEffect> = SelectFromCollectionEffect::class
 
@@ -79,18 +95,34 @@ class SelectFromCollectionExecutor(
         }
         if (!owners.all { CompelledActionImmunity.appliesTo(state, it, cause, CompelledAction.DISCARD, predicateEvaluator) }) return false
         if (!cards.all { cardId -> owners.any { cardId in state.getHand(it) } }) return false
-        val program = state.peekContinuation() as? EffectProgram ?: return false
-        val steps = program.cursor.steps.filterIsInstance<CursorStep.Child>()
-        if (steps.size != program.cursor.steps.size || steps.isEmpty()) return false
-        var composite = program.root as? CompositeEffect ?: return false
-        for (step in steps.dropLast(1)) {
-            composite = composite.effects.getOrNull(step.index) as? CompositeEffect ?: return false
+        val frames = state.continuationStack
+        val program = frames.lastOrNull() as? EffectProgram ?: return false
+        val tail = program.followingSteps(effect) ?: return false
+        if (tail.isNotEmpty()) return tail.any { it.discards(effect.storeSelected) }
+        if (program.cursor.steps.size != 1) return false
+
+        // A player loop can collect private picks and discard them together. Follow the
+        // explicit export only when this pick ends the body and the next step discards it.
+        val loop = frames.getOrNull(frames.lastIndex - 1) as? ForEachContinuation ?: return false
+        if (loop.effect.space !is IterationSpace.Players || loop.effect.body != program.root) return false
+        val combined = loop.effect.collectCollections[effect.storeSelected] ?: return false
+        val outer = frames.getOrNull(frames.lastIndex - 2) as? EffectProgram ?: return false
+        return outer.followingSteps(loop.effect)?.firstOrNull()?.discards(combined) == true
+    }
+
+    private fun Effect.discards(slot: String) =
+        this is MoveCollectionEffect && from == slot && moveType == MoveType.Discard
+
+    /** Siblings after the current instruction, or null if the cursor doesn't point at [current]. */
+    private fun EffectProgram.followingSteps(current: Effect): List<Effect>? {
+        var node = root
+        for ((depth, step) in cursor.steps.withIndex()) {
+            if (step !is CursorStep.Child || node !is CompositeEffect) return null
+            val siblings = node.effects
+            node = siblings.getOrNull(step.index) ?: return null
+            if (depth == cursor.steps.lastIndex && node == current) return siblings.drop(step.index + 1)
         }
-        val index = steps.last().index
-        if (composite.effects.getOrNull(index) != effect) return false
-        return composite.effects.drop(index + 1).any {
-            it is MoveCollectionEffect && it.from == effect.storeSelected && it.moveType == MoveType.Discard
-        }
+        return null
     }
 
     override fun execute(
@@ -205,33 +237,20 @@ class SelectFromCollectionExecutor(
             )
         }
 
-        // Apply filter to narrow selectable cards (e.g., "creature card" for Animal Magnetism)
-        var eligibleCards = if (effect.filter != GameObjectFilter.Any) {
+        // A type chosen during resolution is an additional condition on the whole filter,
+        // including a union. Use the same projected subtype rules as a literal type.
+        val chosenType = context.chosenCreatureType
+        val filter = if (effect.matchChosenCreatureType && chosenType != null) {
+            effect.filter.withSubtype(chosenType)
+        } else effect.filter
+        var eligibleCards = if (filter == GameObjectFilter.Any) {
+            characteristicEligible
+        } else {
             val predicateContext = PredicateContext.fromEffectContext(context)
             characteristicEligible.filter { cardId ->
-                val filter = if (cardId in unknown) com.wingedsheep.engine.handlers.effects.EffectDiscardDestinations
-                    .filterForUndefinedCharacteristics(effect.filter) ?: return@filter false else effect.filter
-                predicateEvaluator.matches(state, state.projectedState, cardId, filter, predicateContext)
-            }
-        } else {
-            characteristicEligible
-        }
-
-        // Additionally filter by chosen creature type if requested.
-        // Cards with the Changeling keyword (Rule 702.73) have every creature type and
-        // therefore match regardless of the chosen type — even outside the battlefield.
-        if (effect.matchChosenCreatureType) {
-            val chosenType = context.chosenCreatureType
-            if (chosenType != null) {
-                eligibleCards = eligibleCards.filter { cardId ->
-                    val cardComponent = state.getEntity(cardId)?.get<CardComponent>() ?: return@filter false
-                    Keyword.CHANGELING in cardComponent.baseKeywords ||
-                        cardComponent.typeLine.hasSubtype(Subtype(chosenType)) ||
-                        // Cross-zone "is the chosen type" grants (Conspiracy / Leyline of
-                        // Transformation) make non-battlefield creature cards count as the type.
-                        state.projectedState.crossZoneGrantedSubtypes(state, cardId)
-                            .any { it.equals(chosenType, ignoreCase = true) }
-                }
+                val applicable = if (cardId in unknown) com.wingedsheep.engine.handlers.effects.EffectDiscardDestinations
+                    .filterForUndefinedCharacteristics(filter) ?: return@filter false else filter
+                predicateEvaluator.matches(state, state.projectedState, cardId, applicable, predicateContext)
             }
         }
 
@@ -280,15 +299,17 @@ class SelectFromCollectionExecutor(
         // Restrictions can tighten the maximum number of selectable cards (e.g.,
         // OnePerCardType caps the max at the most cards that can each claim a distinct type).
         // They are also propagated into the continuation for response-time normalization.
-        val restrictionCeiling = restrictionCeiling(effect.restrictions, state, context, eligibleCards, controllerPermanentColors)
+        val limits = selectionLimits(effect.restrictions, state, context, eligibleCards, controllerPermanentColors)
 
         // Which cards are eligible is hidden when the pool was built from hidden cards, or when
         // this step reads the characteristics of a card some player can't see. Either way, how
         // many are eligible must not decide whether the chooser is asked.
-        val readsCards = effect.filter != GameObjectFilter.Any || effect.matchChosenCreatureType ||
-            readsCharacteristics || controllerPermanentColors != null
+        val readsCards = filter != GameObjectFilter.Any || readsCharacteristics
         val hiddenDeciders = if (readsCards) {
-            (poolDeciders + HiddenPools.hiddenOwners(state, cards, visibility, context.pipeline.storedCollections)).distinct()
+            // Cards with undefined characteristics were already excluded from these checks.
+            // Their hidden identity cannot affect the restriction ceiling.
+            val owners = HiddenPools.hiddenOwners(state, characteristicEligible, visibility, context.pipeline.storedCollections)
+            (poolDeciders + owners).distinct()
         } else {
             poolDeciders
         }
@@ -301,46 +322,52 @@ class SelectFromCollectionExecutor(
             collections += LibrarySearchControl.narrowPool(prior, effect.from, cards, selected)
             return EffectResult.success(stateAfter).copy(updatedCollections = collections)
         }
-        // Nothing the chooser could pick, asked anyway: the empty selection is the only answer, so
-        // the decision is forced and auto-answers. A look ([SelectFromCollectionEffect.showAllCards])
-        // keeps showing the cards, as it always has.
-        fun askWithNothingEligible(): EffectResult =
-            if (effect.showAllCards && cards.isNotEmpty()) {
-                createDecision(state, context, effect, emptyList(), 0, 0, decidingPlayerId, allCards = cards, nonSelectableCards = cards, controllerPermanentColors = controllerPermanentColors, hiddenDeciders = hiddenDeciders)
-            } else {
-                createDecision(state, context, effect, emptyList(), 0, 0, decidingPlayerId, allCards = cards, hiddenDeciders = hiddenDeciders)
-            }
+
+        // A positive request capped at zero by hidden cards
+        // (e.g. distinct names in a library search) must still ask, just like a nonempty pool.
+        fun noPicks(requested: Int): EffectResult {
+            // Optional looks display the pool even when nothing can be picked. Exact choices
+            // only show ineligible cards alongside a decision that would otherwise be needed.
+            val look = effect.showAllCards && effect.selection !is SelectionMode.ChooseExactly
+            val mustAsk = look || (requested > 0 && limits.payment > 0 && eligibilityHidden)
+            if (!mustAsk) return selectedWithoutAsking(emptyList())
+            return createDecision(
+                state, context, effect, emptyList(), 0, 0, decidingPlayerId,
+                allCards = cards, nonSelectableCards = if (effect.showAllCards) cards else emptyList(),
+                controllerPermanentColors = controllerPermanentColors, hiddenDeciders = hiddenDeciders
+            )
+        }
+
+        fun requestedCount(amount: DynamicAmount): Int =
+            amountEvaluator.evaluate(state, amount, context).coerceAtLeast(0)
+
+        fun availableCount(requested: Int): Int =
+            minOf(requested, limits.payment, minOf(limits.cards, eligibleCards.size)).coerceAtLeast(0)
 
         return when (val selection = effect.selection) {
             is SelectionMode.ChooseSpell -> error("Spell selection is handled before card filtering")
-            // Auto-select all eligible: no decision is ever asked, so none can leak.
             is SelectionMode.All -> selectedWithoutAsking(eligibleCards)
 
             is SelectionMode.ChooseExactly -> {
-                val requested = amountEvaluator.evaluate(state, selection.count, context)
-                val count = minOf(requested, restrictionCeiling)
-                if (count == 0 || (eligibleCards.isEmpty() && !eligibilityHidden)) {
-                    // Zero requested, or visibly nothing eligible — auto-select nothing
-                    return selectedWithoutAsking(emptyList())
-                }
-                if (eligibleCards.isEmpty()) return askWithNothingEligible()
-                if (count >= eligibleCards.size && effect.restrictions.isEmpty() && !effect.alwaysPrompt && !eligibilityHidden) {
+                val requested = requestedCount(selection.count)
+                val count = availableCount(requested)
+                if (count == 0) return noPicks(requested)
+                if (count == eligibleCards.size && effect.restrictions.isEmpty() && !effect.alwaysPrompt && !eligibilityHidden) {
                     // Must select all eligible, and everyone can see so — no choice needed. Over
                     // hidden cards it is asked: selecting every option is then the only answer,
                     // which auto-answers as forced.
                     selectedWithoutAsking(eligibleCards)
                 } else {
-                    val clamped = minOf(count, eligibleCards.size)
                     val nonSelectable = if (effect.showAllCards) cards.filter { it !in eligibleCards } else emptyList()
-                    val conditionalMinimums = conditionalMinimumsFor(state, context, effect.from, effect.restrictions, eligibleCards, clamped)
-                    val minSelections = conditionalMinimums.minOfOrNull { it.minimumSelections } ?: clamped
+                    val conditionalMinimums = conditionalMinimumsFor(state, context, effect.from, effect.restrictions, eligibleCards, count)
+                    val minSelections = conditionalMinimums.minOfOrNull { it.minimumSelections } ?: count
                     createDecision(
                         state,
                         context,
                         effect,
                         eligibleCards,
                         minSelections,
-                        clamped,
+                        count,
                         decidingPlayerId,
                         allCards = cards,
                         nonSelectableCards = nonSelectable,
@@ -351,47 +378,23 @@ class SelectFromCollectionExecutor(
                 }
             }
 
-            is SelectionMode.ChooseUpTo -> {
-                val requested = amountEvaluator.evaluate(state, selection.count, context)
-                val count = minOf(requested, restrictionCeiling)
-                if (count <= 0 && !effect.showAllCards) {
-                    // "Up to zero" is no choice at all — a dynamic count that came out 0 (Hurkyl,
-                    // Master Wizard's per-type pick for a type you didn't cast) selects nothing.
-                    return selectedWithoutAsking(emptyList())
-                }
-                if (eligibleCards.isEmpty()) {
-                    // Show all cards even though none are selectable (e.g., "look at top 3, you may
-                    // reveal a creature or land"); over a hidden pool, ask with nothing to pick.
-                    if ((effect.showAllCards && cards.isNotEmpty()) || eligibilityHidden) return askWithNothingEligible()
-                    return selectedWithoutAsking(emptyList())
-                }
+            is SelectionMode.ChooseUpTo, SelectionMode.ChooseAnyNumber -> {
+                val requested = if (selection is SelectionMode.ChooseUpTo) requestedCount(selection.count) else Int.MAX_VALUE
+                val count = availableCount(requested)
+                if (count == 0) return noPicks(requested)
                 val nonSelectable = if (effect.showAllCards) cards.filter { it !in eligibleCards } else emptyList()
-                createDecision(state, context, effect, eligibleCards, 0, minOf(count, eligibleCards.size), decidingPlayerId, allCards = cards, nonSelectableCards = nonSelectable, controllerPermanentColors = controllerPermanentColors, hiddenDeciders = hiddenDeciders)
+                createDecision(
+                    state, context, effect, eligibleCards, 0, count, decidingPlayerId,
+                    allCards = cards, nonSelectableCards = nonSelectable,
+                    controllerPermanentColors = controllerPermanentColors, hiddenDeciders = hiddenDeciders
+                )
             }
 
             is SelectionMode.Random -> {
-                // No player decision — engine randomly picks N cards
-                val count = minOf(amountEvaluator.evaluate(state, selection.count, context), restrictionCeiling)
+                val count = availableCount(requestedCount(selection.count))
+                // Preserve the seeded shuffle even at zero for existing game replays.
                 val (shuffledEligible, stateAfterShuffle) = state.nextRandom { shuffle(eligibleCards) }
                 selectedWithoutAsking(shuffledEligible.take(count), stateAfterShuffle)
-            }
-
-            is SelectionMode.ChooseAnyNumber -> {
-                // Player picks 0 to all eligible cards
-                if (eligibleCards.isEmpty()) {
-                    // Show all cards even though none are selectable (caster still sees the
-                    // reveal); over a hidden pool, ask with nothing to pick.
-                    if ((effect.showAllCards && cards.isNotEmpty()) || eligibilityHidden) return askWithNothingEligible()
-                    return selectedWithoutAsking(emptyList())
-                }
-                val maxSelectable = minOf(eligibleCards.size, restrictionCeiling)
-                if (maxSelectable <= 0 && !effect.showAllCards) {
-                    // A restriction ceiling of zero (e.g. MaxAffordablePayment with no mana
-                    // available) makes the choice vacuous — skip the prompt, select nothing.
-                    return selectedWithoutAsking(emptyList())
-                }
-                val nonSelectable = if (effect.showAllCards) cards.filter { it !in eligibleCards } else emptyList()
-                createDecision(state, context, effect, eligibleCards, 0, maxSelectable, decidingPlayerId, allCards = cards, nonSelectableCards = nonSelectable, controllerPermanentColors = controllerPermanentColors, hiddenDeciders = hiddenDeciders)
             }
         }
     }
@@ -443,15 +446,18 @@ class SelectFromCollectionExecutor(
         )
     }
 
-    private fun restrictionCeiling(
+    // Payment depends on public resources. Only the card limit can reveal hidden information.
+    private data class SelectionLimits(val payment: Int = Int.MAX_VALUE, val cards: Int = Int.MAX_VALUE)
+
+    private fun selectionLimits(
         restrictions: List<SelectionRestriction>,
         state: GameState,
         context: EffectContext,
         eligibleCards: List<EntityId>,
         controllerPermanentColors: Set<com.wingedsheep.sdk.core.Color>? = null
-    ): Int {
-        if (restrictions.isEmpty()) return Int.MAX_VALUE
-        var ceiling = Int.MAX_VALUE
+    ): SelectionLimits {
+        var payment = Int.MAX_VALUE
+        var cards = Int.MAX_VALUE
         for (restriction in restrictions) {
             val limit = when (restriction) {
                 is SelectionRestriction.OnePerCardType ->
@@ -559,9 +565,10 @@ class SelectFromCollectionExecutor(
                     minOf(manaCap, lifeCap)
                 }
             }
-            if (limit < ceiling) ceiling = limit
+            if (restriction is SelectionRestriction.MaxAffordablePayment) payment = minOf(payment, limit)
+            else cards = minOf(cards, limit)
         }
-        return ceiling
+        return SelectionLimits(payment, cards)
     }
 
     private fun spellFaces(
@@ -596,7 +603,13 @@ class SelectFromCollectionExecutor(
                         oracleText = face.oracleText, baseKeywords = face.keywords, colors = face.manaCost.colors
                     ))
                 }
-            }.filter { (_, face) -> !face.typeLine.isLand }.filter { (_, face) ->
+            }.filter { (index, face) ->
+                // Nor is an aftermath half anywhere but in a graveyard (CR 702.127a).
+                !face.typeLine.isLand && com.wingedsheep.engine.mechanics.AftermathCasts.zoneFailure(
+                    state, definition,
+                    com.wingedsheep.engine.core.CastSpell(context.controllerId, id, faceIndex = index.takeIf { it >= 0 })
+                ) == null
+            }.filter { (_, face) ->
                 val candidateState = if (face === card) state else state.updateEntity(id) { it.with(face) }
                 // The candidate is outside the battlefield; its face overlay changes no projected permanent.
                 predicateEvaluator.matches(candidateState, state.projectedState, id, effect.filter, predicateContext)
@@ -693,6 +706,7 @@ class SelectFromCollectionExecutor(
             selectedLabel = if (controlledSearch) "Exile — you may play it" else effect.selectedLabel,
             remainderLabel = effect.remainderLabel,
             useTargetingUI = effect.useTargetingUI,
+            previouslyChosenPermanents = previousPicks(state, effect),
             nonSelectableOptions = nonSelectableCards,
             onePerCardType = effect.restrictions.any { it is SelectionRestriction.OnePerCardType },
             onePerColor = effect.restrictions.any { it is SelectionRestriction.OnePerColor },
@@ -780,8 +794,8 @@ class SelectFromCollectionExecutor(
     companion object {
         /**
          * "Choose which spell to cast": the option prompt naming each castable face of [cardId]
-         * ([faces], indexed as [SelectFromCollectionContinuation.spellFaces] holds them). Its answer
-         * resumes a [SelectFromCollectionContinuation] whose `selectedSpellCard` is [cardId].
+         * ([faces], indexed as [SelectFromCollectionContinuation.spellFaces] holds them). The
+         * caller supplies the continuation, which reads the answer as an index into [faces].
          */
         fun spellFaceQuestion(
             state: GameState,

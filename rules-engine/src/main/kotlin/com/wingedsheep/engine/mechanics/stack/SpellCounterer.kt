@@ -124,7 +124,8 @@ class SpellCounterer(
         newState = newState.addToZone(destZoneKey, spellId)
         val destinationObject = newState.objectRef(spellId)
         // A card-intrinsic redirect into the library shuffles the card in (Progenitus).
-        val shuffledIn = destZone == Zone.LIBRARY && counterRedirect.shuffleIntoLibrary
+        val shuffledIn = counterRedirect.libraryPlacementFor(destZone) ==
+            com.wingedsheep.engine.handlers.effects.LibraryPlacement.Shuffled
         if (shuffledIn) {
             newState = SpellZoneMoves.shuffleOwnerLibrary(newState, ownerId)
         }
@@ -157,6 +158,8 @@ class SpellCounterer(
             )
         } ?: (newState to emptyList())
         newState = afterRider
+
+        newState = recordCounter(newState, state, spellId, countererId)
 
         return ExecutionResult.success(
             newState,
@@ -316,6 +319,8 @@ class SpellCounterer(
                 .markRevealed(newState, listOf(spellId), newState.turnOrder.toSet())
         }
 
+        newState = recordCounter(newState, state, spellId, countererId)
+
         return ExecutionResult.success(
             newState,
             listOf(
@@ -403,6 +408,8 @@ class SpellCounterer(
                 )
             )
         }
+
+        newState = recordCounter(newState, state, spellId, controllerId)
 
         return ExecutionResult.success(
             newState,
@@ -660,6 +667,85 @@ class SpellCounterer(
         )
     }
 
+    /**
+     * Record a counter (CR 701.6a) on the countered spell's caster: the spell as it existed on the
+     * stack in [before], and [countererId], the controller of the countering spell or ability.
+     * "If a creature spell you cast this turn was countered by a spell or ability an opponent
+     * controlled" (Summoning Trap) reads it. A copy of a spell was never cast, so it isn't recorded;
+     * neither is a counter with no known controller behind it.
+     */
+    private fun recordCounter(
+        state: GameState,
+        before: GameState,
+        spellId: EntityId,
+        countererId: EntityId?
+    ): GameState {
+        if (countererId == null) return state
+        val container = before.getEntity(spellId) ?: return state
+        val spell = container.get<SpellOnStackComponent>() ?: return state
+        if (spell.castFromZone == null) return state
+        val record = com.wingedsheep.engine.state.components.player.SpellCounterRecord(
+            stackSpellSnapshot(before, spellId, container, spell) ?: return state,
+            countererId
+        )
+        return state.updateEntity(spell.casterId) { player ->
+            val existing = player.get<com.wingedsheep.engine.state.components.player.SpellsCounteredThisTurnComponent>()
+                ?: com.wingedsheep.engine.state.components.player.SpellsCounteredThisTurnComponent()
+            player.with(com.wingedsheep.engine.state.components.player.SpellsCounteredThisTurnComponent(existing.counters + record))
+        }
+    }
+
+    /**
+     * The spell's characteristics as it sits on the stack, filter-ready. A spell cast as a
+     * non-permanent secondary face (an Adventure, an Omen, a split half) already carries that
+     * face's characteristics on its card component while on the stack; a face-down spell is a nameless, colourless 2/2
+     * creature (CR 708.2); and an off-battlefield type or colour grant (Encroaching Mycosynth,
+     * Mycosynth Lattice) reaches the spell as it does a cast record.
+     */
+    private fun stackSpellSnapshot(
+        state: GameState,
+        spellId: EntityId,
+        container: ComponentContainer,
+        spell: SpellOnStackComponent
+    ): EntitySnapshot? {
+        val card = container.get<CardComponent>() ?: return null
+        val objectRef = state.objectRef(spellId)
+        if (container.has<com.wingedsheep.engine.state.components.identity.FaceDownComponent>()) {
+            return EntitySnapshot(
+                entityId = spellId,
+                objectRef = objectRef,
+                ownerId = card.ownerId,
+                controllerId = spell.casterId,
+                manaValue = 0,
+                typeLine = com.wingedsheep.sdk.core.TypeLine(cardTypes = setOf(com.wingedsheep.sdk.core.CardType.CREATURE)),
+                colors = emptySet(),
+                power = 2,
+                toughness = 2,
+                wasFaceDown = true,
+            )
+        }
+        val printedType = card.typeLine
+        val granted = state.projectedState.crossZoneGrantedCardTypes(spellId)
+            .mapNotNull { name -> com.wingedsheep.sdk.core.CardType.entries.firstOrNull { it.name == name } }
+        val typeLine = if (granted.isEmpty()) printedType else printedType.copy(cardTypes = printedType.cardTypes + granted)
+        return EntitySnapshot(
+            entityId = spellId,
+            objectRef = objectRef,
+            name = com.wingedsheep.engine.mechanics.ObjectNames.of(container),
+            ownerId = card.ownerId,
+            controllerId = spell.casterId,
+            manaValue = card.manaValue,
+            typeLine = typeLine,
+            subtypes = typeLine.subtypes.map { it.value }.toSet(),
+            supertypes = typeLine.supertypes.map { it.name }.toSet(),
+            colors = state.projectedState.offBattlefieldColors(spellId)
+                ?: card.colors.map { it.name }.toSet(),
+            power = (card.baseStats?.power as? com.wingedsheep.sdk.model.CharacteristicValue.Fixed)?.value,
+            toughness = (card.baseStats?.toughness as? com.wingedsheep.sdk.model.CharacteristicValue.Fixed)?.value,
+            cardDefinitionId = card.cardDefinitionId,
+        )
+    }
+
     /** The first battlefield [ExileCounteredSpellInstead] that applies to [countererId]'s counter: host, its controller, the replacement. */
     private fun findExileInsteadReplacement(
         state: GameState,
@@ -678,8 +764,9 @@ class SpellCounterer(
                 val pattern = effect.appliesTo as? EventPattern.CounterSpellEvent ?: continue
                 val countererMatches = when (pattern.counterer) {
                     Player.You -> countererId == controller
-                    Player.EachOpponent -> countererId != controller
+                    Player.EachOpponent -> state.isOpponentOf(countererId, controller)
                     Player.EachOtherPlayer -> countererId != controller
+                    Player.EachTeammate -> countererId in state.getTeammates(controller)
                     else -> true
                 }
                 if (countererMatches) return Triple(entityId, controller, effect)
@@ -690,7 +777,8 @@ class SpellCounterer(
 
     /**
      * Whether [spellId] can't be countered right now: tagged uncounterable (its printed
-     * `cantBeCountered`, a Cavern-style mana rider), its own `cantBeCounteredIf` holds, or a
+     * `cantBeCountered`, a Cavern-style mana rider), made so while on the stack ("target spell
+     * can't be countered", [SpellOnStackComponent.grantedCantBeCountered]), its own `cantBeCounteredIf` holds, or a
      * permanent or player grant covers it.
      */
     private fun isUncounterable(
@@ -700,6 +788,7 @@ class SpellCounterer(
         counteringSourceId: EntityId?
     ): Boolean =
         container.has<CantBeCounteredComponent>() ||
+            container.get<SpellOnStackComponent>()?.grantedCantBeCountered == true ||
             ownConditionMakesUncounterable(state, spellId, container) ||
             isGrantedCantBeCountered(state, spellId, counteringSourceId)
 

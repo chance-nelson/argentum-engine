@@ -4,6 +4,7 @@ import com.wingedsheep.engine.state.components.battlefield.chosenColors
 import com.wingedsheep.engine.state.components.identity.TextChanges
 import com.wingedsheep.engine.state.components.identity.TextReplacementComponent
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
+import com.wingedsheep.engine.state.ComponentContainer
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.battlefield.AttachmentsComponent
 import com.wingedsheep.engine.state.components.battlefield.CountersComponent
@@ -21,6 +22,7 @@ import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.core.TypeLine
 import com.wingedsheep.sdk.model.CharacteristicValue
 import com.wingedsheep.sdk.model.EntityId
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 import kotlinx.serialization.Serializable
 
 /**
@@ -107,6 +109,13 @@ data class EntitySnapshot(
     override val counters: Map<CounterType, Int> = emptyMap(),
     override val keywords: Set<String> = emptySet(),
     override val lostAllAbilities: Boolean = false,
+    /**
+     * The layer-6 timestamp of the latest effect behind [lostAllAbilities], so a look-back keeps the
+     * abilities the permanent gained after it (CR 603.10a, 613.7). Read [abilitiesStrippedAt].
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val lostAllAbilitiesTimestamp: Long? = null,
     /** Identity of this battlefield visit, retained after the entity changes zones. */
     val battlefieldEntryTimestamp: Long? = null,
     // --- battlefield-exit-only fields (no meaning for a live permanent) ---
@@ -208,6 +217,10 @@ data class EntitySnapshot(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val wasCast: Boolean = false,
+    /** The player who cast it, when [wasCast]; null when it wasn't cast (or the state predates the record). */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val castBy: EntityId? = null,
     /** Whether this permanent was its controller's Ring-bearer at capture. */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
@@ -357,8 +370,8 @@ data class EntitySnapshot(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val wasBlitzed: Boolean = false,
     /**
-     * The turn number in which this permanent entered the battlefield, set only when it still
-     * carried the entered-this-turn marker at capture (null otherwise). Frozen because the marker
+     * The turn number in which this permanent entered the battlefield — from the entered-this-turn
+     * marker or the stamped `EnteredOnTurnComponent` (null when it carried neither). Frozen because the marker
      * is stripped on departure, yet "unless this creature entered this turn" (Moon-Circuit Hacker)
      * resolving after the creature left reads last-known information (CR 608.2h). A turn number
      * rather than a flag so the information can't go stale on a card that sits in a graveyard
@@ -418,7 +431,19 @@ data class EntitySnapshot(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val colors: Set<String>? = null,
+    /**
+     * When this permanent was making cards in graveyards lose all abilities (Yixlid Jailer), the
+     * timestamp of that effect. Frozen because a graveyard card's trigger that looks back at the
+     * departure (CR 603.10a) was already lost when the removal left with its source.
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val removedGraveyardAbilitiesAt: Long? = null,
 ) : EntityView {
+    /** The last-known counterpart of [ProjectedState.abilitiesStrippedAt]. */
+    val abilitiesStrippedAt: Long?
+        get() = if (lostAllAbilities) lostAllAbilitiesTimestamp ?: Long.MAX_VALUE else null
+
     companion object {
         /**
          * Capture the projection-derivable characteristics of [entityId] from [state], including
@@ -441,6 +466,7 @@ data class EntitySnapshot(
                 basePower = projected.getBasePower(entityId),
                 baseToughness = projected.getBaseToughness(entityId),
                 colors = projected.getColors(entityId),
+                removedGraveyardAbilitiesAt = projected.removesGraveyardAbilitiesAt(entityId),
                 subtypes = projected.getSubtypes(entityId),
                 supertypes = projected.getSupertypes(entityId),
                 controllerId = projected.getController(entityId),
@@ -448,8 +474,9 @@ data class EntitySnapshot(
                 counters = countersOf(state, entityId),
                 keywords = projected.getKeywords(entityId),
                 lostAllAbilities = projected.hasLostAllAbilities(entityId),
+                lostAllAbilitiesTimestamp = projected.abilitiesStrippedAt(entityId),
                 wasSuspected = projected.isSuspected(entityId),
-                name = state.getEntity(entityId)?.get<CardComponent>()?.name,
+                name = lastKnownName(state.getEntity(entityId), projected, entityId),
                 numberChoices = numberChoicesOf(state, entityId),
                 textChoices = textChoicesOf(state, entityId),
                 colorChoices = colorChoicesOf(state, entityId),
@@ -523,14 +550,15 @@ fun captureEntitySnapshots(
         entityId = id,
         objectRef = state?.objectRef(id),
         wasFaceDown = state?.getEntity(id)?.has<com.wingedsheep.engine.state.components.identity.FaceDownComponent>() == true,
-        name = state?.getEntity(id)?.get<CardComponent>()?.name,
+        name = lastKnownName(state?.getEntity(id), projected, id),
         manaValue = state?.let { permanentManaValue(it, id) },
         timesMutated = state?.let { timesMutatedOf(it, id) }?.takeIf { it > 0 },
         power = projected.getPower(id),
         toughness = projected.getToughness(id),
         basePower = projected.getBasePower(id),
         baseToughness = projected.getBaseToughness(id),
-        colors = projected.getColors(id),
+        // Any zone: a spell's colors too, for a copy that ceases to exist once it has dealt damage.
+        colors = projected.colorsOf(id),
         subtypes = projected.getSubtypes(id),
         supertypes = projected.getSupertypes(id),
         controllerId = projected.getController(id),
@@ -545,9 +573,20 @@ fun captureEntitySnapshots(
 }
 
 /**
+ * The name to freeze: what the object is called right now ([com.wingedsheep.engine.mechanics.ObjectNames.of]),
+ * empty when it has none (a Room with both doors locked). A face-down permanent keeps its card's own
+ * name here, masked by [EntitySnapshot.wasFaceDown], because its controller may still be shown it.
+ */
+internal fun lastKnownName(container: ComponentContainer?, projected: ProjectedState, id: EntityId): String? {
+    val card = container?.get<CardComponent>() ?: return null
+    if (container.has<com.wingedsheep.engine.state.components.identity.FaceDownComponent>()) return card.name
+    return com.wingedsheep.engine.mechanics.ObjectNames.of(container, projected.getName(id)).orEmpty()
+}
+
+/**
  * [captureEntitySnapshots] overload that also records the facts only [GameState] carries, not
  * [ProjectedState]: each permanent's **token-ness** ([EntitySnapshot.wasToken], via [TokenComponent])
- * and its **name** ([EntitySnapshot.name], via [CardComponent]). Use at a sacrifice site when a
+ * and its **name** ([EntitySnapshot.name]). Use at a sacrifice site when a
  * following sibling needs either — Exploit's `ExploitedEvent.sacrificedWasToken` (read by Skull
  * Skaab's "exploits a nontoken creature" clause) for the first, naming what an alternative cost ate
  * for the second. It also freezes the permanent's battlefield visit and copiable values, so a
@@ -563,7 +602,6 @@ fun captureEntitySnapshots(
         battlefieldEntryTimestamp = container
             ?.get<com.wingedsheep.engine.state.components.battlefield.BattlefieldEntryTimestampComponent>()?.timestamp,
         wasToken = container?.has<TokenComponent>() ?: false,
-        name = container?.get<CardComponent>()?.name,
         wasTapped = container?.has<com.wingedsheep.engine.state.components.battlefield.TappedComponent>() ?: false,
         // Copiable values (CR 707.2) as it last existed on the battlefield, so "create a token
         // that's a copy of that [sacrificed] permanent" can still copy it once it is gone — a
@@ -611,6 +649,11 @@ fun captureLastKnown(state: GameState, entityId: EntityId): EntitySnapshot {
     val attachedTo = container?.get<com.wingedsheep.engine.state.components.battlefield.AttachedToComponent>()?.targetId
     return captureEntitySnapshots(listOf(entityId), state).single().copy(
         typeLine = projectedTypeLine(state, entityId),
+        // A spell has no projected controller; its caster controls it (CR 112.2). A card in any
+        // other zone has none at all, and its owner answers instead (CR 108.4a).
+        controllerId = state.projectedState.getController(entityId)
+            ?: container?.get<SpellOnStackComponent>()?.casterId
+            ?: container?.get<CardComponent>()?.ownerId,
         keywords = state.projectedState.getKeywords(entityId),
         // A self-sacrifice cost wipes the counters before the effect reads "the number of stash
         // counters on this artifact" (Glittering Stockpile) — freeze them here like the zone-exit
@@ -621,9 +664,7 @@ fun captureLastKnown(state: GameState, entityId: EntityId): EntitySnapshot {
         textChanges = TextChanges.of(state, entityId),
         wasAttacking = container?.has<AttackingComponent>() ?: false,
         wasBlocking = container?.has<BlockingComponent>() ?: false,
-        enteredOnTurn = state.turnNumber.takeIf {
-            container?.has<com.wingedsheep.engine.state.components.battlefield.EnteredThisTurnComponent>() == true
-        },
+        enteredOnTurn = com.wingedsheep.engine.handlers.effects.PermanentEntryTracker.enteredOnTurn(state, container),
         // CR 700.9, frozen like the zone-exit snapshot: a cost that sacrifices or exiles the
         // source wipes its counters and attachments before "if it's modified" is read.
         wasModified = com.wingedsheep.engine.handlers.predicates.isModified(state, entityId) {
@@ -631,6 +672,7 @@ fun captureLastKnown(state: GameState, entityId: EntityId): EntitySnapshot {
         },
         damageSources = damagedBySourcesOf(state, entityId),
         wasCast = container?.has<com.wingedsheep.engine.state.components.battlefield.WasCastComponent>() == true,
+        castBy = container?.get<com.wingedsheep.engine.state.components.battlefield.WasCastComponent>()?.castBy,
         wasRingBearer = com.wingedsheep.engine.mechanics.targeting.SourceKindProtection.isRingBearer(state, entityId),
         wasMonstrous = container?.has<com.wingedsheep.engine.state.components.battlefield.MonstrousComponent>() == true,
         castFromZone = container?.let(::castFromZoneOf),
@@ -738,9 +780,7 @@ fun captureCopyTriggeredAbilities(state: GameState, entityId: EntityId): List<co
     if (container.has<com.wingedsheep.engine.state.components.identity.FaceDownComponent>() ||
         state.projectedState.hasLostAllAbilities(entityId)
     ) return emptyList()
-    val replacement = TextChanges.of(state, entityId)
-        ?: return abilities
-    return abilities.map { it.applyTextReplacement(replacement) }
+    return abilities.applyTextReplacement(TextChanges.of(state, entityId))
 }
 
 /** Face-down permanents have no mana cost; copies and transformed faces use the effective card. */

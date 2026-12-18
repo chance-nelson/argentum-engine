@@ -29,7 +29,7 @@ import com.wingedsheep.sdk.scripting.GameObjectFilter
  *   binding, a [com.wingedsheep.sdk.scripting.ChoiceSlot] that misses because of a typo, a missing
  *   writer, or a reference into the wrong ability's scope.
  * - **Shape-based** — a reference that can't resolve given what the card *is*: a
- *   `TargetChooser.Opponent` outside an activated ability ([checkOpponentChoosers]), an
+ *   `TargetChooser` outside the kinds of ability that honor it ([checkOpponentChoosers]), an
  *   `EntityMatches` role the evaluator doesn't dispatch, or an attach-scope filter on a card that
  *   can never be attached ([checkAttachedScope]).
  *
@@ -125,6 +125,7 @@ object CardLinter {
         checkOpponentChoosers(card.name, explicitTree, withinActivatedAbility = false, findings)
         checkDynamicTargetCounts(card.name, explicitTree, findings)
         checkAttachedScope(card, findings)
+        checkAttachedTriggerHost(card.name, fullTree, findings)
         checkProwessTrigger(card, findings)
         checkManaAbilityClassification(card.name, fullTree, findings)
         return findings
@@ -440,6 +441,73 @@ object CardLinter {
         )
     }
 
+    /** Serial names of the references that read the source's attachment when the effect resolves. */
+    private val HOST_REFERENCES =
+        setOf("EnchantedCreature", "EquippedCreature", "EnchantedPermanent", "IsAttachedToBySource")
+
+    /** The parts of a triggered ability that mean the creature its trigger saw. */
+    private val TRIGGER_BODY_KEYS =
+        listOf("effect", "elseEffect", "interveningIf", "targetRequirement", "additionalTargetRequirements")
+
+    /**
+     * "Whenever enchanted creature attacks, put a +1/+1 counter on **it**": "it" is the creature the
+     * trigger saw, so an ATTACHED-bound trigger may not name the host through [HOST_REFERENCES],
+     * which follow the attachment if it moves in response.
+     *
+     * Not flagged: triggers whose event is not about the host ([namesHostInContext]), since nothing
+     * else names the host there — a step trigger ("at the beginning of the upkeep of enchanted
+     * creature's controller") even means the host at resolution.
+     */
+    private fun checkAttachedTriggerHost(
+        cardName: String,
+        tree: JsonElement,
+        findings: MutableList<CardValidationError>
+    ) {
+        when (tree) {
+            is JsonObject -> {
+                val trigger = tree["trigger"] as? JsonObject
+                val bound = (tree["binding"] as? JsonPrimitive)?.contentOrNull == "ATTACHED"
+                if (trigger != null && bound && namesHostInContext(trigger) &&
+                    TRIGGER_BODY_KEYS.any { key ->
+                        tree[key]?.let { body -> anyNode(body) { _, type -> type in HOST_REFERENCES } } == true
+                    }
+                ) {
+                    findings.add(
+                        CardValidationError.AttachedTriggerRereadsHost(
+                            cardName = cardName,
+                            message = "'$cardName' has a trigger about the enchanted/equipped permanent that " +
+                                "names it with EffectTarget.EnchantedCreature/EquippedCreature/" +
+                                "EnchantedPermanent, or filters on attachedToBySource(). Those read the attachment as the effect resolves, so " +
+                                "an Aura or Equipment that moved in response affects the wrong permanent. " +
+                                "Use EffectTarget.TriggeringEntity, EffectTarget.DamageSource for a " +
+                                "deals-damage trigger, or triggerCaptured.asTarget(0) for " +
+                                "blocksOrBecomesBlocked(by); in a filter, notTriggeringEntity()."
+                        )
+                    )
+                }
+                tree.values.forEach { checkAttachedTriggerHost(cardName, it, findings) }
+            }
+            is JsonArray -> tree.forEach { checkAttachedTriggerHost(cardName, it, findings) }
+            else -> {}
+        }
+    }
+
+    /**
+     * Whether an ATTACHED-bound [trigger] hands its resolution the host itself, under some name.
+     * The exceptions name only the other object: the activated ability, or the creature a filtered
+     * block was about.
+     */
+    private fun namesHostInContext(trigger: JsonObject): Boolean {
+        fun present(field: String) = trigger[field].let { it != null && it !is JsonNull }
+        return when (trigger.typeName()) {
+            "StepEvent", "AbilityActivatedEvent" -> false
+            "BecomesBlockedEvent" ->
+                !present("filter") || (trigger["oncePerCombat"] as? JsonPrimitive)?.contentOrNull == "true"
+            "BlockEvent" -> !present("attackerFilter")
+            else -> true
+        }
+    }
+
     /**
      * `Keyword.PROWESS` on its own is display-only: the "+1/+1 whenever you cast a noncreature
      * spell" trigger is added by the `prowess()` builder, not read off the keyword. A card that
@@ -542,6 +610,7 @@ object CardLinter {
      * - `Opponent` ("… of an opponent's choice") — activated *or* triggered abilities. Both
      *   announcement paths pin the deciding opponent before raising the target decision (with more
      *   than one opponent, the controller picks which); nothing else does.
+     * - `ControllingOpponent` ("… of an opponent's choice they control") — the same two paths.
      * - `TriggeringPlayer` / `ControllerOfTriggeringEntity` — triggered abilities only, because
      *   both are read off a trigger context that nothing else has.
      * - `Random` ("… chosen at random") — activated or triggered abilities: both announcement
@@ -568,18 +637,19 @@ object CardLinter {
                 val chooser = (element["chooser"] as? JsonPrimitive)?.contentOrNull
                 if (type in CHOOSER_BEARING_TARGET_TYPES) {
                     val misplaced = when (chooser) {
-                        "Opponent", "Random" -> !withinActivatedAbility && !withinTriggeredAbility
+                        "Opponent", "ControllingOpponent", "Random" -> !withinActivatedAbility && !withinTriggeredAbility
                         "TriggeringPlayer", "ControllerOfTriggeringEntity" -> !withinTriggeredAbility
                         else -> false
                     }
                     if (misplaced) {
                         val expected =
-                            if (chooser == "Opponent" || chooser == "Random") "an activated or triggered ability"
+                            if (chooser in setOf("Opponent", "ControllingOpponent", "Random")) "an activated or triggered ability"
                             else "a triggered ability"
                         // Name the printed wording, not just the enum: that is what lets an author
                         // recognise the clause they were modelling.
                         val wording = when (chooser) {
                             "Opponent" -> "… of an opponent's choice"
+                            "ControllingOpponent" -> "… of an opponent's choice they control"
                             "TriggeringPlayer" -> "that player … of their choice"
                             "Random" -> "target … chosen at random"
                             else -> "its controller chooses target …"
@@ -768,6 +838,7 @@ object CardLinter {
         put("PlayerGuessesConditionEffect" to "storeGuessedRightAs", write(Space.NUMBER))
         put("ForEachCapturedController" to "countVariable", write(Space.NUMBER))
         put("DrawUpTo" to "storeNotDrawnAs", write(Space.NUMBER))
+        put("LoseLife" to "storeLostAs", write(Space.NUMBER))
         put("Fight" to "excessDamageVariable", write(Space.NUMBER))
         put("DealDamage" to "excessDamageVariable", write(Space.NUMBER))
         put("DealDamage" to "damageDealtVariable", write(Space.NUMBER))
@@ -794,7 +865,7 @@ object CardLinter {
             "StoreCardName", "ForcePlay", "CastFromCollectionWithoutPayingCost", "PlayFromCollectionWithoutPayingCost",
             "CastAnyNumberFromCollectionWithoutPayingCost", "ExileFromStorage",
             "CopyCollectionIntoCollection", "RecordChosenLinkedExile", "LinkCollectionToPermanent", "RecordSourceObjects",
-            "PairWithSource", "EmitChampionedEvent", "EnchantPutOntoBattlefield",
+            "PairWithSource", "EmitChampionedEvent", "EnchantPutOntoBattlefield", "AttachToChosenHost",
         )) put(type to "from", read(Space.COLLECTION))
         put("GrantCantBeBlockedExceptByCollection" to "collection", read(Space.COLLECTION))
         put("CopyForOtherPossibleTargets" to "collection", read(Space.COLLECTION))
@@ -813,7 +884,8 @@ object CardLinter {
         put("PipelineTarget" to "collectionName", read(Space.COLLECTION))
         put("ControllerOfPipelineTarget" to "collectionName", read(Space.COLLECTION))
         put("StoredCardManaValue" to "collectionName", read(Space.COLLECTION))
-        put("ManaValueSumOfCollection" to "collectionName", read(Space.COLLECTION))
+        put("SumOfCollection" to "collectionName", read(Space.COLLECTION))
+        put("TallyInCollection" to "collectionName", read(Space.COLLECTION))
         put("RetargetChooser.OwnerOfStored" to "collectionName", read(Space.COLLECTION))
         put("TapUntapCollection" to "collectionName", read(Space.COLLECTION))
         put("AddCountersToCollection" to "collectionName", read(Space.COLLECTION))
@@ -964,6 +1036,12 @@ object CardLinter {
         // its alternative cost and stamps the slot on the permanent it becomes (see PermanentEntry),
         // read by Conditions.SurgeCostWasPaid.
         "Surge" to listOf("SURGE_CAST"),
+        // Prowl (CR 702.76a): the same shape as Surge, read by Conditions.ProwlCostWasPaid.
+        "Prowl" to listOf("PROWL_CAST"),
+        // A card's own priced cast-from-zone permission answers "cast this way" from its
+        // alternative cost (SELF_ZONE) and stamps the slot on the permanent (see PermanentEntry),
+        // read by Conditions.SelfZoneCostWasPaid.
+        "MayCastSelfFromZones" to listOf("SELF_ZONE_COST_PAID"),
         "BlightVariable" to listOf("BLIGHT_AMOUNT"),
         "BlightOrPay" to listOf("BLIGHT_AMOUNT"),
         // Resolution-time color choices: ChooseColorThen sets EffectContext.chosenColor for its
@@ -972,7 +1050,7 @@ object CardLinter {
         "ChooseColorThen" to listOf("COLOR"),
         "ChooseColorForTarget" to listOf("COLOR"),
         // Resolution-time opponent choice: writes ChoiceSlot.OPPONENT on the source entity,
-        // read back by Player.ChosenOpponent (gift recipient).
+        // read back by Player.ChosenOpponent.
         "ChooseOpponentForSource" to listOf("OPPONENT"),
         // Gift (CR 702.174a): the cast-time promise declares both the "was it promised" flag and
         // the promised opponent, read back by Conditions.GiftWasPromised and Player.ChosenOpponent.
@@ -1045,7 +1123,7 @@ object CardLinter {
     }
 
     /** One pass over the whole card (all faces) collecting slot declarations and reads. */
-    private fun collectSlots(element: JsonElement, slots: SlotUsage) {
+    private fun collectSlots(element: JsonElement, slots: SlotUsage, hasGiftRecipient: Boolean = false) {
         when (element) {
             is JsonObject -> {
                 val type = element.typeName()
@@ -1061,6 +1139,7 @@ object CardLinter {
                 // A reader with an explicit `slot` field (the default is omitted from the JSON) reads
                 // that slot instead — Stenn's CardTypeEqualsChosenComponent(MODE).
                 slotReaders[type]?.let {
+                    if (type == "ChosenOpponent" && hasGiftRecipient) return@let
                     val slot = (element["slot"] as? JsonPrimitive)?.contentOrNull ?: it
                     slots.reads.add(slot to type.orEmpty())
                 }
@@ -1095,9 +1174,14 @@ object CardLinter {
                 if (element["kickerSpellEffect"] != null && element["kickerSpellEffect"] !is JsonNull) {
                     slots.declared.add("KICKED")
                 }
-                element.values.forEach { collectSlots(it, slots) }
+                // Only the promised mode's effect can read the spell's cast-time recipient.
+                // Declaring OPPONENT card-wide would also bless a read in the no-gift branch.
+                val giftMode = (element["giftKind"] as? JsonPrimitive)?.contentOrNull != null
+                element.forEach { (key, child) ->
+                    collectSlots(child, slots, hasGiftRecipient || (giftMode && key == "effect"))
+                }
             }
-            is JsonArray -> element.forEach { collectSlots(it, slots) }
+            is JsonArray -> element.forEach { collectSlots(it, slots, hasGiftRecipient) }
             else -> {}
         }
     }
@@ -1452,6 +1536,7 @@ object CardLinter {
         "BoundVariable",
         "TriggeringEntity",
         "IterationEntity",
+        "SourceOfAbility",
         "DiscardedAsCost",
         "RevealedAsCost",
         "LibraryTop",

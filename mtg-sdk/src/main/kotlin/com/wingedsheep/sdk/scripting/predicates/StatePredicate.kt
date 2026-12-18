@@ -476,6 +476,24 @@ sealed interface StatePredicate {
     }
 
     /**
+     * Entered the battlefield **since your last turn ended** (Premature Burial) — during any turn
+     * after "your" most recent finished turn, this one included; "you" is the effect source's
+     * controller. A player who hasn't finished a turn yet counts every entry since the game began.
+     * A permanent that left and returned is a new object (CR 400.7), so only its latest entry counts.
+     *
+     * Closest types: [EnteredThisTurn] reads the entered-this-turn marker the next untap step
+     * clears, so it can't see a creature that entered during an opponent's turn once yours has
+     * begun; [AttackedLastTurn] is a combat record keyed to the permanent's controller, not to the
+     * asking player's turn boundary. This one compares the permanent's entry turn with the asking
+     * player's last-turn-ended record.
+     */
+    @SerialName("EnteredSinceYourLastTurnEnded")
+    @Serializable
+    data object EnteredSinceYourLastTurnEnded : Entity {
+        override val description: String = "entered since your last turn ended"
+    }
+
+    /**
      * One of its activated abilities was activated this turn — loyalty, mana, crew or any other
      * (Cut Short's "planeswalker that was activated this turn"). Stays true after the ability
      * leaves the stack or the permanent loses the ability.
@@ -818,9 +836,10 @@ sealed interface StatePredicate {
     /**
      * Was declared as attacking a **battle** at least once during the current turn — "as long as
      * it attacked a battle this turn" (War Historian). The battle-scoped sibling of
-     * [AttackedThisTurn], backed by the same controller-side per-turn attacker record (its
-     * `battleAttackerIds`), stamped at declaration (CR 508.1) and cleared in cleanup. Stays true
-     * after the creature leaves combat or the battle it attacked is defeated.
+     * [AttackedThisTurn], backed by the same per-turn attacker records, stamped at declaration
+     * (CR 508.1) and cleared in cleanup. Stays true after the creature leaves combat, changes
+     * controller, or the battle it attacked is defeated; false for a creature that left the
+     * battlefield and came back, which is a new object (CR 400.7).
      */
     @SerialName("AttackedABattleThisTurn")
     @Serializable
@@ -1756,8 +1775,8 @@ sealed interface StatePredicate {
      * that's the second spell cast this turn" is `WasCast(nthSpellThisTurn = 2)`. A copy that
      * wasn't cast has no position, and neither does a later copy of the Nth spell.
      *
-     * Stack-only: a permanent's "was cast" history is the `WasCast` / `WasCastFromZone`
-     * [com.wingedsheep.sdk.scripting.conditions] family instead.
+     * Stack-only: a permanent's "was cast" history is the
+     * [com.wingedsheep.sdk.scripting.conditions.WasCast] condition instead.
      */
     @SerialName("WasCast")
     @Serializable

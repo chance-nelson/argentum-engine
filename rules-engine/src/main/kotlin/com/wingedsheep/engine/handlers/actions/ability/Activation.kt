@@ -2,6 +2,7 @@ package com.wingedsheep.engine.handlers.actions.ability
 
 import com.wingedsheep.engine.core.ActivateAbility
 import com.wingedsheep.engine.handlers.ObjectReferenceEnvironment
+import com.wingedsheep.engine.mechanics.targeting.ControllingOpponentTargets
 import com.wingedsheep.engine.state.ComponentContainer
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.TextReplacementComponent
@@ -10,6 +11,7 @@ import com.wingedsheep.sdk.scripting.AbilityCost
 import com.wingedsheep.sdk.scripting.ActivatedAbility
 import com.wingedsheep.sdk.scripting.costs.CostAtom
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 
 /**
  * An activation once it has been announced (CR 602.2a–b): the ability is known, its total cost is
@@ -36,12 +38,15 @@ internal data class Activation(
     val ability: ActivatedAbility get() = abilityLookup.ability
     val staticGranterId: EntityId? get() = abilityLookup.staticGranterId
 
-    /** The ability's target requirements with text-changing effects applied. */
+    /**
+     * The ability's target requirements with text-changing effects applied, and a target "of an
+     * opponent's choice they control" bound to the opponent who chose it.
+     */
     val targetRequirements: List<TargetRequirement>
-        get() = if (textReplacement != null) {
-            (ability.targetRequirements + modalTargetRequirements()).map { it.applyTextReplacement(textReplacement) }
-        } else {
-            ability.targetRequirements + modalTargetRequirements()
+        get() {
+            val requirements = (ability.targetRequirements + modalTargetRequirements()).applyTextReplacement(textReplacement)
+            val deciderId = action.opponentTargetChooserId ?: return requirements
+            return requirements.map { ControllingOpponentTargets.bind(it, deciderId) }
         }
 
     private fun modalTargetRequirements(): List<TargetRequirement> =

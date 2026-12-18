@@ -86,6 +86,7 @@ object TargetResolutionUtils {
                 (state != null && references.iteration != null && !references.isIterationCurrent(state))
             is EffectTarget.SpecificEntity -> state != null && references.isBoundLost(target.entityId, state)
             EffectTarget.GrantingSource -> state != null && references.isGranterLost(state)
+            EffectTarget.DamageSource -> state != null && references.isDamageSourceLost(state)
             // The host of an Aura/Equipment that has itself left: the object it was last attached to.
             EffectTarget.EnchantedCreature,
             EffectTarget.EquippedCreature,
@@ -143,8 +144,11 @@ object TargetResolutionUtils {
         is EffectTarget.AttackedBy -> state?.let { s ->
             entityOf(target.attacker, context, s, projected)?.let { attackedPlayerOrPlaneswalker(s, it) }
         }
+        is EffectTarget.SourceOfAbility -> state?.let { s ->
+            entityOf(target.ability, context, s, projected)?.let { abilitySourcePermanent(s, it) }
+        }
         EffectTarget.TargetController -> state?.let { s ->
-            context.targets.firstOrNull()?.toEntityId()?.let { controllerOf(s, it) }
+            context.targets.firstOrNull()?.let { controllerOfTarget(s, it) }
         }
         EffectTarget.ControllerOfTriggeringEntity -> state?.let { controllerOfTriggeringEntity(context, it) }
         is EffectTarget.ControllerOfPipelineTarget -> state?.let { s ->
@@ -161,6 +165,25 @@ object TargetResolutionUtils {
         is EffectTarget.GroupRef,
         is EffectTarget.FilteredTarget,
         EffectTarget.EachDamagedBySourceThisGame -> null
+    }
+
+    /**
+     * [EffectTarget.SourceOfAbility]: the permanent the activated or triggered ability
+     * [abilityId] on the stack came from, or null when [abilityId] is a spell, has left the stack,
+     * or came from an object that isn't (or is no longer) a permanent on the battlefield.
+     */
+    private fun abilitySourcePermanent(state: GameState, abilityId: EntityId): EntityId? {
+        val ability = state.getEntity(abilityId) ?: return null
+        val activated = ability.get<ActivatedAbilityOnStackComponent>()
+        val triggered = ability.get<TriggeredAbilityOnStackComponent>()
+        val sourceId = activated?.sourceId ?: triggered?.sourceId ?: return null
+        if (sourceId !in state.getBattlefield()) return null
+        // A source that left and came back since the ability was put on the stack is a new object
+        // (CR 400.7): it isn't the permanent whose ability this is.
+        val stamped = activated?.sourceBattlefieldTimestamp ?: triggered?.sourceBattlefieldTimestamp
+        val current = state.getEntity(sourceId)
+            ?.get<com.wingedsheep.engine.state.components.battlefield.BattlefieldEntryTimestampComponent>()?.timestamp
+        return sourceId.takeIf { stamped == null || stamped == current }
     }
 
     /**
@@ -231,16 +254,49 @@ object TargetResolutionUtils {
         return snapshot?.takeIf { it.attachedTo != null }
     }
 
-    /** "Its controller": now, or — once the named object has left the battlefield — as it last existed there. */
+    /**
+     * "Its controller": now, or — once the named object has left the battlefield, or the stack —
+     * as it last existed there.
+     */
     private fun controllerOf(reference: EffectTarget.SingleEntity, context: EffectContext, state: GameState): EntityId? {
-        val id = when (reference) {
-            is EffectTarget.ContextTarget ->
-                (if (reference.index == 0) context.targets.firstOrNull() else context.positionalTarget(reference.index))?.toEntityId()
-            else -> resolveEntity(reference, context, state)
-        } ?: return null
+        val chosen = chosenTargetOf(reference, context)
+        val id = chosen?.toEntityId() ?: resolveEntity(reference, context, state) ?: return null
+        if (reference == EffectTarget.DamageRecipient) return damageRecipientController(id, context, state)
+        if (reference == EffectTarget.TriggeringEntity) damageSourceControllerOfTrigger(context, state)?.let { return it }
         val lastKnown = context.lkiSnapshotFor(reference, id)
             ?.takeIf { isLostObject(reference, context, state) }
-        return lastKnown?.controllerId ?: controllerOf(state, id)
+        return lastKnown?.controllerId ?: chosen?.let { controllerOfTarget(state, it) } ?: controllerOf(state, id)
+    }
+
+    /** The target [reference] names when it is a chosen target, as it was chosen. */
+    fun chosenTargetOf(reference: EffectTarget.SingleEntity, context: EffectContext): ChosenTarget? = when (reference) {
+        is EffectTarget.ContextTarget ->
+            if (reference.index == 0) context.targets.firstOrNull() else context.positionalTarget(reference.index)
+        is EffectTarget.BoundVariable -> context.pipeline.namedTargets[reference.name]
+        else -> null
+    }
+
+    /**
+     * The controller of a chosen target. A target chosen as a spell or ability on the stack is
+     * controlled by the player who cast or activated it, also once it has left the stack without
+     * resolving (CR 608.2h): a countered card sits in its *owner's* graveyard, and a countered
+     * ability has ceased to exist. Any other target reads [controllerOf]'s ladder.
+     */
+    fun controllerOfTarget(state: GameState, target: ChosenTarget): EntityId? = when (target) {
+        is ChosenTarget.Spell -> lastKnownStackObjectController(state, target.spellEntityId)
+            ?: controllerOf(state, target.spellEntityId)
+        else -> controllerOf(state, target.toEntityId())
+    }
+
+    /**
+     * "That creature's controller" for the permanent a deals-damage trigger's damage was dealt to:
+     * its controller now while it is still on the battlefield, else its controller when it was dealt
+     * the damage (CR 608.2h) — a creature that died to that damage is in its owner's graveyard, or
+     * gone altogether if it was a token.
+     */
+    private fun damageRecipientController(recipientId: EntityId, context: EffectContext, state: GameState): EntityId? {
+        if (recipientId in state.getBattlefield()) state.projectedState.getController(recipientId)?.let { return it }
+        return context.triggerContext?.damageRecipientControllerId ?: controllerOf(state, recipientId)
     }
 
     /** "Its owner": a card's owner wherever it is, else the one captured before it ceased to exist. */
@@ -296,6 +352,23 @@ object TargetResolutionUtils {
     }
 
     /**
+     * The damage source's controller when the triggering entity *is* the damage source ("whenever
+     * a source deals damage to this creature, that source's controller …" — Belltower Sphinx).
+     * Its controller now while it is still the object that dealt the damage; otherwise the
+     * controller captured with the damage (CR 608.2h) — a burn spell has left the stack by the
+     * time the trigger resolves and the card in the graveyard only knows its owner, and a source
+     * that left and came back is a new object (CR 400.7).
+     */
+    private fun damageSourceControllerOfTrigger(context: EffectContext, state: GameState): EntityId? {
+        val trigger = context.triggerContext ?: return null
+        val sourceId = trigger.damageSourceId?.takeIf { it == context.triggeringEntityId } ?: return null
+        if (sourceId in state.getBattlefield() &&
+            context.objectReferences.isCurrent(context.objectReferences.triggering, state)
+        ) state.projectedState.getController(sourceId)?.let { return it }
+        return trigger.damageSourceControllerId ?: controllerOf(state, sourceId)
+    }
+
+    /**
      * "That creature's controller" in a deals-damage trigger: the source's controller now if it is
      * still on the battlefield, else its controller when it dealt the damage (CR 608.2h) — a token
      * that died to the same combat damage no longer exists to be asked.
@@ -308,6 +381,7 @@ object TargetResolutionUtils {
     }
 
     private fun controllerOfTriggeringEntity(context: EffectContext, state: GameState): EntityId? {
+        damageSourceControllerOfTrigger(context, state)?.let { return it }
         if (!context.objectReferences.isCurrent(context.objectReferences.triggering, state)) {
             // The triggering permanent has left the battlefield since it triggered: "its
             // controller" is its last-known controller (CR 608.2h) — the creature that dealt the
@@ -453,7 +527,8 @@ object TargetResolutionUtils {
             Player.Candidate -> context.candidatePlayerId
             Player.AnOpponent -> state.getOpponents(context.controllerId).firstOrNull()
             Player.DefendingPlayer -> resolveDefendingPlayer(context, state)
-            Player.ChosenOpponent -> context.chosenOpponent(state)
+            // A promise survives the recipient leaving, but no effect can act on that player.
+            Player.ChosenOpponent -> context.chosenOpponent(state)?.takeIf { it in state.activePlayers }
             Player.ChosenPlayer -> context.chosenPlayer(state)
             Player.EnchantedPlayer -> enchantedPlayer(context, state)
             is Player.OwnerOf -> ownerOf(player.entity, context, state)
@@ -491,7 +566,7 @@ object TargetResolutionUtils {
             // A discard's cause is stamped on the event as a controller id instead (Psychic Purge):
             // the causing sorcery or ability has usually left the stack by resolution.
             Player.ControllerOfCause -> context.triggerContext?.let { tc ->
-                tc.targetingSourceEntityId?.let { stackObjectController(state, it) ?: controllerOf(state, it) }
+                tc.targetingSourceEntityId?.let { lastKnownStackObjectController(state, it) ?: controllerOf(state, it) }
                     ?: tc.causeControllerId
             }
             // "That source's controller", for the pipelines that are keyed by Player rather than
@@ -500,14 +575,14 @@ object TargetResolutionUtils {
             // makes it work for a burn spell that has already left the stack by resolution
             // (CR 608.2h). Distinct from [Player.TriggeringPlayer], which reads the context's
             // *player* slot and is null when the thing that triggered the ability was an object.
-            Player.ControllerOfTriggeringEntity -> context.triggeringEntityId
-                ?.let { controllerOf(state, it) }
+            Player.ControllerOfTriggeringEntity -> damageSourceControllerOfTrigger(context, state)
+                ?: context.triggeringEntityId?.let { controllerOf(state, it) }
             // Multi-player / list-only references have no single resolution here.
             // OwnersOfLinkedExile is resolved by ForEachExecutor.resolvePlayers (a player loop);
             // EachTargetedPlayer by DynamicAmountEvaluator.resolveUnifiedPlayerIds. Collapsing
             // either to its first player is exactly the bug they exist to avoid, so neither gets a
             // single-player arm.
-            Player.Each, Player.EachOpponent, Player.EachOtherPlayer, Player.EachDefendingPlayer, Player.EachAttackedPlayer, Player.ActivePlayerFirst,
+            Player.Each, Player.EachOpponent, Player.EachOtherPlayer, Player.EachTeammate, Player.EachDefendingPlayer, Player.EachAttackedPlayer, Player.ActivePlayerFirst,
             Player.EachStartingWithYou, Player.EachStartingWithNextOpponent,
             Player.EachTargetedPlayer, Player.OwnersOfLinkedExile, is Player.InCollection -> null
         }
@@ -624,6 +699,22 @@ object TargetResolutionUtils {
     }
 
     /**
+     * [stackObjectController], or — once the stack object left the stack without resolving
+     * (countered, exiled, returned to hand) — its controller as it last existed there
+     * ([GameState.departedSpells], [GameState.departedAbilities]; CR 608.2h). Null for an entity that
+     * is not, and was not this turn, a stack object. Only for a reference that names the object *as*
+     * a stack object (a spell target, the spell that did the targeting): the card it became is a
+     * new object (CR 400.7), whose controller is [controllerOf]'s.
+     */
+    fun lastKnownStackObjectController(state: GameState, entityId: EntityId): EntityId? =
+        stackObjectController(state, entityId)
+            ?: state.departedSpells[entityId]?.spell?.get<SpellOnStackComponent>()?.casterId
+            ?: state.departedAbilities[entityId]?.ability?.let {
+                it.get<ActivatedAbilityOnStackComponent>()?.controllerId
+                    ?: it.get<TriggeredAbilityOnStackComponent>()?.controllerId
+            }
+
+    /**
      * The controller of [entityId] in any zone: a stack object's caster / controller, else the
      * [projected] controller, the base one, the last-known one, and finally the owner.
      */
@@ -668,8 +759,7 @@ object TargetResolutionUtils {
 
         // Handle TargetController: resolve the first target, then look up its controller
         if (effectTarget is EffectTarget.TargetController) {
-            val targetEntity = context.targets.firstOrNull()?.toEntityId() ?: return null
-            return controllerOf(state, targetEntity)
+            return context.targets.firstOrNull()?.let { controllerOfTarget(state, it) }
         }
 
         // "Its controller" as a *player* reference — the controller of the entity that fired the
@@ -721,6 +811,7 @@ object TargetResolutionUtils {
                 Player.EachStartingWithNextOpponent -> state.turnOrderStartingWithNextOpponent(context.controllerId)
                 Player.EachOpponent -> state.getOpponents(context.controllerId)
                 Player.EachOtherPlayer -> state.getOtherPlayers(context.controllerId)
+                Player.EachTeammate -> state.getTeammates(context.controllerId)
                 else -> resolvePlayerRef(effectTarget.player, context, state)
                     ?.let { listOf(it) } ?: emptyList()
             }

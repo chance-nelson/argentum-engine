@@ -1,5 +1,6 @@
 package com.wingedsheep.sdk.scripting
 
+import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.core.BendType
 import com.wingedsheep.sdk.core.Step
@@ -8,6 +9,7 @@ import com.wingedsheep.sdk.scripting.events.*
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.text.TextReplaceable
 import com.wingedsheep.sdk.scripting.text.TextReplacer
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 import com.wingedsheep.sdk.scripting.util.numberToWord
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -94,7 +96,7 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
         override val description: String = events.joinToString(" or ") { it.description }
 
         override fun applyTextReplacement(replacer: TextReplacer): EventPattern {
-            val replaced = events.map { it.applyTextReplacement(replacer) }
+            val replaced = events.applyTextReplacement(replacer)
             return if (replaced == events) this else copy(events = replaced)
         }
     }
@@ -1479,8 +1481,9 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
      * Binding ANY + filter = "whenever a [filter] blocks" — fires once per matching blocker.
      *
      * [attackerFilter] restricts the blocked attacker (e.g. "blocks a creature with flying").
-     * When set with SELF binding, fires once per blocked attacker matching the filter and
-     * sets TriggerContext.triggeringEntityId to that attacker. Skystinger pattern.
+     * When set with SELF or ATTACHED binding, fires once per blocked attacker matching the filter
+     * and sets TriggerContext.triggeringEntityId to that attacker (Skystinger; with ATTACHED the
+     * blocker is the equipped/enchanted creature — Shield of the Righteous).
      *
      * [minBlockedAttackers] raises the bar to "blocks *N or more* creatures" (Lairwatch Giant),
      * the blocking-side mirror of [CreaturesAttackYourOpponentEvent.minAttackers]. It fires **once**
@@ -1539,9 +1542,9 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
          * SELF / ATTACHED with a blocker [filter] only: fire **once** per blocking event however
          * many matching creatures block — the "becomes blocked by **one or more** [filter]
          * creatures" wording (Hedron Blade; CR 509.3e's "at least a certain number" case) — instead
-         * of once per matching blocker. `TriggerContext.triggeringEntityId` is the first matching
-         * blocker and every matching blocker is captured (`CollectionSlot.TriggerCaptured`), the
-         * same shape as [BlocksOrBecomesBlockedByEvent.oncePerCombat]. An effect that later adds a
+         * of once per matching blocker. The triggering entity is the creature that became
+         * blocked ("it gains deathtouch"), as in the unfiltered form, and every matching blocker is
+         * captured (`CollectionSlot.TriggerCaptured`). An effect that later adds a
          * matching blocker can trigger it again.
          */
         val oncePerCombat: Boolean = false
@@ -1581,21 +1584,32 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
     }
 
     /**
-     * When this attacking creature reaches the end of the Declare Blockers step with
-     * no blockers assigned to it (CR 509.3g — "attacks and isn't blocked").
+     * When an attacking creature reaches the end of the Declare Blockers step with no blockers
+     * assigned to it (CR 509.3g — "attacks and isn't blocked").
      *
-     * SELF only — "when this creature attacks and isn't blocked". An ANY-binding
-     * filtered variant ("whenever a [filter] attacks and isn't blocked") is not yet
-     * wired in [com.wingedsheep.engine.event.TriggerMatcher]; add the matcher/detector
-     * branches and a filter field together when a card needs it.
+     * Binding SELF / ATTACHED = "whenever this / enchanted or equipped creature attacks and isn't
+     * blocked" (Merchant Ship, Farrel's Mantle); [filter] must be null.
+     * ANY / OTHER = "whenever a [filter] attacks and isn't blocked" (Stinkdrinker Bandit's
+     * "a Rogue you control"): fires once per unblocked attacker matching [filter] (any creature
+     * when null, any controller — put "you control" in the filter), and that attacker is the
+     * `TriggeringEntity`, so "it gets +2/+1" targets it.
      *
      * Mirrors [BecomesBlockedEvent]. Detected (not emitted) once per unblocked attacker
      * after blocker declaration is finalized for the current combat.
      */
     @SerialName("BecomesUnblockedEvent")
     @Serializable
-    data object BecomesUnblockedEvent : EventPattern {
-        override val description: String = "a creature attacks and isn't blocked"
+    data class BecomesUnblockedEvent(
+        val filter: GameObjectFilter? = null,
+    ) : EventPattern {
+        override val description: String =
+            if (filter != null) "a ${filter.description} attacks and isn't blocked"
+            else "a creature attacks and isn't blocked"
+
+        override fun applyTextReplacement(replacer: TextReplacer): EventPattern {
+            val newFilter = filter?.applyTextReplacement(replacer)
+            return if (newFilter !== filter) copy(filter = newFilter) else this
+        }
     }
 
     /**
@@ -1603,7 +1617,9 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
      * Binding SELF = "when this creature blocks or becomes blocked by [filter]".
      *
      * TriggerContext.triggeringEntityId = the combat partner (the creature that matched the filter).
-     * Used for Corrosive Ooze.
+     * Used for Corrosive Ooze. The trigger's captured collection (`CollectionSlot.TriggerCaptured`)
+     * is the pair — this (or the attached) creature, then the partner — fixed as it triggers, so
+     * "destroy both creatures" (Dead-Iron Sledge) survives the Equipment moving in response.
      */
     @SerialName("BlocksOrBecomesBlockedByEvent")
     @Serializable
@@ -2177,6 +2193,31 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
         val filter: GameObjectFilter = GameObjectFilter.Any
     ) : EventPattern {
         override val description: String = describeObjectForEvent(filter) + " becomes renowned"
+
+        override fun applyTextReplacement(replacer: TextReplacer): EventPattern {
+            val newFilter = filter.applyTextReplacement(replacer)
+            return if (newFilter !== filter) copy(filter = newFilter) else this
+        }
+    }
+
+    /**
+     * When the cost of a permanent's [keyword] ability is paid — "when this creature's echo cost is
+     * paid" (Shah of Naar Isle). It watches the *payment*, whatever was paid, so a cost of {0}
+     * counts and a declined or unaffordable one never does.
+     *
+     * Binding SELF = "this creature's [keyword] cost"; ANY with a [filter] = any matching
+     * permanent's. Only keywords whose builder marks its payment with
+     * [com.wingedsheep.sdk.scripting.effects.PayOrSufferEffect.keyword] ever fire it (the engine
+     * then announces the payment); today that is [Keyword.ECHO].
+     */
+    @SerialName("KeywordCostPaidEvent")
+    @Serializable
+    data class KeywordCostPaidEvent(
+        val keyword: Keyword,
+        val filter: GameObjectFilter = GameObjectFilter.Any
+    ) : EventPattern {
+        override val description: String =
+            describeObjectForEvent(filter) + "'s ${keyword.displayName.lowercase()} cost is paid"
 
         override fun applyTextReplacement(replacer: TextReplacer): EventPattern {
             val newFilter = filter.applyTextReplacement(replacer)
@@ -3864,7 +3905,7 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
      *
      * CR 702.149c defines only the SELF form, so this carries no player field; a controller-scoped
      * "a creature you control trains" variant would add one when a card needs it (mirroring the
-     * deliberately-narrow [BecomesUnblockedEvent]).
+     * deliberately-narrow [BecomesBlockedEvent]).
      */
     @SerialName("TrainedEvent")
     @Serializable

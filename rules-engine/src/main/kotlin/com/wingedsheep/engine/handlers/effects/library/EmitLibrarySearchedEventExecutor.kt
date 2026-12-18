@@ -54,17 +54,17 @@ class EmitLibrarySearchedEventExecutor : EffectExecutor<EmitLibrarySearchedEvent
             ?.let { state.getEntity(it)?.get<CardComponent>()?.name }
             ?: "Search"
 
-        // Stamp the player's per-turn search record alongside the event, so
-        // PlayerSearchedLibraryThisTurn (Archive Trap's gate) reads the same history the
-        // "whenever a player searches their library" triggers do.
-        val stamped = state.updateEntity(playerId) { container ->
-            val record = container.get<LibrariesSearchedThisTurnComponent>()
-                ?: LibrariesSearchedThisTurnComponent()
-            container.with(record.copy(count = record.count + 1))
+        // "Searched their library this turn" (Archive Trap) counts searches of the searcher's own
+        // library: the search gather published whose libraries it looked through; without one, the
+        // search is of the player's own library.
+        val searchedOwn = collections[PipelineState.SEARCHED_LIBRARY_OWNERS_KEY]?.contains(playerId) ?: true
+        val recorded = if (!searchedOwn) state else state.updateEntity(playerId) { container ->
+            val existing = container.get<LibrariesSearchedThisTurnComponent>() ?: LibrariesSearchedThisTurnComponent()
+            container.with(existing.copy(count = existing.count + 1))
         }
 
         return EffectResult.success(
-            stamped,
+            recorded,
             listOf(LibrarySearchedEvent(playerId = playerId, sourceName = sourceName))
         )
     }

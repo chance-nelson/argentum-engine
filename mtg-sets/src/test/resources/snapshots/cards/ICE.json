@@ -214,7 +214,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "permanent white"
+                        "group": {
+                            "baseFilter": "permanent white"
+                        }
                     },
                     "storeAs": "destroyAll_gathered"
                 },
@@ -1052,6 +1054,146 @@
         "artist": "NéNé Thomas & Catherine Buck",
         "flavorText": "\"Our friends of the forest take many forms, yet all serve the will of Freyalise.\"\n—Laina of the Elvish Council",
         "imageUri": "https://cards.scryfall.io/normal/front/0/c/0c13311d-db83-483f-ba2b-4f54ceb8b026.jpg"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
+// Forgotten Lore
+{
+    "name": "Forgotten Lore",
+    "manaCost": "{G}",
+    "typeLine": "Sorcery",
+    "oracleText": "Target opponent chooses a card in your graveyard. You may pay {G}. If you do, repeat this process except that opponent can't choose a card already chosen for Forgotten Lore. Then put the last chosen card into your hand.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "RepeatWhile",
+                    "body": {
+                        "type": "Composite",
+                        "effects": [
+                            {
+                                "type": "GatherCards",
+                                "source": {
+                                    "type": "FromZone",
+                                    "zone": "Graveyard"
+                                },
+                                "storeAs": "gathered2"
+                            },
+                            {
+                                "type": "FilterCollection",
+                                "from": "gathered2",
+                                "collectionFilter": {
+                                    "type": "ExcludeOtherCollection",
+                                    "otherCollectionName": "collected1"
+                                },
+                                "storeMatching": "matching3"
+                            },
+                            {
+                                "type": "SelectFromCollection",
+                                "from": "matching3",
+                                "selection": {
+                                    "type": "ChooseExactly",
+                                    "count": {
+                                        "type": "Fixed",
+                                        "amount": 1
+                                    }
+                                },
+                                "chooser": "TargetPlayer",
+                                "storeSelected": "selected4",
+                                "prompt": "Choose a card in your opponent's graveyard"
+                            },
+                            {
+                                "type": "Gated",
+                                "gate": {
+                                    "type": "Gate.MayPay",
+                                    "cost": {
+                                        "type": "PayManaCost",
+                                        "cost": "{G}"
+                                    }
+                                },
+                                "then": {
+                                    "type": "Composite",
+                                    "effects": [
+                                        {
+                                            "type": "StoreNumber",
+                                            "name": "number5",
+                                            "amount": {
+                                                "type": "Fixed",
+                                                "amount": 1
+                                            }
+                                        }
+                                    ]
+                                },
+                                "subject": {
+                                    "type": "PipelineTarget",
+                                    "collectionName": "selected4"
+                                }
+                            }
+                        ]
+                    },
+                    "repeatCondition": {
+                        "type": "WhileCondition",
+                        "condition": {
+                            "type": "Compare",
+                            "left": {
+                                "type": "VariableReference",
+                                "variableName": "number5"
+                            },
+                            "operator": "EQ",
+                            "right": {
+                                "type": "Fixed",
+                                "amount": 1
+                            }
+                        }
+                    },
+                    "collectCollections": {
+                        "selected4": "collected1"
+                    }
+                },
+                {
+                    "type": "FilterCollection",
+                    "from": "collected1",
+                    "collectionFilter": "LastAdded",
+                    "storeMatching": "matching7"
+                },
+                {
+                    "type": "MoveCollection",
+                    "from": "matching7",
+                    "destination": {
+                        "type": "ToZone",
+                        "zone": "Hand"
+                    }
+                }
+            ],
+            "descriptionOverride": "Target opponent chooses a card in your graveyard. You may pay {G}. If you do, repeat this process with a card not chosen before. Then put the last chosen card into your hand."
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetOpponent",
+                "id": "t0"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "237",
+        "rarity": "UNCOMMON",
+        "artist": "Harold McNeill",
+        "flavorText": "In ashes are the gems of history.",
+        "imageUri": "https://cards.scryfall.io/normal/front/f/b/fb01dd39-a957-4c1a-86cf-f31a699a154a.jpg?1783947478",
+        "rulings": [
+            {
+                "date": "2008-10-01",
+                "text": "You target an opponent when you cast Forgotten Lore. The opponent chooses a card in your graveyard as Forgotten Lore resolves. After that choice is made, you’re given the option to pay {G}. If you do, the targeted opponent must choose a different card, if there is one. (If there isn’t one, this part is skipped.) Then you’re given the option to pay {G} again. As long as you keep paying {G}, the process continues. As soon as you decline to pay {G}, the last card that was chosen by the opponent is put into your hand."
+            },
+            {
+                "date": "2008-10-01",
+                "text": "The spell has no knowledge of cards chosen for other spells named Forgotten Lore."
+            }
+        ]
     },
     "colorIdentityOverride": [
         "GREEN"
@@ -1933,6 +2075,53 @@
     ]
 }
 
+// Kjeldoran Royal Guard
+{
+    "name": "Kjeldoran Royal Guard",
+    "manaCost": "{3}{W}{W}",
+    "typeLine": "Creature — Human Soldier",
+    "oracleText": "{T}: All combat damage that would be dealt to you by unblocked creatures this turn is dealt to this creature instead.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 5
+    },
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Kjeldoran Royal Guard:1",
+                "cost": "CostTap",
+                "effect": {
+                    "type": "RedirectNextDamage",
+                    "protectedTargets": [
+                        "Controller"
+                    ],
+                    "redirectTo": "Self",
+                    "scope": "CONTINUOUS",
+                    "sourceFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "statePredicates": [
+                            "IsUnblocked"
+                        ]
+                    },
+                    "damageType": "DamageCombat"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "38",
+        "rarity": "RARE",
+        "artist": "Allen Williams",
+        "flavorText": "\"Honorable in battle, generous in death.\"\n—Motto of the Kjeldoran Royal Guard",
+        "imageUri": "https://cards.scryfall.io/normal/front/6/6/66343008-c38a-48a9-b767-fd2243103690.jpg?1783947522"
+    },
+    "colorIdentityOverride": [
+        "WHITE"
+    ]
+}
+
 // Kjeldoran Skycaptain
 {
     "name": "Kjeldoran Skycaptain",
@@ -2185,7 +2374,7 @@
         "power": {
             "type": "Dynamic",
             "source": {
-                "type": "Count",
+                "type": "AggregateZone",
                 "player": "Each",
                 "zone": "Graveyard",
                 "filter": "creature"
@@ -2194,7 +2383,7 @@
         "toughness": {
             "type": "DynamicWithOffset",
             "source": {
-                "type": "Count",
+                "type": "AggregateZone",
                 "player": "Each",
                 "zone": "Graveyard",
                 "filter": "creature"

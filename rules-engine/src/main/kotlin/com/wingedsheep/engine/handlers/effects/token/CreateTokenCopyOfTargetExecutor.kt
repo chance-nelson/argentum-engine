@@ -10,6 +10,7 @@ import com.wingedsheep.engine.handlers.DynamicAmountEvaluator
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.effects.EffectExecutor
 import com.wingedsheep.engine.handlers.effects.LkiPolicy
+import com.wingedsheep.engine.handlers.effects.departedSourceCopiableContainer
 import com.wingedsheep.engine.handlers.effects.lkiPolicyFor
 import com.wingedsheep.engine.handlers.effects.lkiSnapshotFor
 import com.wingedsheep.engine.handlers.effects.copy.CopyExceptionApplier
@@ -101,9 +102,10 @@ class CreateTokenCopyOfTargetExecutor(
         // target (e.g. "Target player creates a token …" — Echocasting Symposium) puts the token
         // under that player's control instead. A named player who resolves to nobody creates nothing.
         val wouldBeControllerId = wouldBeController(state, effect, context) ?: return EffectResult.success(state)
-        // "Created under your control instead" (Crafty Cutpurse) before any other token replacement.
+        // "Created under your control instead" (Crafty Cutpurse, Gather Specimens) before any other
+        // token replacement, judged on the copied object's copiable values.
         val controllerId = when (val redirect = TokenCreationReplacementHelper.redirectController(
-            state, wouldBeControllerId, context, effect, amountEvaluator.predicates
+            state, wouldBeControllerId, targetCard, context, effect, amountEvaluator.predicates
         )) {
             is TokenControllerRedirect.Resolved -> redirect.controllerId
             is TokenControllerRedirect.Ask -> return redirect.result
@@ -128,8 +130,7 @@ class CreateTokenCopyOfTargetExecutor(
         // "If one or more artifact tokens would be created under your control, that many … are
         // created instead" (Draconic Visitor): a token copy of an artifact is an artifact token.
         // The copy's characteristics are the copiable values plus this effect's exceptions.
-        val prospective = CopyExceptionApplier.apply(targetCard, resolvedExceptions(state, effect, context))
-            .copy(ownerId = controllerId, isDoubleFaced = false)
+        val prospective = prospectiveCopyOf(state, effect, context, targetCard, controllerId)
         TokenCreationReplacementHelper.findTokenSubstitution(
             state, controllerId, prospective,
             predicateEvaluator = amountEvaluator.predicates,
@@ -175,8 +176,7 @@ class CreateTokenCopyOfTargetExecutor(
                 state = state,
                 effect = effect,
                 context = context,
-                auraDefinitionId = targetCard.cardDefinitionId,
-                auraName = targetCard.name,
+                prospective = prospective,
                 controllerId = controllerId,
                 remaining = com.wingedsheep.engine.core.GameLimits
                     .cappedTokenCount(count, "target-copy tokens"),
@@ -207,7 +207,7 @@ class CreateTokenCopyOfTargetExecutor(
      * [CardComponent] frozen into its [LastKnownPermanentComponent] snapshot at departure, so a
      * creature that was itself a copy is copied as what it was copying. The snapshot is stripped
      * on the card's next zone change, so it only ever describes the departed battlefield object.
-     * A token that left has ceased to exist (CR 704.5d) and leaves nothing to copy.
+     * A token that has ceased to exist (CR 704.5d) is still copied from that snapshot.
      */
     private fun copySource(
         state: GameState,
@@ -221,6 +221,9 @@ class CreateTokenCopyOfTargetExecutor(
             ?.let { com.wingedsheep.engine.handlers.effects.TargetResolutionUtils.resolveEntity(it, context, state) }
         capturedId?.let { departedCapturedEntity(state, context, it) }?.let { return it }
         departedSnapshotReference(state, effect, context)?.let { return it }
+        if (effect.target == EffectTarget.Self) {
+            context.departedSourceCopiableContainer(state)?.let { return it }
+        }
         context.resolveTarget(effect.target, state)?.let { id ->
             val entity = state.getEntity(id) ?: return null
             return departedPermanentTarget(state, effect, context, id, entity) ?: entity
@@ -259,7 +262,9 @@ class CreateTokenCopyOfTargetExecutor(
     /**
      * A permanent named by a last-known-information reference that carries its own frozen
      * snapshot — "sacrifice an Aura … When you sacrifice an Aura this way, … create a token that's
-     * a copy of that Aura" (Three Dog, Galaxy News DJ) reads [EffectTarget.SacrificedAsCost] — and
+     * a copy of that Aura" (Three Dog, Galaxy News DJ) reads [EffectTarget.SacrificedAsCost], and
+     * "whenever another legendary creature you control dies, create a token that's a copy of that
+     * creature" (Ratadrabik of Urborg) reads [EffectTarget.TriggeringEntity] — and
      * that is no longer that object on the battlefield. It is copied from the copiable values the
      * snapshot froze as it left (CR 608.2h, CR 707.2): a sacrificed token has ceased to exist
      * (CR 704.5d), and a card in the graveyard is a new object (CR 400.7) whose own values — not
@@ -272,8 +277,8 @@ class CreateTokenCopyOfTargetExecutor(
         context: EffectContext,
     ): ComponentContainer? {
         val reference = effect.target as? EffectTarget.SingleEntity ?: return null
-        // The source and the triggering object keep their own departure handling (copySource).
-        if (reference == EffectTarget.Self || reference == EffectTarget.TriggeringEntity) return null
+        // The source has its own departure handling (copySource).
+        if (reference == EffectTarget.Self) return null
         if (lkiPolicyFor(reference) != LkiPolicy.LIVE_THEN_LKI) return null
         val id = context.resolveTarget(reference, state) ?: return null
         val snapshot = context.lkiSnapshotFor(reference, id)?.takeIf { it.copiableCard != null } ?: return null
@@ -307,6 +312,30 @@ class CreateTokenCopyOfTargetExecutor(
         if (id in state.getBattlefield()) return null
         return entity.get<LastKnownPermanentComponent>()?.snapshot?.copiableContainer()
     }
+
+    /**
+     * The token's characteristics before it exists: the copy source's copiable values ([copySource])
+     * with this effect's exceptions applied, owned by [controllerId]. Null when there is nothing to
+     * copy any more. The Aura host choice judges legal hosts by it, so a copy of an Aura that has
+     * left the battlefield — or, as a token, ceased to exist — is still offered what that Aura
+     * could enchant (CR 303.4f, 608.2h).
+     */
+    internal fun prospectiveCopy(
+        state: GameState,
+        effect: CreateTokenCopyOfTargetEffect,
+        context: EffectContext,
+        controllerId: EntityId,
+    ): CardComponent? = copySource(state, effect, context)?.copiableCardComponent()
+        ?.let { prospectiveCopyOf(state, effect, context, it, controllerId) }
+
+    private fun prospectiveCopyOf(
+        state: GameState,
+        effect: CreateTokenCopyOfTargetEffect,
+        context: EffectContext,
+        copied: CardComponent,
+        controllerId: EntityId,
+    ): CardComponent = CopyExceptionApplier.apply(copied, resolvedExceptions(state, effect, context))
+        .copy(ownerId = controllerId, isDoubleFaced = false)
 
     /**
      * The effect's copy exceptions with a game-dependent base P/T

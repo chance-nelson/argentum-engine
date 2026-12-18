@@ -43,6 +43,8 @@ import com.wingedsheep.sdk.scripting.effects.MoveChosenCountersToTargetEffect
 import com.wingedsheep.sdk.scripting.effects.MoveCountersEffect
 import com.wingedsheep.sdk.scripting.effects.ProliferateEffect
 import com.wingedsheep.sdk.scripting.effects.CardSource
+import com.wingedsheep.sdk.scripting.effects.Chooser
+import com.wingedsheep.sdk.scripting.effects.SelectionMode
 import com.wingedsheep.sdk.scripting.effects.CardDestination
 import com.wingedsheep.sdk.scripting.effects.CopyEachSpellCastEffect
 import com.wingedsheep.sdk.scripting.events.DamageType
@@ -282,11 +284,19 @@ object SynergyAxes {
                     script.activatedAbilities.any { ability -> ability.restrictions.any(::creaturesEnteredGate) }
                 }
             ) add(SynergyAxis.CREATURES_ENTER)
+            if (scripts.any { it.replacementEffects.any(CardIntentAnalyzer::growsAllEntrants) }) {
+                add(SynergyAxis.CREATURES_ENTER)
+            }
             if (Keyword.PROWESS in card.keywords) add(SynergyAxis.SPELLS)
             // "Instant and sorcery spells cost {2} less to cast" (Arcane Melee), "instant and
             // sorcery spells you cast cost {1} less" (Goblin Electromancer): a discount that reaches
             // only instants and sorceries saves nothing until the deck casts them.
             if (scripts.any { script -> script.staticAbilities.any(::discountsSpells) }) add(SynergyAxis.SPELLS)
+            // Omnispell Adept needs an instant or sorcery in hand. A cast from an opponent's
+            // pool or an unrestricted choice of any spell makes no such demand on our deck.
+            if (scripts.any { script -> EffectWalker.slots(script).any { choosesSpellsFromHand(it.effect) } }) {
+                add(SynergyAxis.SPELLS)
+            }
             // "Exile an instant or sorcery spell you control: …" (Nivmagus Elemental) spends the
             // deck's spells as its cost: with none cast, the ability can't be activated.
             if (scripts.any { script -> script.activatedAbilities.any { exilesOwnSpell(it.cost) } }) {
@@ -396,13 +406,9 @@ object SynergyAxes {
             // "Each creature you control with a +1/+1 counter on it has trample" (Crowned Ceratok,
             // Mer-Ek Nightblade's deathtouch): the grant reaches only the creatures the deck has
             // already put a +1/+1 counter on — with none placed, it gives nothing.
-            if (scripts.any { script ->
-                    script.staticAbilities.any {
-                        it is com.wingedsheep.sdk.scripting.GrantKeywordByCounter &&
-                            it.counterType == CounterType.PLUS_ONE_PLUS_ONE
-                    }
-                }
-            ) add(SynergyAxis.PLUS_COUNTERS)
+            if (scripts.any { script -> script.staticAbilities.any(::helpsOwnPlusCounterCarriers) }) {
+                add(SynergyAxis.PLUS_COUNTERS)
+            }
             // "Creature tokens you control get +1/+1" (Intangible Virtue, Phantom General): the
             // anthem reaches only the tokens the deck makes — with none made, it helps nothing.
             if (scripts.any { script -> script.staticAbilities.any(::helpsOwnTokens) }) add(SynergyAxis.TOKENS)
@@ -482,8 +488,8 @@ object SynergyAxes {
     /**
      * A reflective walk for an amount counting the creatures we control — `creaturesYouControl()`,
      * or a battlefield count over plain creatures (or creature tokens) we control, "other" ones
-     * included. A count narrowed further (a creature type — [CreatureTypeSynergy]'s reading — power,
-     * tapped) asks for something the plain axis doesn't feed, and a count on the small side of a
+     * included, untapped ones too. A count narrowed further (a creature type — [CreatureTypeSynergy]'s
+     * reading — power, tapped) asks for something the plain axis doesn't feed, and a count on the small side of a
      * comparison ("if you control no creatures", "if an opponent controls more creatures than you")
      * rewards a *narrow* board, so both stay out.
      */
@@ -493,6 +499,8 @@ object SynergyAxes {
         fun visit(node: Any?): Set<SynergyAxis> {
             if (node == null || node is String || node is Number || node is Boolean || node is Char || node is Enum<*>) return emptySet()
             if (seen.put(node, Unit) != null) return emptySet()
+            // A lock read from the restricted opponent's seat counts *their* board, not ours.
+            if (CardAsks.readsFromRestrictedSeat(node)) return emptySet()
             when (node) {
                 // Only the side that must be *large* rewards a wide board: "if you control three or
                 // more creatures" reads its left, "if an opponent controls more creatures than you"
@@ -509,8 +517,21 @@ object SynergyAxes {
                     if (node.aggregation == Aggregation.COUNT && node.counterType == null &&
                         ownedBy(node.player, node.filter)
                     ) return countAxis(node.filter)
-                is DynamicAmount.Count ->
-                    if (node.zone == Zone.BATTLEFIELD && ownedBy(node.player, node.filter)) return countAxis(node.filter)
+                // "For each creature token you control, create a token that's a copy of it" (Rhys the
+                // Redeemed; Second Harvest over every token): a fold over our own tokens pays off once per
+                // token the deck has made. Only the token-only group counts here — a fold over every
+                // creature we control is a mass pump, not a wide-board payoff.
+                is ForEachEffect -> {
+                    // A loop over players rebinds `you` to the player visited, as the folds above
+                    // do: "each player loses 1 life for each creature they control" (Stronghold
+                    // Discipline) counts every board, so it is no payoff for widening ours.
+                    val players = (node.space as? IterationSpace.Players)?.players
+                    if (players != null && players != Player.You) return emptySet()
+                    val group = (node.space as? IterationSpace.Group)?.filter?.baseFilter
+                    if (group != null && CardPredicate.IsToken in group.cardPredicates && ownedBy(Player.You, group)) {
+                        return setOf(SynergyAxis.TOKENS) + visit(node.body)
+                    }
+                }
             }
             return when (node) {
                 is Collection<*> -> node.flatMapTo(HashSet(), ::visit)
@@ -529,7 +550,9 @@ object SynergyAxes {
         }
 
         private fun countAxis(filter: GameObjectFilter): Set<SynergyAxis> {
-            if (filter.statePredicates.isNotEmpty() || filter.anyOf.isNotEmpty()) return emptySet()
+            // "Untapped creatures you control" (Knotvine Paladin) still grows with the wide board —
+            // a creature is untapped by default; any other state (tapped, attacking) narrows it.
+            if (filter.statePredicates.any { it != StatePredicate.IsUntapped } || filter.anyOf.isNotEmpty()) return emptySet()
             return when (filter.cardPredicates.toSet()) {
                 setOf(CardPredicate.IsCreature) -> setOf(SynergyAxis.CREATURES_ENTER)
                 setOf(CardPredicate.IsCreature, CardPredicate.IsToken) -> setOf(SynergyAxis.TOKENS)
@@ -706,6 +729,17 @@ object SynergyAxes {
         return namesSpells(filter)
     }
 
+    private fun choosesSpellsFromHand(effect: Effect): Boolean {
+        val leaves = CardIntentAnalyzer.gateInteriorLeaves(effect)
+        return leaves.any { pick ->
+            pick is SelectFromCollectionEffect && pick.selection is SelectionMode.ChooseSpell &&
+                pick.chooser == Chooser.Controller && namesSpells(pick.filter) && leaves.any { gather ->
+                    gather is GatherCardsEffect && gather.storeAs == pick.from &&
+                        (gather.source as? CardSource.FromZone)?.let { it.zone == Zone.HAND && it.player == Player.You } == true
+                }
+        }
+    }
+
     private fun rewardsSpells(filter: GameObjectFilter): Boolean =
         predicates(filter).any { it in SPELL_PREDICATES }
 
@@ -790,6 +824,29 @@ object SynergyAxes {
         // counters arrive through an as-enters replacement rather than an effect, so the effect
         // walk above never sees them — but they are +1/+1 counters put down all the same.
         if (script.replacementEffects.any(::entersWithPlusCounters)) add(SynergyAxis.PLUS_COUNTERS)
+        // "If damage would be dealt to this creature, put that many +1/+1 counters on it instead"
+        // (Phytohydra, Szadek), "prevent that damage and put that many +1/+1 counters on him"
+        // (Anti-Venom): the rest of a damage replacement runs each time the damage comes, so it
+        // feeds what the same effect printed on a trigger would.
+        for (replacement in script.replacementEffects) {
+            val rest = when (replacement) {
+                is com.wingedsheep.sdk.scripting.ReplaceDamageWith -> replacement.replacementEffect
+                is com.wingedsheep.sdk.scripting.PreventDamage -> replacement.onPrevented
+                else -> null
+            } ?: continue
+            addAll(effectFeeds(rest, creatureSource))
+        }
+        // "If you cast a creature spell this way, that creature enters with an additional +1/+1
+        // counter on it" (Mikey & Don): a top-of-library permission's rider puts down the same counters.
+        for (static in script.staticAbilities) {
+            val rider = when (static) {
+                is com.wingedsheep.sdk.scripting.CastSpellTypesFromTopOfLibrary -> static.castThisWayRider
+                is com.wingedsheep.sdk.scripting.PlayLandsAndCastFilteredFromTopOfLibrary -> static.castThisWayRider
+                else -> null
+            }
+            (rider as? com.wingedsheep.sdk.scripting.effects.ManaSpellRider.EntersWithCountersWhenSpent)
+                ?.let { addAll(plusCounters(it.counterType)) }
+        }
         // "Enchanted creature has infect" (Phyresis), "equipped creature has infect" (Grafted
         // Exoskeleton), "creatures you control have toxic 1": our creatures' hits become poison.
         if (!curse && script.staticAbilities.any { it is GrantKeyword && poisonKeyword(it.keyword) }) {
@@ -801,6 +858,12 @@ object SynergyAxes {
         // A grant reaching only the opponent's creatures, or a curse's, gains us nothing.
         if (!curse && script.staticAbilities.any(::grantsOwnLifelink)) add(SynergyAxis.LIFEGAIN)
         if (script.additionalCosts.any(::sacrifices)) add(SynergyAxis.DEATH)
+        // Devour (CR 702.82) is a sacrifice outlet as the permanent enters: "you may sacrifice any
+        // number of creatures" (Marrow Chomper, Thorn-Thrash Viashino) dies our creatures as an
+        // additional sacrifice cost would. Devour land (Famished Worldsire) eats lands, not bodies.
+        if (script.replacementEffects.any { it is EntersWithDevour && couldBeCreature(it.sacrificeFilter) }) {
+            add(SynergyAxis.DEATH)
+        }
         // "As an additional cost, discard a card / X cards" bins our cards like a discard effect
         // (Nahiri's Wrath, Channeled Force, Tormenting Voice).
         if (script.additionalCosts.any(::discards)) add(SynergyAxis.GRAVEYARD)
@@ -812,8 +875,25 @@ object SynergyAxes {
         requirements: List<TargetRequirement> = emptyList(),
     ): Set<SynergyAxis> = buildSet {
         val leaves = EffectWalker.leaves(effect)
-        val opponentsCards = opponentOwnedCollections(leaves)
+        // A targeted instant or sorcery cast from a graveyard (Diluvian Primordial), even
+        // as a copy (Wizard's Spellbook), can trigger prowess. An unrestricted pool may
+        // contain only creatures, so the cast instruction alone is insufficient.
+        if (requirements.isNotEmpty() &&
+            TargetPolarityAnalyzer.castGraveyardSlots(effect, requirements, includeCopies = true).any { slot ->
+                TargetPolarityAnalyzer.objectFilter(requirements[slot])?.baseFilter?.let(::namesSpells) == true
+            }
+        ) add(SynergyAxis.SPELLS)
+        val othersCards = otherPlayersCards(leaves)
+        val creatureCards = creatureCardCollections(leaves)
         for (leaf in leaves) {
+            // "You may put a creature card from among them onto the battlefield" (Summoning Trap,
+            // Web of Life and Destiny): a creature card picked and put onto our battlefield is a
+            // creature of ours entering, as a token is.
+            if (leaf is MoveCollectionEffect && leaf.from in creatureCards && leaf.from !in othersCards &&
+                leaf.faceDown == null &&
+                (leaf.destination as? com.wingedsheep.sdk.scripting.effects.CardDestination.ToZone)
+                    ?.let { it.zone == Zone.BATTLEFIELD && it.player == Player.You } == true
+            ) add(SynergyAxis.CREATURES_ENTER)
             // "Put a +1/+1 counter on each other creature you control" is a ForEach whose body is
             // the feeding leaf; the walk stops at ForEach bodies, so open them here.
             if (leaf is ForEachEffect) {
@@ -821,7 +901,9 @@ object SynergyAxes {
                 // `Player.You` rebound to them: what it bins is theirs, not ours. Only what the body
                 // makes for the source's controller by name feeds us — "for each opponent, create a
                 // 1/1 Human" under `ControllerOfSource` (Adeline, Resplendent Cathar).
-                if ((leaf.space as? IterationSpace.Players)?.players in CardIntentAnalyzer.OPPONENT_PLAYERS) {
+                // A teammate's gains aren't ours either (Imperial Mask).
+                val visited = (leaf.space as? IterationSpace.Players)?.players
+                if (visited != null && !CardIntentAnalyzer.runsForYou(visited)) {
                     for (gift in EffectWalker.leaves(leaf.body).filter(CardIntentAnalyzer::giftsTheSourceController)) {
                         addAll(effectFeeds(gift, creatureSource, requirements))
                     }
@@ -875,7 +957,7 @@ object SynergyAxes {
             // A processor's "put a card an opponent owns from exile into that player's graveyard" is
             // written as a move to our graveyard, but a card always goes to its owner's: it stocks
             // theirs, not ours.
-            if (!(leaf is MoveCollectionEffect && leaf.from in opponentsCards)) addAll(leafFeeds(leaf))
+            if (!(leaf is MoveCollectionEffect && leaf.from in othersCards)) addAll(leafFeeds(leaf))
             val tags = CardIntentAnalyzer.analyzeEffect(leaf).tags
             if (IntentTag.LIFEGAIN in tags) add(SynergyAxis.LIFEGAIN)
             if (IntentTag.TOKEN_MAKER in tags) add(SynergyAxis.TOKENS)
@@ -900,7 +982,13 @@ object SynergyAxes {
 
     private fun leafFeeds(leaf: Any): Set<SynergyAxis> = when (leaf) {
         // A creature token is a body that enters and a body to sacrifice.
-        is CreateTokenEffect, is CreateTokenCopyOfSourceEffect, is CreateTokenCopyOfTargetEffect ->
+        // A token created with devour (Dragon Broodmother) also enters with +1/+1 counters, like a
+        // printed devour creature (see [entersWithPlusCounters]).
+        is CreateTokenEffect ->
+            if (leaf.devour?.let(::entersWithPlusCounters) == true)
+                setOf(SynergyAxis.TOKENS, SynergyAxis.CREATURES_ENTER, SynergyAxis.DEATH, SynergyAxis.PLUS_COUNTERS)
+            else setOf(SynergyAxis.TOKENS, SynergyAxis.CREATURES_ENTER, SynergyAxis.DEATH)
+        is CreateTokenCopyOfSourceEffect, is CreateTokenCopyOfTargetEffect ->
             setOf(SynergyAxis.TOKENS, SynergyAxis.CREATURES_ENTER, SynergyAxis.DEATH)
         // Populate-style copies a chosen permanent; only a creature copy is a body (Calix copies enchantments).
         is CreateTokenCopyOfChosenPermanentEffect ->
@@ -997,6 +1085,8 @@ object SynergyAxes {
     ): Boolean {
         fun isOpponent(player: Player): Boolean = when (player) {
             in CardIntentAnalyzer.OPPONENT_PLAYERS -> true
+            // "Exile all graveyards" (Relic of Progenitus) takes every opponent's cards along with ours.
+            Player.Each -> true
             Player.You -> youAreAnOpponent
             is Player.ContextPlayer -> requirements.getOrNull(player.index) is TargetOpponent
             is Player.BoundVariable -> requirements.firstOrNull { it.id == player.name } is TargetOpponent
@@ -1055,19 +1145,40 @@ object SynergyAxes {
         else -> false
     }
 
-    /**
-     * The pipeline collections among [leaves] that hold cards an opponent owns: gathered from an
-     * opponent's zone, and every selection or filter taken from one.
-     */
-    private fun opponentOwnedCollections(leaves: List<Effect>): Set<String> {
+    /** Follow cards from another player's zone through selections and explicit loop exports. */
+    private fun otherPlayersCards(leaves: List<Effect>, visitingOthers: Boolean = false): Set<String> {
         val names = HashSet<String>()
         for (leaf in leaves) when (leaf) {
-            is GatherCardsEffect ->
-                if ((leaf.source as? CardSource.FromZone)?.player in CardIntentAnalyzer.OPPONENT_PLAYERS) names += leaf.storeAs
+            is GatherCardsEffect -> {
+                val player = (leaf.source as? CardSource.FromZone)?.player ?: continue
+                if (!CardIntentAnalyzer.runsForYou(player) || (visitingOthers && player == Player.You)) names += leaf.storeAs
+            }
+            is ForEachEffect -> {
+                if (leaf.collectCollections.isEmpty()) continue
+                val players = (leaf.space as? IterationSpace.Players)?.players ?: continue
+                val inner = otherPlayersCards(EffectWalker.leaves(leaf.body), !CardIntentAnalyzer.runsForYou(players))
+                for ((local, exported) in leaf.collectCollections) if (local in inner) names += exported
+            }
             is SelectFromCollectionEffect ->
                 if (leaf.from in names) names += listOfNotNull(leaf.storeSelected, leaf.storeRemainder)
             is FilterCollectionEffect ->
                 if (leaf.from in names) names += listOfNotNull(leaf.storeMatching, leaf.storeNonMatching)
+            else -> Unit
+        }
+        return names
+    }
+
+    /**
+     * The pipeline collections that hold only creature cards: what a selection or filter whose
+     * filter names a creature stored ("a creature card from among them").
+     */
+    private fun creatureCardCollections(leaves: List<Effect>): Set<String> {
+        val names = HashSet<String>()
+        for (leaf in leaves) when (leaf) {
+            is SelectFromCollectionEffect ->
+                if (CardPredicate.IsCreature in predicates(leaf.filter)) names += leaf.storeSelected
+            is FilterCollectionEffect ->
+                if (CardPredicate.IsCreature in predicates(leaf.filter)) names += leaf.storeMatching
             else -> Unit
         }
         return names
@@ -1132,6 +1243,14 @@ object SynergyAxes {
                 it is StatePredicate.HasCounter && it.counterType == CounterType.PLUS_ONE_PLUS_ONE
             }
 
+    /** A standing keyword grant to our permanents carrying a +1/+1 counter. */
+    private fun helpsOwnPlusCounterCarriers(ability: StaticAbility): Boolean = when (ability) {
+        is ConditionalStaticAbility -> helpsOwnPlusCounterCarriers(ability.ability)
+        is CompositeStaticAbility -> ability.abilities.any(::helpsOwnPlusCounterCarriers)
+        is GrantKeyword -> ownPlusCounterCarrier(ability.filter.baseFilter)
+        else -> false
+    }
+
     /** A trigger whose watched object must be our permanent carrying a +1/+1 counter. */
     private fun watchesOwnPlusCounterCarrier(pattern: EventPattern): Boolean = when (pattern) {
         is EventPattern.AnyOf -> pattern.events.any(::watchesOwnPlusCounterCarrier)
@@ -1146,8 +1265,8 @@ object SynergyAxes {
 
     /** An as-enters counter count over our own permanents carrying +1/+1 counters. */
     private fun countsOwnPlusCounters(effect: ReplacementEffect): Boolean {
-        val count = (effect as? EntersWithDynamicCounters)?.count as? DynamicAmount.Count ?: return false
-        return count.player == Player.You && count.zone == Zone.BATTLEFIELD &&
+        val count = (effect as? EntersWithDynamicCounters)?.count as? DynamicAmount.AggregateBattlefield ?: return false
+        return count.player == Player.You && count.aggregation == Aggregation.COUNT &&
             count.filter.statePredicates.any {
                 it is StatePredicate.HasCounter && it.counterType == CounterType.PLUS_ONE_PLUS_ONE
             }

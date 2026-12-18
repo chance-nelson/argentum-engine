@@ -312,7 +312,7 @@ export function attachmentStackLayout(input: {
 export function hasMultipleCastingOptions(cardLegalActions: LegalActionInfo[]): boolean {
   // Count distinct casting method types
   const hasNormalCast = cardLegalActions.some(
-    (a) => a.action.type === 'CastSpell' && a.actionType !== 'CastFaceDown' && a.actionType !== 'CastWithKicker' && a.actionType !== 'CastWithFlashback' && a.actionType !== 'CastWithEscape' && a.actionType !== 'CastWithWarp' && a.actionType !== 'CastWithDash' && a.actionType !== 'CastWithSurge' && a.actionType !== 'CastWithBlitz' && a.actionType !== 'CastWithDisturb'
+    (a) => a.action.type === 'CastSpell' && a.actionType !== 'CastFaceDown' && a.actionType !== 'CastWithKicker' && a.actionType !== 'CastWithFlashback' && a.actionType !== 'CastWithEscape' && a.actionType !== 'CastWithWarp' && a.actionType !== 'CastWithDash' && a.actionType !== 'CastWithSurge' && a.actionType !== 'CastWithProwl' && a.actionType !== 'CastWithBlitz' && a.actionType !== 'CastWithDisturb'
   )
   const hasMorphCast = cardLegalActions.some((a) => a.actionType === 'CastFaceDown')
   const hasKickerCast = cardLegalActions.some((a) => a.actionType === 'CastWithKicker')
@@ -321,6 +321,7 @@ export function hasMultipleCastingOptions(cardLegalActions: LegalActionInfo[]): 
   const hasWarpCast = cardLegalActions.some((a) => a.actionType === 'CastWithWarp')
   const hasDashCast = cardLegalActions.some((a) => a.actionType === 'CastWithDash')
   const hasSurgeCast = cardLegalActions.some((a) => a.actionType === 'CastWithSurge')
+  const hasProwlCast = cardLegalActions.some((a) => a.actionType === 'CastWithProwl')
   const hasBlitzCast = cardLegalActions.some((a) => a.actionType === 'CastWithBlitz')
   // Disturb (CR 702.146) casts the card's back face from the graveyard, so it is a distinct
   // casting option from any normal cast of the same card.
@@ -342,6 +343,7 @@ export function hasMultipleCastingOptions(cardLegalActions: LegalActionInfo[]): 
   if (hasWarpCast) options++
   if (hasDashCast) options++
   if (hasSurgeCast) options++
+  if (hasProwlCast) options++
   if (hasBlitzCast) options++
   if (hasDisturbCast) options++
   if (hasCycling) options++
@@ -828,6 +830,8 @@ export const PASSIVE_COUNTER_TYPES: readonly CounterType[] = [
   CounterType.PETRIFICATION,
   // Hellion Crucible's pressure tally: two pay for the Hellion.
   CounterType.PRESSURE,
+  // Helix Pinnacle's tower tally: 100 wins at upkeep.
+  CounterType.TOWER,
   // Age counters (cumulative upkeep — Mystic Remora): the count *is* next upkeep's bill.
   CounterType.AGE,
   // Phyrexia: All Will Be One's oil — spent, counted and proliferated by the cards that care.
@@ -945,10 +949,14 @@ export const PASSIVE_COUNTER_TYPES: readonly CounterType[] = [
   CounterType.MANIFESTATION,
   // Five-Alarm Fire: one per creature that deals combat damage; remove five to deal 5 damage.
   CounterType.BLAZE,
+  // Magosi, the Waterveil: banked by skipping a turn; remove one to take an extra turn.
+  CounterType.EON,
   // Azor's Elocutors: one each upkeep, five wins the game; damage to its controller removes one.
   CounterType.FILIBUSTER,
   // Jar of Eyeballs: two per creature you control that dies; remove all to look at that many cards.
   CounterType.EYEBALL,
+  // Gwafa Hazid's bribe: a creature with one can't attack or block while Gwafa is in play.
+  CounterType.BRIBERY,
   CounterType.PLUS_ONE_PLUS_TWO,
   CounterType.PLUS_TWO_PLUS_TWO,
   CounterType.MINUS_TWO_MINUS_TWO,

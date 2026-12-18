@@ -7,7 +7,6 @@ import com.wingedsheep.ai.engine.knowledge.TargetPolarity
 import com.wingedsheep.engine.support.ScenarioTestBase
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContain
-import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 
 /**
@@ -39,6 +38,15 @@ class PunisherReadingAiTest : ScenarioTestBase() {
             }
         }
 
+        test("a punisher whose suffer discards the payer's hand hurts the slot and reads as discard") {
+            val tyrannize = cardRegistry.requireCard("Tyrannize")
+            withClue("Tyrannize: target player discards their hand unless they pay 7 life — either way a loss") {
+                com.wingedsheep.ai.engine.knowledge.TargetPolarityAnalyzer.forSpell(tyrannize) shouldBe listOf(TargetPolarity.HARMFUL)
+                CardIntentAnalyzer.analyze(tyrannize).tags shouldContain IntentTag.DISCARD
+                com.wingedsheep.ai.audit.AiReadingAudit.read(tyrannize).readFully shouldBe true
+            }
+        }
+
         test("an opponent's choice of losses that includes a discard reads as discard") {
             withClue("Thornplate Intimidator: sacrifice, discard or lose 3 life, the opponent's pick") {
                 intents.forEffect(trigger("Thornplate Intimidator").effect).tags shouldContain IntentTag.DISCARD
@@ -49,8 +57,25 @@ class PunisherReadingAiTest : ScenarioTestBase() {
             withClue("Isolation Cell: the caster pays {2} or loses 2 life — either way it costs them") {
                 intents.forCard(cardRegistry.requireCard("Isolation Cell")).tags shouldContain IntentTag.DAMAGE_TO_PLAYERS
             }
-            withClue("Rhystic Study: an opponent buys our draw away with mana, so it stays no plan") {
-                CardIntentAnalyzer.analyze(cardRegistry.requireCard("Rhystic Study")).tags shouldNotContain IntentTag.DRAW
+        }
+
+        test("an opponent's mana tax on our payoff reads as that payoff") {
+            withClue("Rhystic Study: the draw an opponent may tax away is still card draw") {
+                CardIntentAnalyzer.analyze(cardRegistry.requireCard("Rhystic Study")).tags shouldContain IntentTag.DRAW
+            }
+            withClue("Kazuul, Tyrant of the Cliffs: the Ogre an attacker's controller may pay {3} to stop is a token maker") {
+                CardIntentAnalyzer.analyze(cardRegistry.requireCard("Kazuul, Tyrant of the Cliffs")).tags shouldContain IntentTag.TOKEN_MAKER
+            }
+            withClue("Elesh Norn: a damage source's controller loses 2 life unless they pay {1} — a drain either way") {
+                CardIntentAnalyzer.analyze(cardRegistry.requireCard("Elesh Norn")).tags shouldContain IntentTag.DAMAGE_TO_PLAYERS
+            }
+        }
+
+        test("the target of an opponent-taxed payoff reads as the payoff does") {
+            val ability = cardRegistry.requireCard("Scarwood Bandits").script.activatedAbilities.single()
+            withClue("Scarwood Bandits: gaining control of the artifact, unless an opponent pays {2}, is aimed at theirs") {
+                intents.effectTargetPolarities(ability.effect, ability.targetRequirements, "Scarwood Bandits") shouldBe
+                    listOf(TargetPolarity.HARMFUL)
             }
         }
     }

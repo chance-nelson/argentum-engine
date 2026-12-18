@@ -293,8 +293,7 @@
         ],
         "replacementEffects": [
             {
-                "type": "ReplaceDamageWithCounters",
-                "counterType": "PLUS_ONE_PLUS_ONE",
+                "type": "PreventDamage",
                 "appliesTo": {
                     "type": "DamageEvent",
                     "recipient": {
@@ -305,6 +304,15 @@
                             ]
                         }
                     }
+                },
+                "onPrevented": {
+                    "type": "AddDynamicCounters",
+                    "counterType": "PLUS_ONE_PLUS_ONE",
+                    "amount": {
+                        "type": "ContextProperty",
+                        "key": "WOULD_BE_DAMAGE_AMOUNT"
+                    },
+                    "target": "Self"
                 }
             }
         ]
@@ -1901,7 +1909,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard"
                     },
@@ -1971,7 +1979,7 @@
                             "amount": 8
                         },
                         "right": {
-                            "type": "Count",
+                            "type": "AggregateZone",
                             "player": "You",
                             "zone": "Hand"
                         }
@@ -1980,7 +1988,7 @@
                 "interveningIf": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
@@ -2675,15 +2683,13 @@
                     "effect": {
                         "type": "ModifyStats",
                         "powerModifier": {
-                            "type": "Count",
+                            "type": "AggregateBattlefield",
                             "player": "You",
-                            "zone": "Battlefield",
                             "filter": "creature"
                         },
                         "toughnessModifier": {
-                            "type": "Count",
+                            "type": "AggregateBattlefield",
                             "player": "You",
-                            "zone": "Battlefield",
                             "filter": "creature"
                         },
                         "target": {
@@ -3007,8 +3013,10 @@
                         {
                             "type": "GrantMayPlayFromExile",
                             "from": "gathered0",
-                            "expiry": "Permanent",
-                            "condition": "YouControlSource"
+                            "expiry": {
+                                "type": "WhileYouControlSource",
+                                "sourceDescription": "this creature"
+                            }
                         }
                     ]
                 },
@@ -3193,12 +3201,14 @@
                                 "withoutPayingManaCost": true,
                                 "additionalCost": "PayLifeEqualToManaValueOfSpell"
                             },
-                            "target": "Self"
+                            "target": "Self",
+                            "gainsAbility": false
                         },
                         {
                             "type": "GrantStaticAbility",
                             "ability": "LookAtTopOfLibrary",
-                            "target": "Self"
+                            "target": "Self",
+                            "gainsAbility": false
                         }
                     ]
                 },
@@ -5774,9 +5784,8 @@
                 "effect": {
                     "type": "CreateToken",
                     "count": {
-                        "type": "Count",
+                        "type": "AggregateBattlefield",
                         "player": "You",
-                        "zone": "Battlefield",
                         "filter": "creature Villain nontoken ctrl:you"
                     },
                     "power": 3,
@@ -5806,10 +5815,12 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "statePredicates": [
-                                        "CreatedBySource"
-                                    ]
+                                "group": {
+                                    "baseFilter": {
+                                        "statePredicates": [
+                                            "CreatedBySource"
+                                        ]
+                                    }
                                 }
                             },
                             "storeAs": "gathered0"
@@ -7626,8 +7637,9 @@
                     "id": "t0"
                 },
                 "interveningIf": {
-                    "type": "WasCastFromZone",
-                    "zone": "Graveyard"
+                    "type": "WasCast",
+                    "zone": "Graveyard",
+                    "zoneOwner": "You"
                 },
                 "descriptionOverride": "When this Equipment enters, if it was cast from your graveyard, attach it to target creature you control."
             }
@@ -13513,7 +13525,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "creature"
+                                "group": {
+                                    "baseFilter": "creature"
+                                }
                             },
                             "storeAs": "destroyAll_gathered"
                         },

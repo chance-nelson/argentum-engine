@@ -781,7 +781,7 @@
                 {
                     "type": "DealDamage",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "instant|sorcery"
@@ -1386,45 +1386,55 @@
                 "id": "Cavern Whisperer:1",
                 "trigger": "MutateEvent",
                 "effect": {
-                    "type": "ForEach",
-                    "space": {
-                        "type": "IterationSpace.Players",
-                        "players": "EachOpponent"
-                    },
-                    "body": {
-                        "type": "Composite",
-                        "effects": [
-                            {
-                                "type": "GatherCards",
-                                "source": {
-                                    "type": "FromZone",
-                                    "zone": "Hand"
-                                },
-                                "storeAs": "hand"
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "ForEach",
+                            "space": {
+                                "type": "IterationSpace.Players",
+                                "players": "EachOpponent"
                             },
-                            {
-                                "type": "SelectFromCollection",
-                                "from": "hand",
-                                "selection": {
-                                    "type": "ChooseExactly",
-                                    "count": {
-                                        "type": "Fixed",
-                                        "amount": 1
+                            "body": {
+                                "type": "Composite",
+                                "effects": [
+                                    {
+                                        "type": "GatherCards",
+                                        "source": {
+                                            "type": "FromZone",
+                                            "zone": "Hand"
+                                        },
+                                        "storeAs": "gathered1"
+                                    },
+                                    {
+                                        "type": "SelectFromCollection",
+                                        "from": "gathered1",
+                                        "selection": {
+                                            "type": "ChooseExactly",
+                                            "count": {
+                                                "type": "Fixed",
+                                                "amount": 1
+                                            }
+                                        },
+                                        "storeSelected": "selected2",
+                                        "prompt": "Choose a card to discard"
                                     }
-                                },
-                                "storeSelected": "discarded"
+                                ]
                             },
-                            {
-                                "type": "MoveCollection",
-                                "from": "discarded",
-                                "destination": {
-                                    "type": "ToZone",
-                                    "zone": "Graveyard"
-                                },
-                                "moveType": "Discard"
+                            "collectCollections": {
+                                "selected2": "collected3"
                             }
-                        ]
-                    }
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "collected3",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Graveyard"
+                            },
+                            "moveType": "Discard"
+                        }
+                    ],
+                    "descriptionOverride": "Each opponent discards a card"
                 }
             }
         ]
@@ -3356,11 +3366,13 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": {
-                                        "cardPredicates": [
-                                            "IsCreature",
-                                            "ManaValueIsOdd"
-                                        ]
+                                    "group": {
+                                        "baseFilter": {
+                                            "cardPredicates": [
+                                                "IsCreature",
+                                                "ManaValueIsOdd"
+                                            ]
+                                        }
                                     }
                                 },
                                 "storeAs": "gathered0"
@@ -3385,11 +3397,13 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": {
-                                        "cardPredicates": [
-                                            "IsCreature",
-                                            "ManaValueIsEven"
-                                        ]
+                                    "group": {
+                                        "baseFilter": {
+                                            "cardPredicates": [
+                                                "IsCreature",
+                                                "ManaValueIsEven"
+                                            ]
+                                        }
                                     }
                                 },
                                 "storeAs": "gathered0"
@@ -3827,13 +3841,13 @@
                     "scope": "Self"
                 },
                 "powerBonus": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "You",
                     "zone": "Graveyard",
                     "filter": "creature"
                 },
                 "toughnessBonus": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "You",
                     "zone": "Graveyard",
                     "filter": "creature"
@@ -7266,16 +7280,18 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsCreature"
-                                    ],
-                                    "statePredicates": [
-                                        {
-                                            "type": "IsBlockingEntity",
-                                            "reference": "TriggeringEntity"
-                                        }
-                                    ]
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsCreature"
+                                        ],
+                                        "statePredicates": [
+                                            {
+                                                "type": "IsBlockingEntity",
+                                                "reference": "TriggeringEntity"
+                                            }
+                                        ]
+                                    }
                                 }
                             },
                             "storeAs": "gathered0"
@@ -8102,7 +8118,10 @@
                     },
                     "id": "t0"
                 },
-                "interveningIf": "WasCast",
+                "interveningIf": {
+                    "type": "WasCast",
+                    "caster": "You"
+                },
                 "descriptionOverride": "When Lutri enters, if you cast it, copy target instant or sorcery spell you control. You may choose new targets for the copy."
             }
         ]
@@ -9494,7 +9513,8 @@
                                         "type": "ContextTarget",
                                         "index": 0
                                     },
-                                    "duration": "UntilYourNextTurn"
+                                    "duration": "UntilYourNextTurn",
+                                    "gainsAbility": false
                                 }
                             ]
                         }
@@ -11326,33 +11346,29 @@
         }
     ],
     "script": {
-        "staticAbilities": [
+        "triggeredAbilities": [
             {
-                "type": "GrantTriggeredAbility",
-                "ability": {
-                    "id": "Reconnaissance Mission:1",
-                    "trigger": {
-                        "type": "DealsDamageEvent",
-                        "damageType": "DamageCombat",
-                        "recipient": {
-                            "type": "RecipientPlayer",
-                            "player": "Any"
-                        }
+                "id": "Reconnaissance Mission:1",
+                "trigger": {
+                    "type": "DealsDamageEvent",
+                    "damageType": "DamageCombat",
+                    "recipient": {
+                        "type": "RecipientPlayer",
+                        "player": "Any"
                     },
-                    "effect": {
-                        "type": "Gated",
-                        "gate": "Gate.MayDecide",
-                        "then": {
-                            "type": "DrawCards",
-                            "count": {
-                                "type": "Fixed",
-                                "amount": 1
-                            }
+                    "sourceFilter": "creature ctrl:you"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "Gated",
+                    "gate": "Gate.MayDecide",
+                    "then": {
+                        "type": "DrawCards",
+                        "count": {
+                            "type": "Fixed",
+                            "amount": 1
                         }
                     }
-                },
-                "filter": {
-                    "baseFilter": "creature ctrl:you"
                 }
             }
         ]
@@ -11659,7 +11675,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "nonland permanent ctrl:opponent"
+                        "group": {
+                            "baseFilter": "nonland permanent ctrl:opponent"
+                        }
                     },
                     "storeAs": "destroyAll_gathered"
                 },
@@ -12935,7 +12953,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "instant|sorcery"
@@ -15416,20 +15434,22 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsNonland",
-                                        "IsPermanent"
-                                    ],
-                                    "controllerPredicate": {
-                                        "type": "ControllerAnd",
-                                        "predicates": [
-                                            "OwnedByYou",
-                                            "ControlledByYou"
-                                        ]
-                                    }
-                                },
-                                "excludeSelf": true
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsNonland",
+                                            "IsPermanent"
+                                        ],
+                                        "controllerPredicate": {
+                                            "type": "ControllerAnd",
+                                            "predicates": [
+                                                "OwnedByYou",
+                                                "ControlledByYou"
+                                            ]
+                                        }
+                                    },
+                                    "excludeSelf": true
+                                }
                             },
                             "storeAs": "gathered0"
                         },
@@ -15658,7 +15678,7 @@
                 {
                     "type": "DealDamage",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": {
@@ -15675,7 +15695,7 @@
                 {
                     "type": "GainLife",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": {

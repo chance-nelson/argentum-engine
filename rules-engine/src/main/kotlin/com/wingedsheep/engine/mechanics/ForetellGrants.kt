@@ -43,7 +43,8 @@ object ForetellGrants {
             ?.let { return (it as KeywordAbility.Foretell).cost }
 
         // "Equal to its mana cost" — a card with no mana cost has an unpayable foretell cost
-        // (CR 118.6), so it gains nothing it could cast.
+        // (CR 118.6), so it gains nothing it could cast. A split card is cast from exile by half,
+        // each at its own price ([grantedFaceForetellCosts]).
         if (cardDef.hasNoManaCost) return null
         val cardComponent = state.getEntity(cardId)?.get<CardComponent>() ?: return null
         val grant = applicableGrant(state, cardId, playerId, cardRegistry, predicateEvaluator) ?: return null

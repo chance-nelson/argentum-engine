@@ -16,6 +16,7 @@ import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.core.EngineServices
 import com.wingedsheep.engine.handlers.actions.ActionHandler
 import com.wingedsheep.engine.handlers.effects.EffectExecutorRegistry
+import com.wingedsheep.engine.mechanics.CyclingGrants
 import com.wingedsheep.engine.mechanics.mana.ManaPool
 import com.wingedsheep.engine.mechanics.mana.ManaSolver
 import com.wingedsheep.engine.registry.CardRegistry
@@ -29,7 +30,6 @@ import com.wingedsheep.engine.state.components.player.ManaPoolComponent
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.ManaCost
 import com.wingedsheep.sdk.core.Zone
-import com.wingedsheep.sdk.scripting.KeywordAbility
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.PreventCycling
 import kotlin.reflect.KClass
@@ -84,8 +84,8 @@ class TypecycleCardHandler(
         val cardDef = cardRegistry.getCard(cardComponent.cardDefinitionId)
             ?: return "Card definition not found"
 
-        val variant = findTypecyclingVariant(cardDef)
-            ?: return "This card doesn't have typecycling"
+        val variant = findTypecyclingVariant(state, action, cardDef)
+            ?: return "This card doesn't have that typecycling ability"
 
         if (action.paymentStrategy is PaymentStrategy.Explicit) {
             for (sourceId in action.paymentStrategy.manaAbilitiesToActivate) {
@@ -112,8 +112,8 @@ class TypecycleCardHandler(
         val cardDef = cardRegistry.getCard(cardComponent.cardDefinitionId)
             ?: return ExecutionResult.error(state, "Card definition not found")
 
-        val variant = findTypecyclingVariant(cardDef)
-            ?: return ExecutionResult.error(state, "This card doesn't have typecycling")
+        val variant = findTypecyclingVariant(state, action, cardDef)
+            ?: return ExecutionResult.error(state, "This card doesn't have that typecycling ability")
 
         var currentState = state
         val events = mutableListOf<GameEvent>()
@@ -259,8 +259,8 @@ class TypecycleCardHandler(
     }
 
     /**
-     * Unified view of the typecycling-family keywords. Plain `Cycling` (no search filter)
-     * is filtered out — that goes through `CycleCardHandler`. Typed cycling shares the
+     * Unified view of the typecycling-family keywords, printed or granted in hand. Plain `Cycling`
+     * (no search filter) is filtered out — that goes through `CycleCardHandler`. Typed cycling shares the
      * same cost-pay/discard/search pipeline; only the search filter and display prefix differ.
      */
     private data class TypecyclingVariant(
@@ -269,10 +269,17 @@ class TypecycleCardHandler(
         val description: String
     )
 
-    private fun findTypecyclingVariant(cardDef: com.wingedsheep.sdk.model.CardDefinition): TypecyclingVariant? {
-        val cycling = cardDef.keywordAbilities
-            .filterIsInstance<KeywordAbility.Cycling>()
-            .firstOrNull { it.searchFilter != null }
+    /** The printed or granted typecycling ability [action] names. */
+    private fun findTypecyclingVariant(
+        state: GameState,
+        action: TypecycleCard,
+        cardDef: com.wingedsheep.sdk.model.CardDefinition
+    ): TypecyclingVariant? {
+        val cycling = CyclingGrants.typecyclingOptions(
+            state, action.cardId, cardDef,
+            CyclingGrants.handGrants(state, action.playerId, cardRegistry, zones.predicateEvaluator),
+            zones.predicateEvaluator
+        ).firstOrNull { it.grantedBy == action.grantedBy && it.variantIndex == action.variantIndex }?.ability
             ?: return null
         return TypecyclingVariant(
             cost = cycling.cost,

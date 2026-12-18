@@ -306,6 +306,53 @@ describe('several selection costs on one spell (Ruthless Disposal)', () => {
   })
 })
 
+describe('two pickers that fill the same list (Soaring Stoneglider escaping under Underworld Breach)', () => {
+  const info = castAction({
+    actionType: 'CastSpell',
+    description: 'Cast Soaring Stoneglider',
+    action: { type: 'CastSpell', playerId: 'p1', cardId: 'glider' },
+    additionalCostInfo: {
+      costType: 'ExileFromGraveyard',
+      description: 'Exile two cards from your graveyard',
+      validExileTargets: ['a', 'b', 'c', 'd', 'e'],
+      exileMinCount: 2,
+      exileMaxCount: 2,
+      alsoRequired: [
+        {
+          costType: 'ExileFromGraveyard',
+          description: 'Exile three other cards from your graveyard',
+          validExileTargets: ['a', 'b', 'c', 'd', 'e'],
+          exileMinCount: 3,
+          exileMaxCount: 3,
+        },
+      ],
+    },
+  })
+
+  it('the second picker appends to the first, and offers only what the first left', () => {
+    const afterFirst = mergeResult(
+      info.action,
+      info,
+      { type: 'costPayment', costType: 'ExileFromGraveyard', selectedTargets: ['a' as never, 'b' as never] },
+      {} as never,
+    )
+    const captured: Record<string, unknown>[] = []
+    const store = {
+      startTargeting: (arg: Record<string, unknown>) => { captured.push(arg) },
+    } as unknown as Parameters<typeof enterPhase>[3]
+    enterPhase({ type: 'costPayment', costIndex: 1 }, info, afterFirst, store)
+    expect(captured[0]).toMatchObject({ validTargets: ['c', 'd', 'e'], minTargets: 3 })
+
+    const afterSecond = mergeResult(
+      afterFirst,
+      info,
+      { type: 'costPayment', costType: 'ExileFromGraveyard', selectedTargets: ['c' as never, 'd' as never, 'e' as never] },
+      {} as never,
+    )
+    expect(afterSecond).toMatchObject({ additionalCostPayment: { exiledCards: ['a', 'b', 'c', 'd', 'e'] } })
+  })
+})
+
 describe('enterPhase — sum-gated graveyard exile costs', () => {
   /**
    * Collect evidence N (CR 701.59a) and Baron Helmut Zemo's pip total are the same picker: any
@@ -868,5 +915,56 @@ describe('Tap any number of creatures — variable tap picker', () => {
       {} as never,
     )
     expect(merged).toMatchObject({ additionalCostPayment: { variableCostPermanents: ['a', 'c'] } })
+  })
+})
+
+describe('Suspend X (Aeon Chronicler)', () => {
+  const info = {
+    actionType: 'SuspendCardFromHand',
+    description: 'Suspend Aeon Chronicler',
+    manaCostString: '{X}{3}{U}',
+    hasXCost: true,
+    minX: 1,
+    maxAffordableX: 3,
+    action: { type: 'SuspendCardFromHand', playerId: 'p1', cardId: 'c1' },
+  } as unknown as LegalActionInfo
+
+  it('announces X first and submits it on the suspend action', () => {
+    expect(computePhases(info)).toEqual([{ type: 'xSelection' }])
+    expect(mergeResult(info.action, info, { type: 'xSelection', xValue: 2 }, {} as never)).toMatchObject({
+      type: 'SuspendCardFromHand',
+      xValue: 2,
+    })
+  })
+  it('pays with the hand-picked lands for the announced X', () => {
+    const manual = { ...info, availableManaSources: [{ entityId: 'l1' }, { entityId: 'l2' }] } as unknown as LegalActionInfo
+    expect(computePhases(manual, { autoTapEnabled: false })).toEqual([{ type: 'xSelection' }, { type: 'manaSource' }])
+    const withX = mergeResult(manual.action, manual, { type: 'xSelection', xValue: 2 }, {} as never)
+    const paid = mergeResult(withX, manual, { type: 'manaSource', selectedSources: ['l1', 'l2'] as never }, {} as never)
+    expect(paid).toMatchObject({
+      xValue: 2,
+      paymentStrategy: { type: 'Explicit', manaAbilitiesToActivate: ['l1', 'l2'] },
+    })
+  })
+})
+
+describe('cycling with a non-mana cost (Edge of Autumn, Street Wraith)', () => {
+  const cycle = (additionalCostInfo: Record<string, unknown>) =>
+    castAction({ actionType: 'CycleCard', action: { type: 'CycleCard', playerId: 'p1', cardId: 'edge' }, additionalCostInfo })
+
+  it('picks the land to sacrifice and submits it beside the chosen mana', () => {
+    const info = cycle({ costType: 'SacrificePermanent', description: 'Sacrifice a land', validSacrificeTargets: ['forest'], sacrificeCount: 1 })
+    expect(computePhases(info).map((p) => p.type)).toEqual(['costPayment'])
+    const paidFrom = { ...info.action, paymentStrategy: { type: 'Explicit', manaAbilitiesToActivate: ['island'] } } as never
+    expect(
+      mergeResult(paidFrom, info, { type: 'costPayment', costType: 'SacrificePermanent', selectedTargets: ['forest' as never] }, {} as never),
+    ).toMatchObject({
+      costPayment: { sacrificedPermanents: ['forest'] },
+      paymentStrategy: { type: 'Explicit', manaAbilitiesToActivate: ['island'] },
+    })
+  })
+
+  it('asks nothing for a life payment', () => {
+    expect(computePhases(cycle({ costType: 'PayLife', description: 'Pay 2 life' }))).toEqual([])
   })
 })

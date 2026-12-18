@@ -121,33 +121,39 @@ effect = DealDamageEffect(DynamicAmount.XValue, target)
 - **Lazy evaluation.** The AST is evaluated at the moment the engine needs the value, against the current
   game state. This naturally handles values that change over time without any special caching logic.
 - **Composability.** Arithmetic operations like `Add`, `Subtract`, and `Multiply` compose cleanly:
-  `DynamicAmount.Add(Fixed(1), Count(...))` is "1 plus the count of matching permanents."
+  `DynamicAmount.Add(Fixed(1), AggregateBattlefield(...))` is "1 plus the count of matching permanents."
 
 ### 1.3 Composable Filtering
 
 **Principle:** One universal filter type replaces hundreds of specific enum cases.
 
-Instead of maintaining separate filter types for every combination of card properties (e.g.,
-`TargetRedCreature`, `TargetTappedPermanent`, `ControlledCreatureWithFlying`), the engine uses a single
-`GameObjectFilter` that composes three predicate types:
+`GameObjectFilter` combines card, state and controller predicates. A candidate must satisfy all
+three groups. If `anyOf` contains alternatives, it must also match at least one complete branch.
 
 ```kotlin
 data class GameObjectFilter(
     val cardPredicates: List<CardPredicate> = emptyList(),
     val statePredicates: List<StatePredicate> = emptyList(),
     val controllerPredicate: ControllerPredicate? = null,
-    val matchAll: Boolean = true  // true = AND all predicates, false = OR
+    val anyOf: List<GameObjectFilter> = emptyList()
 )
 ```
 
-This enables fluent construction:
+Put restrictions shared by all branches outside the parentheses.
 
 ```kotlin
 GameObjectFilter.Creature                              // any creature
 GameObjectFilter.Creature.withColor(Color.BLACK)       // black creature
 GameObjectFilter.Creature.tapped().opponentControls()  // tapped creature opponent controls
 GameObjectFilter.Creature.powerAtMost(2)               // creature with power 2 or less
+(GameObjectFilter.Artifact or GameObjectFilter.Creature.tapped()).youControl()
 ```
+
+In the last example you must control the permanent. An untapped artifact qualifies, while a
+nonartifact creature must be tapped. The engine's `matchesFilterTree` applies that structure
+to live objects, intermediate projections and last-known information. Each caller supplies the
+predicate checks for its view of the same candidate. A projection shortcut is valid only when
+it represents the entire filter, including exclusions.
 
 **Why this matters:**
 
@@ -1147,6 +1153,18 @@ replayed when the shield is consumed.
 - **Composable with continuations.** Player choice between competing replacements pauses the
   pipeline and saves a `ReplacementChoiceContinuation`, which the `ReplacementContinuationResumer`
   pops when the decision arrives — no per-card bespoke dispatchers for each choice point.
+
+**Optional zone-change replacements: rewind and replay.** "If this permanent would be put into a
+graveyard, you may put it on top of its owner's library instead" (Pulmonic Sliver) is answered as the
+event would happen — and a permanent leaves the battlefield from dozens of places (a resolving spell,
+a sacrifice paid as a cost, a state-based action, combat damage), none of which can stop half-way
+through a zone change. Because an action is a pure function of the state it starts from, randomness
+included, the `ActionProcessor` doesn't pause the mover: a run that meets an unanswered optional
+replacement reads it as declined and finishes, the processor throws that run away, asks the question
+on the state the action started from (stacked above any question that state was already waiting on),
+and replays the action with the answer recorded in `GameState.replacementChoices`. Each new question
+costs one more rewind; the replay that meets none is the action's real result, and the players never
+see a discarded run. `engine/replacement/OptionalReplacements` holds the protocol.
 
 ### 2.8 State-Based Actions
 

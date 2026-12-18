@@ -8,6 +8,7 @@ import com.wingedsheep.sdk.scripting.targets.TargetChooser
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
 import com.wingedsheep.sdk.scripting.text.TextReplaceable
 import com.wingedsheep.sdk.scripting.text.TextReplacer
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 import kotlinx.serialization.Serializable
 
 /**
@@ -190,6 +191,14 @@ data class TriggeredAbility(
         require(allTargetRequirements.none { it.chooser == TargetChooser.Random } || allTargetRequirements.size == 1) {
             "A TargetChooser.Random target must be the triggered ability's only target requirement"
         }
+        // One decision covers all of a trigger's targets, and a mode's targets are always asked of the
+        // controller: in either place the controller would silently make the opponent's choice.
+        val modeTargets = (effect as? com.wingedsheep.sdk.scripting.effects.ModalEffect)
+            ?.modes?.flatMap { it.targetRequirements }.orEmpty()
+        require(modeTargets.none { it.chooser == TargetChooser.ControllingOpponent } &&
+            (allTargetRequirements.none { it.chooser == TargetChooser.ControllingOpponent } || allTargetRequirements.size == 1)) {
+            "A TargetChooser.ControllingOpponent target must be a triggered ability's only target, and never on a mode"
+        }
     }
 
     /** How many times this ability may trigger each turn — 1 for [oncePerTurn], [triggersPerTurn]
@@ -247,17 +256,12 @@ data class TriggeredAbility(
         val newTrigger = trigger.applyTextReplacement(replacer)
         val newEffect = effect.applyTextReplacement(replacer)
         val newTargetReq = targetRequirement?.applyTextReplacement(replacer)
-        var addlChanged = false
-        val newAddlTargetReqs = additionalTargetRequirements.map {
-            val n = it.applyTextReplacement(replacer)
-            if (n !== it) addlChanged = true
-            n
-        }
+        val newAddlTargetReqs = additionalTargetRequirements.applyTextReplacement(replacer)
         val newElseEffect = elseEffect?.applyTextReplacement(replacer)
         val newInterveningIf = interveningIf?.applyTextReplacement(replacer)
         val newRestriction = triggerRestriction?.applyTextReplacement(replacer)
         return if (newTrigger !== trigger || newEffect !== effect ||
-                   newTargetReq !== targetRequirement || addlChanged ||
+                   newTargetReq !== targetRequirement || newAddlTargetReqs !== additionalTargetRequirements ||
                    newElseEffect !== elseEffect || newInterveningIf !== interveningIf ||
                    newRestriction !== triggerRestriction)
             copy(trigger = newTrigger, effect = newEffect,

@@ -719,6 +719,88 @@
     ]
 }
 
+// Elvish Piper
+{
+    "name": "Elvish Piper",
+    "manaCost": "{3}{G}",
+    "typeLine": "Creature — Elf Shaman",
+    "oracleText": "{G}, {T}: You may put a creature card from your hand onto the battlefield.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 1
+    },
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Elvish Piper:1",
+                "cost": {
+                    "type": "CostComposite",
+                    "costs": [
+                        {
+                            "type": "CostAtomWrapper",
+                            "atom": {
+                                "type": "AtomMana",
+                                "cost": "{G}"
+                            }
+                        },
+                        "CostTap"
+                    ]
+                },
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "GatherCards",
+                            "source": {
+                                "type": "FromZone",
+                                "zone": "Hand",
+                                "filter": "creature"
+                            },
+                            "storeAs": "put_candidates"
+                        },
+                        {
+                            "type": "SelectFromCollection",
+                            "from": "put_candidates",
+                            "selection": {
+                                "type": "ChooseUpTo",
+                                "count": {
+                                    "type": "Fixed",
+                                    "amount": 1
+                                }
+                            },
+                            "storeSelected": "putting"
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "putting",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Battlefield"
+                            }
+                        }
+                    ]
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "104",
+        "rarity": "RARE",
+        "artist": "Scott M. Fischer",
+        "flavorText": "From Gaea grew the world, and the world was silent. From Gaea grew the world's elves, and the world was silent no more.\n—Elvish teaching",
+        "imageUri": "https://cards.scryfall.io/normal/front/5/5/55e76333-0959-4572-a1ca-d77f76da1279.jpg?1783946063",
+        "rulings": [
+            {
+                "date": "2007-05-01",
+                "text": "Putting the card onto the battlefield is optional. When the ability resolves, you can choose not to."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Flame Jet
 {
     "name": "Flame Jet",
@@ -2273,6 +2355,52 @@
     ]
 }
 
+// Thieving Magpie
+{
+    "name": "Thieving Magpie",
+    "manaCost": "{2}{U}{U}",
+    "typeLine": "Creature — Bird",
+    "oracleText": "Flying\nWhenever this creature deals damage to an opponent, draw a card.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 3
+    },
+    "keywords": [
+        "FLYING"
+    ],
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Thieving Magpie:1",
+                "trigger": {
+                    "type": "DealsDamageEvent",
+                    "recipient": {
+                        "type": "RecipientPlayer",
+                        "player": "EachOpponent"
+                    }
+                },
+                "effect": {
+                    "type": "DrawCards",
+                    "count": {
+                        "type": "Fixed",
+                        "amount": 1
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "49",
+        "rarity": "UNCOMMON",
+        "artist": "Una Fricker",
+        "flavorText": "Rayne once made several unkind comparisons between the bird's naked opportunism and Urza's.",
+        "imageUri": "https://cards.scryfall.io/normal/front/2/b/2b6b23b9-4569-40ff-988f-ad1d5d3fe573.jpg?1783946076"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
 // Thran Dynamo
 {
     "name": "Thran Dynamo",
@@ -2775,6 +2903,49 @@
         "collectorNumber": "124",
         "artist": "Ray Lago",
         "imageUri": "https://cards.scryfall.io/normal/front/3/2/325d9372-01c9-4e99-a966-13c8f8566e2e.jpg"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
+// Yavimaya Enchantress
+{
+    "name": "Yavimaya Enchantress",
+    "manaCost": "{2}{G}",
+    "typeLine": "Creature — Human Druid",
+    "oracleText": "This creature gets +1/+1 for each enchantment on the battlefield.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "GrantDynamicStats",
+                "filter": {
+                    "baseFilter": "permanent",
+                    "scope": "Self"
+                },
+                "powerBonus": {
+                    "type": "AggregateBattlefield",
+                    "player": "Each",
+                    "filter": "enchantment"
+                },
+                "toughnessBonus": {
+                    "type": "AggregateBattlefield",
+                    "player": "Each",
+                    "filter": "enchantment"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "125",
+        "rarity": "UNCOMMON",
+        "artist": "Matthew D. Wilson",
+        "flavorText": "From each seed, a world. From each world, a thousand seeds.",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/9/c9e3934e-6169-416e-92bb-359e41900c3b.jpg?1783946058"
     },
     "colorIdentityOverride": [
         "GREEN"

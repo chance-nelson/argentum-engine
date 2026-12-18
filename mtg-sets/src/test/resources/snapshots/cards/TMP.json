@@ -576,7 +576,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "land Island"
+                        "group": {
+                            "baseFilter": "land Island"
+                        }
                     },
                     "storeAs": "destroyAll_gathered"
                 },
@@ -2230,6 +2232,53 @@
     ]
 }
 
+// Furnace of Rath
+{
+    "name": "Furnace of Rath",
+    "manaCost": "{1}{R}{R}{R}",
+    "typeLine": "Enchantment",
+    "oracleText": "If a source would deal damage to a permanent or player, it deals double that damage to that permanent or player instead.",
+    "script": {
+        "replacementEffects": [
+            {
+                "type": "DoubleDamage",
+                "appliesTo": "DamageEvent"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "177",
+        "rarity": "RARE",
+        "artist": "John Matson",
+        "imageUri": "https://cards.scryfall.io/normal/front/6/0/606abea6-109a-4dd5-99cf-0d5ce492d7f0.jpg?1783946630",
+        "rulings": [
+            {
+                "date": "2005-08-01",
+                "text": "If multiple effects modify how damage will be dealt, the player who would be dealt damage or the controller of the creature that would be dealt damage chooses the order to apply the effects. For example, Mending Hands says, \"Prevent the next 4 damage that would be dealt to any target this turn.\" Suppose a spell would deal 5 damage to a player who has cast Mending Hands targeting themselves. That player can either (a) prevent 4 damage first and then let Furnace of Rath double the remaining 1 damage, taking 2 damage, or (b) double the damage to 10 and then prevent 4 damage, taking 6 damage."
+            },
+            {
+                "date": "2004-10-04",
+                "text": "If a spell or ability damages multiple things, divide up the damage before applying this effect. This means you can't normally end up with an odd amount of damage on something."
+            },
+            {
+                "date": "2004-10-04",
+                "text": "The trample rules cause damage to be divided before it is doubled."
+            },
+            {
+                "date": "2004-10-04",
+                "text": "If you have two of these on the battlefield, the damage is multiplied by 4."
+            },
+            {
+                "date": "2004-10-04",
+                "text": "The multiplied damage counts in all ways as if it came from the original source. Furnace of Rath is not the source."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
 // Fylamarid
 {
     "name": "Fylamarid",
@@ -2945,6 +2994,68 @@
     "colorIdentityOverride": []
 }
 
+// Knight of Dusk
+{
+    "name": "Knight of Dusk",
+    "manaCost": "{1}{B}{B}",
+    "typeLine": "Creature — Human Knight",
+    "oracleText": "{B}{B}: Destroy target creature blocking this creature.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Knight of Dusk:1",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomMana",
+                        "cost": "{B}{B}"
+                    }
+                },
+                "effect": {
+                    "type": "MoveToZone",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "destination": "Graveyard",
+                    "byDestruction": true
+                },
+                "targetRequirements": [
+                    {
+                        "type": "TargetObject",
+                        "filter": {
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsCreature"
+                                ],
+                                "statePredicates": [
+                                    "IsBlockingSource"
+                                ]
+                            }
+                        },
+                        "id": "t0"
+                    }
+                ],
+                "descriptionOverride": "{B}{B}: Destroy target creature blocking this creature."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "140",
+        "rarity": "UNCOMMON",
+        "artist": "Ron Spencer",
+        "flavorText": "Fall like night upon the foe.\n—Motto of the Knights of Dusk",
+        "imageUri": "https://cards.scryfall.io/normal/front/8/a/8aba09c4-9259-4743-9e4a-a63505f1efe6.jpg?1783946638"
+    },
+    "colorIdentityOverride": [
+        "BLACK"
+    ]
+}
+
 // Krakilin
 {
     "name": "Krakilin",
@@ -3084,7 +3195,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "creature"
+                        "group": {
+                            "baseFilter": "creature"
+                        }
                     },
                     "storeAs": "gathered2"
                 },
@@ -4168,7 +4281,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "creature green"
+                        "group": {
+                            "baseFilter": "creature green"
+                        }
                     },
                     "storeAs": "destroyAll_gathered"
                 },
@@ -4790,6 +4905,44 @@
     ]
 }
 
+// Root Maze
+{
+    "name": "Root Maze",
+    "manaCost": "{G}",
+    "typeLine": "Enchantment",
+    "oracleText": "Artifacts and lands enter tapped.",
+    "script": {
+        "replacementEffects": [
+            {
+                "type": "PermanentsEnterTapped",
+                "appliesTo": {
+                    "type": "ZoneChangeEvent",
+                    "filter": "artifact",
+                    "to": "Battlefield"
+                }
+            },
+            {
+                "type": "PermanentsEnterTapped",
+                "appliesTo": {
+                    "type": "ZoneChangeEvent",
+                    "filter": "land",
+                    "to": "Battlefield"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "250",
+        "rarity": "RARE",
+        "artist": "Rebecca Guay",
+        "flavorText": "\"We should step up repairs. I think the forest has plans for us.\"\n—Crovax",
+        "imageUri": "https://cards.scryfall.io/normal/front/9/9/99a12b74-f191-4362-81ab-77590ae5e68f.jpg?1783946612"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Rootbreaker Wurm
 {
     "name": "Rootbreaker Wurm",
@@ -4960,6 +5113,53 @@
         "artist": "Brom",
         "flavorText": "\"Bitter water vicious wave\nShadow-cold shallows root-made maze\nHome's angry embrace.\"\n—*Rootwater Saga*",
         "imageUri": "https://cards.scryfall.io/normal/front/c/d/cdf7ea34-2cde-4ec5-9b12-99b0002da986.jpg"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
+// Rootwater Matriarch
+{
+    "name": "Rootwater Matriarch",
+    "manaCost": "{2}{U}{U}",
+    "typeLine": "Creature — Merfolk",
+    "oracleText": "{T}: Gain control of target creature for as long as that creature is enchanted.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 3
+    },
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Rootwater Matriarch:1",
+                "cost": "CostTap",
+                "effect": {
+                    "type": "GainControl",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "duration": "WhileAffectedEnchanted"
+                },
+                "targetRequirements": [
+                    {
+                        "type": "TargetObject",
+                        "filter": {
+                            "baseFilter": "creature"
+                        },
+                        "id": "t0"
+                    }
+                ],
+                "descriptionOverride": "{T}: Gain control of target creature for as long as that creature is enchanted."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "83",
+        "rarity": "RARE",
+        "artist": "Randy Gallegos",
+        "imageUri": "https://cards.scryfall.io/normal/front/e/c/ec46812d-0721-4e93-b1a7-1d38f477fab6.jpg"
     },
     "colorIdentityOverride": [
         "BLUE"
@@ -5500,6 +5700,55 @@
     },
     "colorIdentityOverride": [
         "RED"
+    ]
+}
+
+// Shimmering Wings
+{
+    "name": "Shimmering Wings",
+    "manaCost": "{U}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant creature\nEnchanted creature has flying.\n{U}: Return this Aura to its owner's hand.",
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Shimmering Wings:1",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomMana",
+                        "cost": "{U}"
+                    }
+                },
+                "effect": {
+                    "type": "MoveToZone",
+                    "target": "Self",
+                    "destination": "Hand"
+                },
+                "descriptionOverride": "{U}: Return this Aura to its owner's hand."
+            }
+        ],
+        "staticAbilities": [
+            {
+                "type": "GrantKeyword",
+                "keyword": "FLYING"
+            }
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "creature"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "87",
+        "artist": "Steve Luke",
+        "flavorText": "The brighter the wings, the deeper the impact crater.",
+        "imageUri": "https://cards.scryfall.io/normal/front/a/6/a6a8dc46-04c7-479a-90c1-b55e6c67e0e3.jpg?1783946651"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
     ]
 }
 
@@ -6430,6 +6679,44 @@
         "artist": "Terese Nielsen",
         "flavorText": "\"I concede it was a cheap shot, but it was the only one I could afford.\"\n—Gerrard of the *Weatherlight*",
         "imageUri": "https://cards.scryfall.io/normal/front/c/0/c09c0da6-37a7-42ba-b264-18898ee372f0.jpg?1562056397"
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
+// Sudden Impact
+{
+    "name": "Sudden Impact",
+    "manaCost": "{3}{R}",
+    "typeLine": "Instant",
+    "oracleText": "Sudden Impact deals damage to target player equal to the number of cards in that player's hand.",
+    "script": {
+        "spellEffect": {
+            "type": "DealDamage",
+            "amount": {
+                "type": "AggregateZone",
+                "player": "TargetPlayer",
+                "zone": "Hand"
+            },
+            "target": {
+                "type": "BoundVariable",
+                "name": "t0"
+            }
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetPlayer",
+                "id": "t0"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "208",
+        "rarity": "UNCOMMON",
+        "artist": "Alan Pollack",
+        "flavorText": "The *Predator* roared like an unruly beast, and the *Weatherlight* suddenly listed. \"No!\" screamed Hanna.",
+        "imageUri": "https://cards.scryfall.io/normal/front/1/d/1d7fd516-4b0d-407f-b0c2-d656ad160b8d.jpg?1783946623"
     },
     "colorIdentityOverride": [
         "RED"

@@ -3,8 +3,11 @@ package com.wingedsheep.ai.engine
 import com.wingedsheep.ai.engine.evaluation.BoardPresence
 import com.wingedsheep.ai.engine.knowledge.CounterThresholds
 import com.wingedsheep.ai.engine.knowledge.IntentCatalog
+import com.wingedsheep.ai.engine.evaluation.SuspendedCards
+import com.wingedsheep.engine.state.components.battlefield.SuspendedComponent
 import com.wingedsheep.engine.core.ActivateAbility
 import com.wingedsheep.engine.core.CastSpell
+import com.wingedsheep.engine.core.CycleCard
 import com.wingedsheep.engine.core.GameAction
 import com.wingedsheep.engine.legalactions.AdditionalCostData
 import com.wingedsheep.engine.legalactions.LegalAction
@@ -48,6 +51,7 @@ internal object SelectionCostPayment {
         val (existing, payerId) = when (gameAction) {
             is CastSpell -> (gameAction.additionalCostPayment ?: AdditionalCostPayment()) to gameAction.playerId
             is ActivateAbility -> (gameAction.costPayment ?: AdditionalCostPayment()) to gameAction.playerId
+            is CycleCard -> (gameAction.costPayment ?: AdditionalCostPayment()) to gameAction.playerId
             else -> return gameAction
         }
         val order = CandidateOrder(
@@ -57,10 +61,11 @@ internal object SelectionCostPayment {
         val xValue = (gameAction as? CastSpell)?.xValue ?: 0
         val primary = thresholdTap(state, gameAction, info, existing, order, intents)
             ?: plain(info, existing, order, xValue) ?: return gameAction
-        val payment = info.alsoRequired.fold(primary) { acc, extra -> plain(extra, acc, order, xValue) ?: acc }
+        val payment = info.alsoRequired.fold(primary) { acc, extra -> plain(extra, acc, order, xValue, alongside = true) ?: acc }
         return when (gameAction) {
             is CastSpell -> gameAction.copy(additionalCostPayment = payment)
             is ActivateAbility -> gameAction.copy(costPayment = payment)
+            is CycleCard -> gameAction.copy(costPayment = payment)
             else -> gameAction
         }
     }
@@ -121,13 +126,15 @@ internal object SelectionCostPayment {
         existing: AdditionalCostPayment,
         cheapestFirst: CandidateOrder,
         xValue: Int,
-    ): AdditionalCostPayment? = selection(info, existing, cheapestFirst, xValue)
+        alongside: Boolean = false,
+    ): AdditionalCostPayment? = selection(info, existing, cheapestFirst, xValue, alongside)
         ?.let { withFixedCounterRemovals(info, it, cheapestFirst) }
 
     /**
      * "Remove three counters from among creatures you control" (Lieutenant Commander Data): the
-     * fixed total, riding on whichever payload carries it. -1/-1 counters go first — shedding one
-     * is a gain — then the rest come off the least valuable permanents first, so the counters
+     * fixed total, riding on whichever payload carries it. Counters whose loss is a gain go first:
+     * -1/-1 counters, then time counters on suspended cards, which bring their free casts closer
+     * (Rift Elemental), the card that gains most by it first. The rest come off the least valuable permanents first, so the counters
      * that are given up are the cheapest ones. An X total is left to the caller that chose X.
      */
     private fun withFixedCounterRemovals(
@@ -141,7 +148,17 @@ internal object SelectionCostPayment {
         val order = cheapestFirst.permanents(byId.keys.toList())
         val pool = order.flatMap { id ->
             byId.getValue(id).availableCountersByType.entries.map { (type, count) -> Triple(id, type, count) }
-        }.sortedBy { (_, type, _) -> if (type == CounterType.MINUS_ONE_MINUS_ONE.printed) 0 else 1 }
+        }.sortedWith(
+            compareBy<Triple<EntityId, String, Int>> { (id, type, _) ->
+                when {
+                    type == CounterType.MINUS_ONE_MINUS_ONE.printed -> 0
+                    type == CounterType.TIME.printed && cheapestFirst.isSuspended(id) -> 1
+                    else -> 2
+                }
+            }.thenByDescending { (id, type, _) ->
+                if (type == CounterType.TIME.printed) cheapestFirst.suspendedGain(id) else 0.0
+            }
+        )
         var remaining = total
         val removals = mutableListOf<DistributedCounterRemoval>()
         for ((id, type, available) in pool) {
@@ -158,33 +175,47 @@ internal object SelectionCostPayment {
         existing: AdditionalCostPayment,
         cheapestFirst: CandidateOrder,
         xValue: Int,
-    ): AdditionalCostPayment? = when (info.costType) {
+        alongside: Boolean,
+    ): AdditionalCostPayment? {
+        // A further picker of the same cast ([alongside]) adds to the list the ones before it filled
+        // — escape's exile beside a printed one, a forage Food beside "sacrifice a creature" — and
+        // never names what they took. The first picker fills its list afresh, so paying an offer
+        // again doesn't pay it twice.
+        fun add(current: List<EntityId>, pick: (Set<EntityId>) -> List<EntityId>): List<EntityId> =
+            if (alongside) current + pick(current.toSet()) else pick(emptySet())
+        return when (info.costType) {
         "RemoveCounters" -> existing
         "Blight" -> existing.copy(blightTargets = info.validBlightTargets.take(1))
         // "Put a -1/-1 counter on a creature you control" (Lethal Sting): the cheapest creature takes it.
         "PutCounters" -> existing.copy(
             counterPlacementTargets = cheapestFirst.permanents(info.validCounterPlacementTargets).take(1)
         )
-        "Behold" -> existing.copy(beheldCards = info.validBeholdTargets.take(info.beholdCount))
+        "Behold" -> existing.copy(beheldCards = add(existing.beheldCards) { (info.validBeholdTargets - it).take(info.beholdCount) })
         // "Reveal an Elemental card from your hand" (Flamekin Bladewhirl): the cards stay in hand.
-        "RevealCard" -> existing.copy(revealedCards = info.validRevealTargets.take(info.revealCount))
+        "RevealCard" -> existing.copy(revealedCards = add(existing.revealedCards) { (info.validRevealTargets - it).take(info.revealCount) })
         "TapPermanents" -> existing.copy(
-            tappedPermanents = cheapestFirst.permanents(info.validTapTargets).take(info.tapCount)
+            tappedPermanents = add(existing.tappedPermanents) { cheapestFirst.permanents(info.validTapTargets - it).take(info.tapCount) }
         )
         // "Discard X cards" (Nahiri's Wrath): exactly the cast's announced X.
         "DiscardCard" -> existing.copy(
-            discardedCards = discards(
-                cheapestFirst.state, info, cheapestFirst.cardsInHand(info.validDiscardTargets),
-                if (info.countIsX) xValue else info.discardCount
-            )
+            discardedCards = add(existing.discardedCards) {
+                discards(
+                    cheapestFirst.state, info, cheapestFirst.cardsInHand(info.validDiscardTargets - it),
+                    if (info.countIsX) xValue else info.discardCount
+                )
+            }
         )
         "SacrificePermanent" -> existing.copy(
-            sacrificedPermanents = cheapestFirst.permanents(info.validSacrificeTargets).take(info.sacrificeCount)
+            sacrificedPermanents = add(existing.sacrificedPermanents) {
+                cheapestFirst.permanents(info.validSacrificeTargets - it).take(info.sacrificeCount)
+            }
         )
         "BouncePermanent" -> existing.copy(
-            bouncedPermanents = cheapestFirst.permanents(info.validBounceTargets).take(info.bounceCount)
+            bouncedPermanents = add(existing.bouncedPermanents) { cheapestFirst.permanents(info.validBounceTargets - it).take(info.bounceCount) }
         )
-        "ExileFromGraveyard" -> existing.copy(exiledCards = info.validExileTargets.take(info.exileMinCount))
+        "ExileFromGraveyard" -> existing.copy(
+            exiledCards = add(existing.exiledCards) { (info.validExileTargets - it).take(info.exileMinCount) }
+        )
         // "Tap any number of untapped creatures you control": every candidate when the spell scales
         // with the count (Burn at the Stake's three damage per creature tapped), else only the floor.
         "TapVariable" -> {
@@ -198,6 +229,7 @@ internal object SelectionCostPayment {
                 .take(if (info.countIsX) xValue else info.sacrificeCount)
         )
         else -> null
+        }
     }
 
     /**
@@ -270,6 +302,11 @@ internal object SelectionCostPayment {
         /** The spell scales with the creatures its "tap any number" cost taps ([tapsForPayoff]). */
         val tapsForPayoff: Boolean = false,
     ) {
+        private companion object {
+            /** More than the tapped/untapped gap between two lands, less than any real permanent is worth. */
+            const val ABILITY_LAND_PREMIUM = 0.5
+        }
+
         private val handValue by lazy { payerId?.let { CardSelectionValue.of(state, it, intents) } }
 
         fun permanents(candidates: List<EntityId>): List<EntityId> {
@@ -277,9 +314,28 @@ internal object SelectionCostPayment {
             val projected = state.projectedState
             return candidates.sortedBy { id ->
                 val card = state.getEntity(id)?.get<CardComponent>() ?: return@sortedBy 0.0
-                BoardPresence.permanentValue(state, projected, id, card, intents)
+                BoardPresence.permanentValue(state, projected, id, card, intents) + landAbilityValue(card)
             }
         }
+
+        /**
+         * The evaluator prices every land alike, so without this "sacrifice a land" took a tapped
+         * Treetop Village over an untapped Forest. A land that does more than make mana goes after
+         * the ones that don't.
+         */
+        private fun landAbilityValue(card: CardComponent): Double {
+            if (!card.isLand) return 0.0
+            val abilities = intents.definition(card.name)?.script?.activatedAbilities ?: return 0.0
+            return if (abilities.any { !it.isManaAbility }) ABILITY_LAND_PREMIUM else 0.0
+        }
+
+        private val suspendedCards by lazy { SuspendedCards(intents) }
+
+        fun isSuspended(id: EntityId): Boolean = state.getEntity(id)?.has<SuspendedComponent>() == true
+
+        /** What the payer gains from one time counter coming off their suspended card [id]; 0 if it isn't one. */
+        fun suspendedGain(id: EntityId): Double =
+            payerId?.let { suspendedCards.counterRemovalGain(state, state.projectedState, id, it) } ?: 0.0
 
         fun cardsInHand(candidates: List<EntityId>): List<EntityId> {
             if (candidates.size < 2) return candidates

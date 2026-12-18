@@ -51,6 +51,16 @@ data class AssignAsUnblockedContinuation(
 ) : AnswerContinuation
 
 /**
+ * Assign and deal this step's combat damage, once the creatures turned face up to assign it have made
+ * their turned-face-up choices (Illusionary Mask's rider on an Aquamorph Entity): the power they
+ * assign is the chosen one.
+ *
+ * @property firstStrike Whether this is the first strike combat damage step
+ */
+@Serializable
+data class AssignCombatDamageContinuation(val firstStrike: Boolean) : AutomaticContinuation
+
+/**
  * Resume combat damage after the player picks (or declines to pick) a creature for an unblocked
  * attacker with AssignUnblockedCombatDamageToDefendingCreature (Cunning Giant) to assign its
  * combat damage to.
@@ -74,7 +84,7 @@ data class AssignUnblockedToCreatureContinuation(
  * @property sourceId The spell/ability that is dealing the damage
  * @property controllerId The player who controls the effect
  * @property targets The targets that damage can be distributed among
- * @property effect The divided-damage effect that asked, when one did: the answer is replayed
+ * @property effect The divided effect that asked (damage, or a divided prevention shield), when one did: the answer is replayed
  *   through its executor as an announced division (with [context]), so whatever the effect stores
  *   ("creatures dealt damage this way") is stored on this path too. Null for the untargeted
  *   collection division, which deals the answer directly.
@@ -85,7 +95,7 @@ data class DistributeDamageContinuation(
     val controllerId: EntityId,
     val targets: List<EntityId>,
     val objectReferences: com.wingedsheep.engine.handlers.ObjectReferenceEnvironment = com.wingedsheep.engine.handlers.ObjectReferenceEnvironment(),
-    val effect: com.wingedsheep.sdk.scripting.effects.DividedDamageEffect? = null,
+    val effect: com.wingedsheep.sdk.scripting.effects.Effect? = null,
     val context: com.wingedsheep.engine.handlers.EffectContext? = null,
 ) : AnswerContinuation
 
@@ -243,7 +253,14 @@ data class RedirectDamageSourceContinuation(
     val redirectToRef: com.wingedsheep.engine.state.ObjectRef?,
     val duration: com.wingedsheep.sdk.scripting.Duration,
     val choices: List<com.wingedsheep.engine.handlers.effects.combat.ChosenDamageSource>,
-    val objectReferences: com.wingedsheep.engine.handlers.ObjectReferenceEnvironment = com.wingedsheep.engine.handlers.ObjectReferenceEnvironment()
+    val objectReferences: com.wingedsheep.engine.handlers.ObjectReferenceEnvironment = com.wingedsheep.engine.handlers.ObjectReferenceEnvironment(),
+    /** "The next N damage": the shield's capacity; null leaves it to [scope] when the shield is used up. */
+    val amount: Int? = null,
+    /** Permanents covered alongside [protectedId] ("you and/or permanents you control"). */
+    val protectedFilter: com.wingedsheep.sdk.scripting.GameObjectFilter? = null,
+    /** The source's next instance only, or all its damage for the [duration]. */
+    val scope: com.wingedsheep.sdk.scripting.effects.RedirectScope =
+        com.wingedsheep.sdk.scripting.effects.RedirectScope.NEXT_INSTANCE,
 ) : AnswerContinuation
 
 @Serializable

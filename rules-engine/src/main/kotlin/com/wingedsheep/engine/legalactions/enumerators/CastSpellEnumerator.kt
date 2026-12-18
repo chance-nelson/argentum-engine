@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.legalactions.enumerators
 
+import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.mechanics.cost.spell.AnyNumberForCostReductionCostKind
 import com.wingedsheep.engine.legalactions.surfacedRequirements
 import com.wingedsheep.engine.handlers.PredicateEvaluator
@@ -23,7 +24,9 @@ import com.wingedsheep.engine.handlers.actions.spell.optionalCostsManaPaid
 import com.wingedsheep.engine.mechanics.cost.spell.SpellCostEnumeration
 import com.wingedsheep.engine.mechanics.cost.spell.SpellCostOffer
 import com.wingedsheep.engine.mechanics.cost.spell.PutCountersOnPermanentCostKind
+import com.wingedsheep.engine.mechanics.cost.spell.CostLegs
 import com.wingedsheep.engine.mechanics.cost.spell.SpellCosts
+import com.wingedsheep.engine.mechanics.mana.CostCalculator
 import com.wingedsheep.engine.mechanics.cost.spell.VariablePermanentsCostKind
 import com.wingedsheep.engine.legalactions.utils.TargetEnumerationUtils
 import com.wingedsheep.engine.mechanics.cost.VariablePermanentsCost
@@ -98,31 +101,38 @@ class CastSpellEnumerator(
         val state = context.state
         val playerId = context.playerId
 
-        val hand = state.getHand(playerId)
-
         // Memory Vessel: "they can't play cards from their hand." Every card iterated here is in
-        // the hand zone, so a blanket skip enforces the restriction without touching exile/graveyard
-        // casts (those are enumerated by CastFromZoneEnumerator / ZoneActivatedAbilityEnumerator).
-        if (context.cantPlayCardsFromHand) return result
+        // a hand zone, so skipping the player's own hand enforces the restriction without touching
+        // exile/graveyard casts (those are enumerated by CastFromZoneEnumerator /
+        // ZoneActivatedAbilityEnumerator). Another player's hand the player may play from (Sen
+        // Triplets' PlayFromHandOf) is not "their hand", and is walked the same way as their own.
+        // Avatar's Wrath's "can't cast spells from anywhere other than their hands" shuts another
+        // player's hand too (CastPermissionUtils' hand-only rule reads the caster's own hand).
+        val openHands = if (context.restrictedToHandCasting) emptyList()
+        else com.wingedsheep.engine.legalactions.utils.HandPlayGrants.cardsInOpenHands(state, playerId)
+        val hand = if (context.cantPlayCardsFromHand) openHands
+        else if (openHands.isEmpty()) state.getHand(playerId)
+        else state.getHand(playerId) + openHands
+        if (hand.isEmpty()) return result
 
-        // A card whose only legal cast right now is a flash-carrying granted alternative cost
-        // (Primal Prayers) runs the whole primary-face path below, and everything that path added
-        // other than the granted-cost cast is pruned once the card is done: those casts have no
-        // timing permission of their own.
-        var grantedAltFlashOnly: Pair<EntityId, Int>? = null
-        fun pruneGrantedAltFlashOnly() {
-            val (_, fromIndex) = grantedAltFlashOnly ?: return
-            val added = result.subList(fromIndex, result.size)
+        // A card whose only legal casts right now are flash-carrying alternative costs — a granted
+        // one (Primal Prayers) or the card's own (Qasali Ambusher) — runs the whole primary-face
+        // path below, and everything that path added other than those alternative casts is pruned
+        // once the card is done: those casts have no timing permission of their own.
+        var altFlashOnly: AltFlashOnly? = null
+        fun pruneAltFlashOnly() {
+            val only = altFlashOnly ?: return
+            val added = result.subList(only.fromIndex, result.size)
             added.removeAll { legal ->
                 val cast = legal.action as? CastSpell
-                cast == null || !cast.useAlternativeCost || cast.alternativeCostType != AlternativeCostType.GRANTED
+                cast == null || !cast.useAlternativeCost || cast.alternativeCostType !in only.flashTypes
             }
-            grantedAltFlashOnly = null
+            altFlashOnly = null
         }
 
         // --- Normal spell casting ---
         for (cardId in hand) {
-            pruneGrantedAltFlashOnly()
+            pruneAltFlashOnly()
             val cardComponent = state.getEntity(cardId)?.get<CardComponent>() ?: continue
             if (cardComponent.typeLine.isLand) {
                 // A land's primary characteristics are *played*, not cast (PlayLandEnumerator
@@ -244,14 +254,15 @@ class CastSpellEnumerator(
                 }
                 if (com.wingedsheep.engine.mechanics.SplitSpellCasts.hasFuse(cardDef)) {
                     val fused = com.wingedsheep.engine.mechanics.SplitSpellCasts.fusedDefinition(cardDef)
-                    val face = cardDef.cardFaces.first().copy(name = "${cardDef.name} (fused)",
+                    val face = cardDef.cardFaces.first().copy(name = cardDef.name,
                         manaCost = fused.manaCost, typeLine = fused.typeLine, script = fused.script,
                         keywords = fused.keywords, oracleText = fused.oracleText)
-                    SplitFaceCastOffers.offer(context, cardId, fused, null, face, result, castFused = true)
+                    SplitFaceCastOffers.offer(context, cardId, fused, null, face, result,
+                        descriptionSuffix = " (fused)", castFused = true)
                     // Judge the free-cast source's filter against the fused spell, as the validator does.
                     if (context.costCalculator.hasFreeCastPermission(context.state, context.playerId, fused, com.wingedsheep.sdk.core.Zone.HAND)) {
                         SplitFaceCastOffers.offer(context, cardId, fused, null, face, result,
-                            descriptionSuffix = " without paying its mana cost", castFused = true,
+                            descriptionSuffix = " (fused) without paying its mana cost", castFused = true,
                             useWithoutPayingManaCost = true)
                     }
                 }
@@ -282,8 +293,12 @@ class CastSpellEnumerator(
                 context.costCalculator.alternativeCastingCostCovers(state, grant, cardDef)
             }
             if (!isInstant && !grantedFlash && !context.canPlaySorcerySpeed) {
-                if (coveringAltGrant?.asThoughFlash != true) continue
-                grantedAltFlashOnly = cardId to result.size
+                val flashTypes = buildSet {
+                    if (coveringAltGrant?.asThoughFlash == true) add(AlternativeCostType.GRANTED)
+                    if (cardDef.script.selfAlternativeCost?.asThoughFlash == true) add(AlternativeCostType.SELF_ALTERNATIVE)
+                }
+                if (flashTypes.isEmpty()) continue
+                altFlashOnly = AltFlashOnly(cardId, result.size, flashTypes)
             }
 
             // Check additional cost payability — each cost kind contributes its candidates to one
@@ -299,9 +314,15 @@ class CastSpellEnumerator(
             // Calculate effective cost after reductions (e.g., Goblin Warchief).
             // Uses minimum possible cost so target-conditional reductions (e.g., Dire Downdraft)
             // mark the spell as castable when a valid discounted target exists.
-            val mainPricing = context.costCalculator.priceByTargets(
-                state, cardDef, playerId, cardId, withTable = !context.skipAutoTapPreview,
-            )
+            // An either/or additional cost ("sacrifice a creature or pay {3}{B}") is priced per way
+            // of paying it: the mana half is an additional cost, so the reductions apply to it too
+            // (CR 601.2f). The ordinary cast pays every mana half (leg 0).
+            val costLegs = if (blightOrPayCost != null || orPayCost != null) CostLegs.of(additionalCosts) else null
+            val blightLeg = costLegs?.indexOfFirst { it.blight != null && it.insteadOfMana.isEmpty() }?.takeIf { it >= 0 }
+            val orPayLeg = costLegs?.indexOfFirst { it.blight == null && it.insteadOfMana.isNotEmpty() }?.takeIf { it >= 0 }
+            fun pricingFor(leg: Int?) = (if (leg == null) context.costCalculator else context.costCalculator.withCostLeg(leg))
+                .priceByTargets(state, cardDef, playerId, cardId, withTable = !context.skipAutoTapPreview)
+            val mainPricing = pricingFor(costLegs?.let { 0 })
             var effectiveCost = mainPricing.min
             // Generic reduction the printed generic can't absorb pays the announced X instead
             // (CR 601.2f) — Spectral Denial's discounts raise its X ceiling.
@@ -327,17 +348,11 @@ class CastSpellEnumerator(
                 }
             }
 
-            // Save base cost for blight path, then add extra mana for the "pay" path
-            val blightBaseCost = effectiveCost
-            if (blightOrPayCost != null) {
-                effectiveCost = effectiveCost + ManaCost.parse(blightOrPayCost.alternativeManaCost)
-            }
-
-            // Save base cost for the or-pay leg path, then add extra mana for the "pay" path
-            val orPayBaseCost = effectiveCost
-            if (orPayCost != null) {
-                effectiveCost = effectiveCost + ManaCost.parse(orPayCost.alternativeManaCost)
-            }
+            // The blight and or-pay legs' own prices, with the same "costs less for each" discount.
+            val blightPricing = blightLeg?.let(::pricingFor)?.reducedBy(offerReduction)
+            val orPayPricing = orPayLeg?.let(::pricingFor)?.reducedBy(offerReduction)
+            val blightBaseCost = blightPricing?.min ?: effectiveCost
+            val orPayBaseCost = orPayPricing?.min ?: effectiveCost
 
             // Spell-level waterbend additional cost (Avatar: The Last Airbender). A *mandatory*
             // waterbend amount is always part of the cost: a fixed {N}, or a literal {X} for the
@@ -568,11 +583,23 @@ class CastSpellEnumerator(
             // spell affordable for {0} when its gates are open. Emitted by its own branch below;
             // don't continue out before reaching it.
             // A free cast still owes the cost increases (CR 601.2f), so price it before offering it.
-            val freeCastCost = if (context.freeCastPermissionFor(cardId)) {
-                context.freeCastCost(cardDef, com.wingedsheep.sdk.core.Zone.HAND, cardId)
-            } else null
+            // A free cast waives only the mana cost: the mana half of an either/or is still owed.
+            val freeCastPermitted = context.freeCastPermissionFor(cardId)
+            fun freeCastCostFor(leg: Int?) = (if (leg == null) context.costCalculator else context.costCalculator.withCostLeg(leg))
+                .calculateFreeCastCost(state, cardDef, playerId, fromZone = com.wingedsheep.sdk.core.Zone.HAND, spellId = cardId)
+            val freeCastCost = if (freeCastPermitted) freeCastCostFor(costLegs?.let { 0 }) else null
             val canAffordFreeCast = freeCastCost != null && context.canPayMana(freeCastCost, spellContext)
-            if (!canAfford && !canAffordAlternative && !canAffordSelfAlternative && !canAffordEvoke && !canAffordImpending && !canAffordCleave && !canAffordOverload && !canAffordAwaken && !canAffordBlightPath && !canAffordOrPayPath && !canAffordFreeCast) {
+            // The free cast of each non-mana leg, when that leg can be paid.
+            val freeBlightCost = if (freeCastPermitted && blightLeg != null && offer.blightCreatures.isNotEmpty()) {
+                freeCastCostFor(blightLeg).takeIf { context.canPayMana(it, spellContext) }
+            } else null
+            val freeOrPayCost = if (freeCastPermitted && orPayLeg != null && orPayCost != null &&
+                SpellCosts.canPayFrom(costEnv, orPayCost.cost, offer.orPayTargets)
+            ) {
+                freeCastCostFor(orPayLeg).takeIf { context.canPayMana(it, spellContext) }
+            } else null
+            if (!canAfford && !canAffordAlternative && !canAffordSelfAlternative && !canAffordEvoke && !canAffordImpending && !canAffordCleave && !canAffordOverload && !canAffordAwaken && !canAffordBlightPath && !canAffordOrPayPath && !canAffordFreeCast &&
+                freeBlightCost == null && freeOrPayCost == null) {
                 // The primary face can't be paid for by any path. Normally we skip it entirely.
                 // But if this is an Adventure/Omen/modal-DFC card whose *secondary* face is
                 // affordable, surface a grayed-out placeholder for the primary face so the
@@ -623,32 +650,38 @@ class CastSpellEnumerator(
                 label: String,
                 baseCost: ManaCost,
                 legCostInfo: AdditionalCostData,
-                surcharge: ManaCost? = null,
+                pricing: CostCalculator.TargetPricedCost? = null,
+                free: Boolean = false,
             ) = OrPayPath(
-                label = label,
-                manaCostString = baseCost.toString(),
-                // The leg's base is the main path's before the surcharges it declines.
-                manaCostByTargetCount = mainPricing.byCount?.mapValues { (_, cost) ->
-                    cost.reduceGeneric(offerReduction).let { if (surcharge != null) it + surcharge else it }.toString()
-                },
-                autoTapPreview = if (context.skipAutoTapPreview) null else {
+                label = if (free) "Free, $label" else label,
+                manaCostString = baseCost.toString().ifEmpty { "{0}" },
+                manaCostByTargetCount = pricing?.byCountStrings(),
+                autoTapPreview = if (context.skipAutoTapPreview) null else if (baseCost.isEmpty()) emptyList() else {
                     context.manaSolver.solve(state, playerId, baseCost, precomputedSources = cachedSources)
                         ?.sources?.map { it.entityId }
                 },
                 costInfo = legCostInfo,
+                free = free,
             )
 
-            val blightPathInfo = if (canAffordBlightPath && blightOrPayCost != null) {
+            val blightCostInfo = blightOrPayCost?.let {
+                AdditionalCostData(
+                    description = "creature to blight",
+                    costType = "Blight",
+                    validBlightTargets = offer.blightCreatures,
+                    blightAmount = it.blightAmount
+                )
+            }
+            val blightPathInfo = if (canAffordBlightPath && blightOrPayCost != null && blightCostInfo != null) {
                 orPayPath(
                     label = "Blight ${blightOrPayCost.blightAmount}",
                     baseCost = blightBaseCost,
-                    legCostInfo = AdditionalCostData(
-                        description = "creature to blight",
-                        costType = "Blight",
-                        validBlightTargets = offer.blightCreatures,
-                        blightAmount = blightOrPayCost.blightAmount
-                    )
+                    legCostInfo = blightCostInfo,
+                    pricing = blightPricing,
                 )
+            } else null
+            val freeBlightPathInfo = if (freeBlightCost != null && blightOrPayCost != null && blightCostInfo != null) {
+                orPayPath("Blight ${blightOrPayCost.blightAmount}", freeBlightCost, blightCostInfo, free = true)
             } else null
 
             // The leg reuses its own cost's client picker ("SacrificePermanent", "DiscardCard",
@@ -656,16 +689,19 @@ class CastSpellEnumerator(
             // drive the exact same selection UI.
             val orPayPathInfo = if (canAffordOrPayPath && orPayCost != null) {
                 SpellCosts.present(costEnv, orPayCost.cost, offer.orPayTargets)?.let { (label, legCostInfo) ->
-                    orPayPath(
-                        label = label, baseCost = orPayBaseCost, legCostInfo = legCostInfo,
-                        surcharge = blightOrPayCost?.let { ManaCost.parse(it.alternativeManaCost) },
-                    )
+                    orPayPath(label = label, baseCost = orPayBaseCost, legCostInfo = legCostInfo, pricing = orPayPricing)
+                }
+            } else null
+            val freeOrPayPathInfo = if (freeOrPayCost != null && orPayCost != null) {
+                SpellCosts.present(costEnv, orPayCost.cost, offer.orPayTargets)?.let { (label, legCostInfo) ->
+                    orPayPath(label, freeOrPayCost, legCostInfo, free = true)
                 }
             } else null
 
             // Every or-pay leg emits the same shape of extra cast action, so the emission sites
-            // below just loop over them.
-            val orPayPaths = listOfNotNull(blightPathInfo, orPayPathInfo)
+            // below just loop over them. A free cast (Omniscience, Weftwalking) offers each leg too.
+            val orPayPaths = listOfNotNull(blightPathInfo, orPayPathInfo) +
+                listOfNotNull(freeBlightPathInfo, freeOrPayPathInfo)
 
             // Calculate X cost info if the spell has X in its cost (printed, or the waterbend {X}
             // folded in above).
@@ -718,7 +754,7 @@ class CastSpellEnumerator(
             // had flash if X is 3 or less", Silver Scrutiny) caps the X the offer may carry — the
             // cast-time re-check rejects anything above it.
             val instantSpeedViaOwnCondition = !isInstant && !hasFlash && !context.canPlaySorcerySpeed &&
-                cardDef.script.conditionalFlash != null && grantedAltFlashOnly?.first != cardId
+                cardDef.script.conditionalFlash != null && altFlashOnly?.cardId != cardId
             val maxAffordableX = if (instantSpeedViaOwnCondition && affordableX != null) {
                 context.castPermissionUtils.maxFlashX(state, cardId, playerId, affordableX) ?: continue
             } else affordableX
@@ -734,8 +770,6 @@ class CastSpellEnumerator(
             // reason an X cost forces its `xSelection` phase first.
             val manaCostByTargetCount = mainPricing.byCount?.mapValues { (_, cost) ->
                 var adjusted = cost.reduceGeneric(offerReduction)
-                if (blightOrPayCost != null) adjusted = adjusted + ManaCost.parse(blightOrPayCost.alternativeManaCost)
-                if (orPayCost != null) adjusted = adjusted + ManaCost.parse(orPayCost.alternativeManaCost)
                 if (mandatoryWaterbend) {
                     adjusted = adjusted + ManaCost.parse(if (spellWaterbend.isX) "{X}" else "{${spellWaterbend.amount}}")
                 }
@@ -765,8 +799,8 @@ class CastSpellEnumerator(
                     ?.sources?.map { it.entityId }
             }
 
-            // The division the spell announces as it is cast (CR 601.2d) — divided damage, or a
-            // counter division. A board-derived total is known now (a cast-time capture reads its own
+            // The division the spell announces as it is cast (CR 601.2d) — divided damage, a
+            // divided prevention shield, or a counter division. A board-derived total is known now (a cast-time capture reads its own
             // amount); one that reads X is re-priced per offer once X is fixed
             // ([expandSacrificeDefinedX]). A counter pool that reads a mana-paid X can't be priced
             // before X is chosen, so it isn't offered here and divides at resolution instead.
@@ -780,10 +814,10 @@ class CastSpellEnumerator(
                     cardDef.script.castTimeCaptures
                 )
             }
-            val requiresDamageDistribution = division is DividedDamageEffect ||
-                (division != null && !cardDef.manaCost.hasX && (totalDamageToDistribute ?: 0) > 0)
+            val requiresDamageDistribution = division != null && (AnnouncedDivision.mustBeAnnouncedAtCast(division) ||
+                (!cardDef.manaCost.hasX && (totalDamageToDistribute ?: 0) > 0))
             val minDamagePerTarget = division?.takeIf { requiresDamageDistribution }?.let(AnnouncedDivision::minPerTarget)
-            val distributionUnit = division?.takeIf { requiresDamageDistribution }?.let(AnnouncedDivision::counterUnit)
+            val distributionUnit = division?.takeIf { requiresDamageDistribution }?.let(AnnouncedDivision::unit)
             val distributionTargetGroup = division?.takeIf { requiresDamageDistribution }
                 ?.let { AnnouncedDivision.groupIndex(it, cardDef.script.targetRequirements) }
 
@@ -847,7 +881,9 @@ class CastSpellEnumerator(
                         ?: selfAltCost.additionalCosts
                             .takeIf { it.isNotEmpty() && addlCostInfo == null && selfAltEffective.cmc == 0 && !selfAltEffective.hasX }
                             ?.joinToString(", ") { it.description.replaceFirstChar { c -> c.lowercaseChar() } }
-                        ?: selfAltEffective.toString(),
+                        // "…without paying its mana cost" (Qasali Ambusher, Once Upon a Time):
+                        // `ManaCost.ZERO` prints as nothing, so name it like any other free cast.
+                        ?: selfAltEffective.toString().ifEmpty { "Free" },
                 )
             } else null
 
@@ -991,30 +1027,30 @@ class CastSpellEnumerator(
                                 free = true
                             )
                         )
-                        // Blight is an additional cost, so it stays payable on a free cast and
-                        // still unlocks every mode (Pyrrhic Strike under Omniscience).
-                        if (modalEffect.chooseAllIfBlightPaid &&
-                            blightOrPayCost != null &&
-                            offer.blightCreatures.isNotEmpty()
-                        ) {
-                            val all = modalEffect.modes.size
-                            add(
-                                ModalCastVariant(
-                                    effect = modalEffect.copy(chooseCount = all, minChooseCount = all),
-                                    baseEffectiveCost = freeCastCost,
-                                    additionalCostInfo = AdditionalCostData(
-                                        description = "creature to blight",
-                                        costType = "Blight",
-                                        validBlightTargets = offer.blightCreatures,
-                                        blightAmount = blightOrPayCost.blightAmount
-                                    ),
-                                    manaCostString = freeCastResult.manaCostString,
-                                    autoTapPreview = freeCastResult.autoTapPreview,
-                                    descriptionSuffix = " (Free, Blight ${blightOrPayCost.blightAmount})",
-                                    free = true
-                                )
+                    }
+                    // Blight is an additional cost, so it stays payable on a free cast and still
+                    // unlocks every mode (Pyrrhic Strike under Omniscience): priced at the blight
+                    // leg's own free cost.
+                    if (freeBlightCost != null && modalEffect.chooseAllIfBlightPaid && blightOrPayCost != null) {
+                        val all = modalEffect.modes.size
+                        add(
+                            ModalCastVariant(
+                                effect = modalEffect.copy(chooseCount = all, minChooseCount = all),
+                                baseEffectiveCost = freeBlightCost,
+                                additionalCostInfo = AdditionalCostData(
+                                    description = "creature to blight",
+                                    costType = "Blight",
+                                    validBlightTargets = offer.blightCreatures,
+                                    blightAmount = blightOrPayCost.blightAmount
+                                ),
+                                manaCostString = freeBlightCost.toString().ifEmpty { "{0}" },
+                                autoTapPreview = if (context.skipAutoTapPreview) null else if (freeBlightCost.isEmpty()) emptyList() else
+                                    context.manaSolver.solve(state, playerId, freeBlightCost, spellContext = spellContext, precomputedSources = cachedSources)
+                                        ?.sources?.map { it.entityId },
+                                descriptionSuffix = " (Free, Blight ${blightOrPayCost.blightAmount})",
+                                free = true
                             )
-                        }
+                        )
                     }
                 }
             } else emptyList()
@@ -1089,7 +1125,7 @@ class CastSpellEnumerator(
                                     requiresTargets = true,
                                     targetCount = firstInfo.maxTargets,
                                     minTargets = firstInfo.minTargets,
-                                    targetDescription = firstReq.description,
+                                    targetDescription = firstInfo.description,
                                     targetRequirements = modeTargetInfos.surfacedRequirements(),
                                     xConstrainsTargetManaValue = firstInfo.xConstrainsManaValue,
                                     xConstrainsTargetManaValueExactly = firstInfo.xConstrainsManaValueExactly,
@@ -1309,9 +1345,9 @@ class CastSpellEnumerator(
                         }
                         for (path in orPayPaths) {
                             result.add(LegalAction(
-                                actionType = "CastSpell",
+                                actionType = if (path.free) "CastWithoutPayingManaCost" else "CastSpell",
                                 description = "Cast ${cardComponent.name} (${path.label})",
-                                action = CastSpell(playerId, cardId, targets = listOf(autoSelectedTarget)),
+                                action = CastSpell(playerId, cardId, targets = listOf(autoSelectedTarget), useWithoutPayingManaCost = path.free),
                                 additionalCostInfo = path.costInfo,
                                 manaCostString = path.manaCostString,
                                 manaCostByTargetCount = path.manaCostByTargetCount,
@@ -1333,7 +1369,7 @@ class CastSpellEnumerator(
                                 requiresTargets = true,
                                 targetCount = firstReqInfo.maxTargets,
                                 minTargets = firstReqInfo.minTargets,
-                                targetDescription = firstReq.description,
+                                targetDescription = firstReqInfo.description,
                                 targetRequirements = targetReqInfos.surfacedRequirements(),
                                 xConstrainsTargetManaValue = firstReqInfo.xConstrainsManaValue,
                                 xConstrainsTargetManaValueExactly = firstReqInfo.xConstrainsManaValueExactly,
@@ -1367,7 +1403,7 @@ class CastSpellEnumerator(
                                 requiresTargets = true,
                                 targetCount = firstReqInfo.maxTargets,
                                 minTargets = firstReqInfo.minTargets,
-                                targetDescription = firstReq.description,
+                                targetDescription = firstReqInfo.description,
                                 targetRequirements = targetReqInfos.surfacedRequirements(),
                                 xConstrainsTargetManaValue = firstReqInfo.xConstrainsManaValue,
                                 xConstrainsTargetManaValueExactly = firstReqInfo.xConstrainsManaValueExactly,
@@ -1394,7 +1430,7 @@ class CastSpellEnumerator(
                                 requiresTargets = true,
                                 targetCount = firstReqInfo.maxTargets,
                                 minTargets = firstReqInfo.minTargets,
-                                targetDescription = firstReq.description,
+                                targetDescription = firstReqInfo.description,
                                 targetRequirements = targetReqInfos.surfacedRequirements(),
                                 xConstrainsTargetManaValue = firstReqInfo.xConstrainsManaValue,
                                 xConstrainsTargetManaValueExactly = firstReqInfo.xConstrainsManaValueExactly,
@@ -1421,7 +1457,7 @@ class CastSpellEnumerator(
                                 requiresTargets = true,
                                 targetCount = firstReqInfo.maxTargets,
                                 minTargets = firstReqInfo.minTargets,
-                                targetDescription = firstReq.description,
+                                targetDescription = firstReqInfo.description,
                                 targetRequirements = targetReqInfos.surfacedRequirements(),
                                 xConstrainsTargetManaValue = firstReqInfo.xConstrainsManaValue,
                                 xConstrainsTargetManaValueExactly = firstReqInfo.xConstrainsManaValueExactly,
@@ -1443,7 +1479,7 @@ class CastSpellEnumerator(
                                 requiresTargets = true,
                                 targetCount = firstReqInfo.maxTargets,
                                 minTargets = firstReqInfo.minTargets,
-                                targetDescription = firstReq.description,
+                                targetDescription = firstReqInfo.description,
                                 targetRequirements = targetReqInfos.surfacedRequirements(),
                                 xConstrainsTargetManaValue = firstReqInfo.xConstrainsManaValue,
                                 xConstrainsTargetManaValueExactly = firstReqInfo.xConstrainsManaValueExactly,
@@ -1464,7 +1500,7 @@ class CastSpellEnumerator(
                                 requiresTargets = true,
                                 targetCount = firstReqInfo.maxTargets,
                                 minTargets = firstReqInfo.minTargets,
-                                targetDescription = firstReq.description,
+                                targetDescription = firstReqInfo.description,
                                 targetRequirements = targetReqInfos.surfacedRequirements(),
                                 xConstrainsTargetManaValue = firstReqInfo.xConstrainsManaValue,
                                 xConstrainsTargetManaValueExactly = firstReqInfo.xConstrainsManaValueExactly,
@@ -1483,14 +1519,14 @@ class CastSpellEnumerator(
                         }
                         for (path in orPayPaths) {
                             result.add(LegalAction(
-                                actionType = "CastSpell",
+                                actionType = if (path.free) "CastWithoutPayingManaCost" else "CastSpell",
                                 description = "Cast ${cardComponent.name} (${path.label})",
-                                action = CastSpell(playerId, cardId),
+                                action = CastSpell(playerId, cardId, useWithoutPayingManaCost = path.free),
                                 validTargets = firstReqInfo.validTargets,
                                 requiresTargets = true,
                                 targetCount = firstReqInfo.maxTargets,
                                 minTargets = firstReqInfo.minTargets,
-                                targetDescription = firstReq.description,
+                                targetDescription = firstReqInfo.description,
                                 targetRequirements = targetReqInfos.surfacedRequirements(),
                                 xConstrainsTargetManaValue = firstReqInfo.xConstrainsManaValue,
                                 xConstrainsTargetManaValueExactly = firstReqInfo.xConstrainsManaValueExactly,
@@ -1584,9 +1620,9 @@ class CastSpellEnumerator(
                 }
                 for (path in orPayPaths) {
                     result.add(LegalAction(
-                        actionType = "CastSpell",
+                        actionType = if (path.free) "CastWithoutPayingManaCost" else "CastSpell",
                         description = "Cast ${cardComponent.name} (${path.label})",
-                        action = CastSpell(playerId, cardId),
+                        action = CastSpell(playerId, cardId, useWithoutPayingManaCost = path.free),
                         additionalCostInfo = path.costInfo,
                         manaCostString = path.manaCostString,
                         manaCostByTargetCount = path.manaCostByTargetCount,
@@ -1595,7 +1631,7 @@ class CastSpellEnumerator(
                 }
             }
         }
-        pruneGrantedAltFlashOnly()
+        pruneAltFlashOnly()
 
         // --- Kicker ---
         enumerateKicker(context, hand, result)
@@ -2049,7 +2085,6 @@ class CastSpellEnumerator(
                 val targetReqInfos = context.targetUtils.buildSpellTargetInfos(state, playerId, targetReqs, cardId)
                 val allRequirementsSatisfied = context.targetUtils.allRequirementsSatisfied(targetReqInfos)
                 if (!allRequirementsSatisfied) continue
-                val firstReq = targetReqs.first()
                 val firstReqInfo = targetReqInfos.first()
                 result.add(LegalAction(
                     actionType = "CastWithConspire",
@@ -2059,7 +2094,7 @@ class CastSpellEnumerator(
                     requiresTargets = true,
                     targetCount = firstReqInfo.maxTargets,
                     minTargets = firstReqInfo.minTargets,
-                    targetDescription = firstReq.description,
+                    targetDescription = firstReqInfo.description,
                     targetRequirements = targetReqInfos.surfacedRequirements(),
                     affordable = canAfford,
                     manaCostString = baseCost.toString(),
@@ -2164,7 +2199,6 @@ class CastSpellEnumerator(
             if (targetReqs.isNotEmpty()) {
                 val targetReqInfos = context.targetUtils.buildSpellTargetInfos(state, playerId, targetReqs, cardId)
                 if (!context.targetUtils.allRequirementsSatisfied(targetReqInfos)) continue
-                val firstReq = targetReqs.first()
                 val firstReqInfo = targetReqInfos.first()
                 result.add(LegalAction(
                     actionType = "CastWithCasualty",
@@ -2174,7 +2208,7 @@ class CastSpellEnumerator(
                     requiresTargets = true,
                     targetCount = firstReqInfo.maxTargets,
                     minTargets = firstReqInfo.minTargets,
-                    targetDescription = firstReq.description,
+                    targetDescription = firstReqInfo.description,
                     targetRequirements = targetReqInfos.surfacedRequirements(),
                     affordable = canAfford,
                     manaCostString = baseCost.toString(),
@@ -2311,7 +2345,6 @@ class CastSpellEnumerator(
                 val targetReqInfos = context.targetUtils.buildSpellTargetInfos(state, playerId, targetReqs, cardId)
                 // CR 702.47b — no splice at all if the added text's choices can't be made.
                 if (!context.targetUtils.allRequirementsSatisfied(targetReqInfos)) continue
-                val firstReq = targetReqs.first()
                 val firstReqInfo = targetReqInfos.first()
 
                 result.add(LegalAction(
@@ -2322,7 +2355,7 @@ class CastSpellEnumerator(
                     requiresTargets = true,
                     targetCount = firstReqInfo.maxTargets,
                     minTargets = firstReqInfo.minTargets,
-                    targetDescription = firstReq.description,
+                    targetDescription = firstReqInfo.description,
                     targetRequirements = targetReqInfos.surfacedRequirements(),
                     affordable = canAfford,
                     manaCostString = splicedCost.toString(),
@@ -2518,12 +2551,24 @@ class CastSpellEnumerator(
                     // "Replicate ×2" — the count is the whole choice for a repeatable cost.
                     val castLabel = if (repeatable) "$kickLabel ×$times" else kickLabel
 
-                    // Check for DividedDamageEffect in the kicked spell effect
+                    // The damage or damage prevention the kicked spell effect divides as it is cast
                     val kickerSpellEffect = cardDef.script.kickerSpellEffect ?: cardDef.script.spellEffect
-                    val kickerDividedDamage = kickerSpellEffect as? DividedDamageEffect
-                    val kickerRequiresDamageDistribution = kickerDividedDamage != null
-                    val kickerTotalDamage = kickerDividedDamage?.totalDamage
-                    val kickerMinDamagePerTarget = if (kickerDividedDamage != null) 1 else null
+                    val kickerDivision = AnnouncedDivision.ofSpell(kickerSpellEffect)
+                        ?.takeIf(AnnouncedDivision::mustBeAnnouncedAtCast)
+                    val kickerRequiresDamageDistribution = kickerDivision != null
+                    val kickerTotalDamage = kickerDivision?.let {
+                        AnnouncedDivision.total(
+                            state, it, EffectContext(sourceId = cardId, controllerId = playerId),
+                            context.predicateEvaluator.amounts, cardDef.script.castTimeCaptures
+                        )
+                    }
+                    val kickerMinDamagePerTarget = kickerDivision?.let(AnnouncedDivision::minPerTarget)
+                    val kickerDistributionUnit = kickerDivision?.let(AnnouncedDivision::unit)
+                    val kickerDistributionTargetGroup = kickerDivision?.let {
+                        AnnouncedDivision.groupIndex(
+                            it, cardDef.script.kickerTargetRequirements.ifEmpty { cardDef.script.targetRequirements }
+                        )
+                    }
 
                     // A *modal* spell cast with an optional additional cost declared — the "Choose one.
                     // If this spell was cast using teamwork, choose both instead" shape (CR 702.194b).
@@ -2635,7 +2680,9 @@ class CastSpellEnumerator(
                                     minX = kickedMinX,
                                     requiresDamageDistribution = kickerRequiresDamageDistribution,
                                     totalDamageToDistribute = kickerTotalDamage,
-                                    minDamagePerTarget = kickerMinDamagePerTarget
+                                    minDamagePerTarget = kickerMinDamagePerTarget,
+                                    distributionUnit = kickerDistributionUnit,
+                                    distributionTargetGroup = kickerDistributionTargetGroup
                                 ))
                             } else {
                                 result.add(LegalAction(
@@ -2646,7 +2693,7 @@ class CastSpellEnumerator(
                                     requiresTargets = true,
                                     targetCount = firstReqInfo.maxTargets,
                                     minTargets = firstReqInfo.minTargets,
-                                    targetDescription = firstReq.description,
+                                    targetDescription = firstReqInfo.description,
                                     targetRequirements = targetReqInfos.surfacedRequirements(),
                                     affordable = canAffordKickedX,
                                     manaCostString = kickedCostString,
@@ -2658,7 +2705,9 @@ class CastSpellEnumerator(
                                     minX = kickedMinX,
                                     requiresDamageDistribution = kickerRequiresDamageDistribution,
                                     totalDamageToDistribute = kickerTotalDamage,
-                                    minDamagePerTarget = kickerMinDamagePerTarget
+                                    minDamagePerTarget = kickerMinDamagePerTarget,
+                                    distributionUnit = kickerDistributionUnit,
+                                    distributionTargetGroup = kickerDistributionTargetGroup
                                 ))
                             }
                         }
@@ -2859,7 +2908,7 @@ class CastSpellEnumerator(
                         requiresTargets = true,
                         targetCount = firstReqInfo.maxTargets,
                         minTargets = firstReqInfo.minTargets,
-                        targetDescription = firstReq.description,
+                        targetDescription = firstReqInfo.description,
                         targetRequirements = targetReqInfos.surfacedRequirements(),
                         affordable = canAffordVariant,
                         manaCostString = variantCostString,
@@ -3106,6 +3155,8 @@ class CastSpellEnumerator(
         val manaCostByTargetCount: Map<Int, String>?,
         val autoTapPreview: List<EntityId>?,
         val costInfo: AdditionalCostData,
+        /** A cast without paying its mana cost: only the leg's additional costs are owed. */
+        val free: Boolean = false,
     )
 
     /**
@@ -3217,11 +3268,12 @@ class CastSpellEnumerator(
     ): ModeEnumeration {
         val state = context.state
 
-        // A per-target cost modifier (Hinata, Dawn-Crowned) prices each mode by its own targets.
+        // A modifier that reads the spell's targets — counted per target (Hinata, Dawn-Crowned) or a
+        // discount for targeting something (Spellwild Ouphe) — prices each mode by its own targets.
         // [baseEffectiveCost] was priced at the spell's cheapest mode, and target counts only move
         // the generic, so this mode owes the generic difference on top — per target count, too.
         val cardDef = state.getEntity(cardId)?.get<CardComponent>()?.name?.let { context.cardRegistry.getCard(it) }
-        val modePricing = cardDef?.takeIf { priceModeByTargets && context.costCalculator.pricedPerTarget(state, it, playerId) }?.let {
+        val modePricing = cardDef?.takeIf { priceModeByTargets && context.costCalculator.pricedByTargets(state, it, playerId) }?.let {
             context.costCalculator.priceByTargets(state, it, playerId, cardId, requirements = mode.targetRequirements)
         }
         val cheapestMode = if (modePricing != null) {
@@ -3343,7 +3395,7 @@ class CastSpellEnumerator(
      * as any other cast.
      *
      * Casting the back face grants no timing permission of its own, so a permanent back is
-     * sorcery-speed unless it has flash.
+     * sorcery-speed unless it has flash, its own or granted to that face.
      *
      * The caller has already applied the two whole-card gates — `cantCastSpell` and the front-face
      * `castRestrictions` — and skipped this card entirely if either failed, so neither is re-checked
@@ -3360,9 +3412,7 @@ class CastSpellEnumerator(
         val state = context.state
         val playerId = context.playerId
 
-        val hasFlash = back.keywords.contains(Keyword.FLASH) ||
-            context.castPermissionUtils.hasGrantedFlash(state, cardId, context.playerId)
-        if (!back.typeLine.isInstant && !hasFlash && !context.canPlaySorcerySpeed) return
+        if (!context.castTimingAllows(cardId, back)) return
 
         val description = "Cast ${back.name}"
         val backAction = CastSpell(
@@ -3426,7 +3476,6 @@ class CastSpellEnumerator(
 
         val targetInfos = context.targetUtils.buildSpellTargetInfos(state, playerId, targetReqs, cardId)
         if (!context.targetUtils.allRequirementsSatisfied(targetInfos)) return
-        val firstReq = targetReqs.first()
         val firstInfo = targetInfos.first()
         result.add(
             LegalAction(
@@ -3437,7 +3486,7 @@ class CastSpellEnumerator(
                 requiresTargets = true,
                 targetCount = firstInfo.maxTargets,
                 minTargets = firstInfo.minTargets,
-                targetDescription = firstReq.description,
+                targetDescription = firstInfo.description,
                 targetRequirements = targetInfos.surfacedRequirements(),
                 manaCostString = costString,
                 manaCostByTargetCount = costByTargetCount,
@@ -3445,20 +3494,6 @@ class CastSpellEnumerator(
                 sourceZone = "HAND"
             )
         )
-    }
-
-    /**
-     * The largest generic discount [offer]'s "costs {N} less for each … this way" cost can give.
-     * A candidate that is itself a counted mana source (a mana dork tapped or sacrificed for the
-     * discount) can't also make its mana, so it is worth N − 1 over the sources already counted.
-     */
-    private fun maxOfferReduction(context: EnumerationContext, offer: SpellCostOffer): Int {
-        val reducingCost = offer.reducingCost ?: return 0
-        if (offer.reducingCandidates.isEmpty()) return 0
-        val manaSourceIds = context.availableManaSources.mapTo(HashSet()) { it.entityId }
-        val sourceCandidates = offer.reducingCandidates.count { it in manaSourceIds }
-        return (offer.reducingCandidates.size - sourceCandidates) * reducingCost.reductionPerUnit +
-            sourceCandidates * (reducingCost.reductionPerUnit - 1).coerceAtLeast(0)
     }
 
     private fun enumerateSecondaryFace(
@@ -3474,12 +3509,12 @@ class CastSpellEnumerator(
         val face = cardDef.cardFaces.firstOrNull() ?: return false
         state.getEntity(playerId) ?: return false
 
-        val isInstantAdventure = face.typeLine.isInstant
-        if (!isInstantAdventure && !context.canPlaySorcerySpeed) return false
+        val faceDef = context.costCalculator.faceCharacteristics(cardDef, face)
+        if (!context.castTimingAllows(cardId, faceDef)) return false
 
         // Priced as the face alone (CR 715.3b), by the face's own target count.
         val pricing = context.costCalculator.priceByTargets(
-            state, context.costCalculator.faceCharacteristics(cardDef, face), playerId, cardId,
+            state, faceDef, playerId, cardId,
             withTable = !context.skipAutoTapPreview, card = cardDef,
         )
         val cachedSources = context.availableManaSources
@@ -3540,7 +3575,7 @@ class CastSpellEnumerator(
                 state, playerId, precomputedSources = cachedSources, spellContext = spellContext
             )
             context.costCalculator.maxAffordableX(
-                state, context.costCalculator.faceCharacteristics(cardDef, face), playerId, cardId,
+                state, faceDef, playerId, cardId,
                 payable = availableSources - context.manaSolver.leastManaOwed(state, playerId, effectiveCost), xCount = effectiveCost.xCount,
             )
         } else null
@@ -3564,7 +3599,6 @@ class CastSpellEnumerator(
 
         val targetInfos = context.targetUtils.buildSpellTargetInfos(state, playerId, targetReqs, cardId)
         if (!context.targetUtils.allRequirementsSatisfied(targetInfos)) return false
-        val firstReq = targetReqs.first()
         val firstInfo = targetInfos.first()
         result.add(
             LegalAction(
@@ -3575,7 +3609,7 @@ class CastSpellEnumerator(
                 requiresTargets = true,
                 targetCount = firstInfo.maxTargets,
                 minTargets = firstInfo.minTargets,
-                targetDescription = firstReq.description,
+                targetDescription = firstInfo.description,
                 targetRequirements = targetInfos.surfacedRequirements(),
                 xConstrainsTargetManaValue = firstInfo.xConstrainsManaValue,
                 xConstrainsTargetManaValueExactly = firstInfo.xConstrainsManaValueExactly,
@@ -3593,6 +3627,12 @@ class CastSpellEnumerator(
         return true
     }
 }
+
+/**
+ * A hand card castable right now only through flash-carrying alternative costs: the casts added
+ * from [fromIndex] on that aren't one of [flashTypes] are pruned once the card is done.
+ */
+private class AltFlashOnly(val cardId: EntityId, val fromIndex: Int, val flashTypes: Set<AlternativeCostType>)
 
 /** A kicked (or otherwise optional-cost-declared) cast's price, by target count. */
 internal class KickedCastPricing(
@@ -3632,6 +3672,20 @@ internal fun priceKickedCast(
     return KickedCastPricing(
         kicked(basePricing.min), basePricing.byCount?.mapValues { kicked(it.value).toString() }, targetReqs,
     )
+}
+
+/**
+ * The largest generic discount [offer]'s "costs {N} less for each … this way" cost can give.
+ * A candidate that is itself a counted mana source (a mana dork tapped or sacrificed for the
+ * discount) can't also make its mana, so it is worth N − 1 over the sources already counted.
+ */
+internal fun maxOfferReduction(context: EnumerationContext, offer: SpellCostOffer): Int {
+    val reducingCost = offer.reducingCost ?: return 0
+    if (offer.reducingCandidates.isEmpty()) return 0
+    val manaSourceIds = context.availableManaSources.mapTo(HashSet()) { it.entityId }
+    val sourceCandidates = offer.reducingCandidates.count { it in manaSourceIds }
+    return (offer.reducingCandidates.size - sourceCandidates) * reducingCost.reductionPerUnit +
+        sourceCandidates * (reducingCost.reductionPerUnit - 1).coerceAtLeast(0)
 }
 
 /**

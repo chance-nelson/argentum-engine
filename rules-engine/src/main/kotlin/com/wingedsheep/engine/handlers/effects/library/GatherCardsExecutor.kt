@@ -220,57 +220,8 @@ class GatherCardsExecutor(
                 }
             }
 
-            is CardSource.BattlefieldMatching -> {
-                val resolvedPlayerId = if (source.player != Player.Each) {
-                    resolvePlayer(source.player, context, state)
-                        ?: return EffectResult.error(state, "Could not resolve player for GatherCards BattlefieldMatching")
-                } else null
-                val baseFilter = if (resolvedPlayerId != null) source.filter.youControl() else source.filter
-                val excludeSelfId = if (source.excludeSelf) context.sourceId else null
-                val predicateContext = PredicateContext.fromEffectContext(context).let {
-                    if (resolvedPlayerId != null) it.copy(controllerId = resolvedPlayerId) else it
-                }
-                val matched = BattlefieldFilterUtils.findMatchingOnBattlefield(
-                    state, baseFilter, predicateContext, excludeSelfId,
-                    predicateEvaluator = predicateEvaluator
-                )
-                val afterTriggering = if (source.excludeTriggering) {
-                    matched.filter { it != context.triggeringEntityId }
-                } else {
-                    matched
-                }
-                // Exclude the spell/ability's chosen targets ("airbend all *other* creatures",
-                // where "other" is relative to the chosen target — Avatar's Wrath).
-                val afterExclusion = if (source.excludeChosenTargets) {
-                    val chosenIds = context.targets.mapNotNull { chosen ->
-                        when (chosen) {
-                            is com.wingedsheep.engine.state.components.stack.ChosenTarget.Permanent -> chosen.entityId
-                            is com.wingedsheep.engine.state.components.stack.ChosenTarget.Card -> chosen.cardId
-                            is com.wingedsheep.engine.state.components.stack.ChosenTarget.Spell -> chosen.spellEntityId
-                            is com.wingedsheep.engine.state.components.stack.ChosenTarget.Player -> null
-                        }
-                    }.toSet()
-                    afterTriggering.filter { it !in chosenIds }
-                } else {
-                    afterTriggering
-                }
-                if (source.includeAttachments) {
-                    val withAttachments = afterExclusion.toMutableList()
-                    for (entityId in afterExclusion) {
-                        val attachments = state.getEntity(entityId)?.get<AttachmentsComponent>()
-                        if (attachments != null) {
-                            for (attachedId in attachments.attachedIds) {
-                                if (attachedId !in withAttachments) {
-                                    withAttachments.add(attachedId)
-                                }
-                            }
-                        }
-                    }
-                    withAttachments
-                } else {
-                    afterExclusion
-                }
-            }
+            is CardSource.BattlefieldMatching ->
+                BattlefieldFilterUtils.gatherBattlefield(state, source, context, predicateEvaluator)
 
             is CardSource.AttachedTo -> {
                 // Permanents attached to the resolved host — a permanent or a player — that match the
@@ -476,9 +427,11 @@ class GatherCardsExecutor(
         val cards = limitSearchDepth(state, searcher, gathered.filter { it !in libraries })
         // The search is no search at all when every library it looks through is forbidden, so its
         // searched event must not fire (EmitLibrarySearchedEventExecutor reads this).
-        val searchForbidden = searcher != null && forbiddenOwners.isNotEmpty() &&
+        val searchedOwners = searcher?.let {
             LibrarySearchRestrictions.searchedLibraryOwners(effect.source) { resolvePlayers(it, context, state) }
-                .let { owners -> owners != null && owners.isNotEmpty() && forbiddenOwners.containsAll(owners) }
+        }
+        val searchForbidden = searcher != null && forbiddenOwners.isNotEmpty() &&
+            searchedOwners != null && searchedOwners.isNotEmpty() && forbiddenOwners.containsAll(searchedOwners)
         // A library nobody may search is publicly out of the pool, so its cards decide nothing.
         val poolDeciders = (inheritedDeciders +
             HiddenPools.hiddenOwners(state, filterRead.filter { it !in libraries }, visibility, context.pipeline.storedCollections)).distinct()
@@ -490,7 +443,12 @@ class GatherCardsExecutor(
                     com.wingedsheep.engine.handlers.PipelineState.SEARCHER_KEY to listOf(it),
                     com.wingedsheep.engine.handlers.PipelineState.SEARCH_FORBIDDEN_KEY to
                         if (searchForbidden) listOf(it) else emptyList(),
-                )
+                ) + searchedOwners?.let { owners ->
+                    mapOf(
+                        com.wingedsheep.engine.handlers.PipelineState.SEARCHED_LIBRARY_OWNERS_KEY to
+                            owners.filter { owner -> owner !in forbiddenOwners }
+                    )
+                }.orEmpty()
             }
             .orEmpty()
 
@@ -718,8 +676,9 @@ class GatherCardsExecutor(
         is Player.Each, is Player.ActivePlayerFirst -> state.turnOrder
         is Player.EachStartingWithYou -> state.turnOrderStartingWith(context.controllerId)
         is Player.EachStartingWithNextOpponent -> state.turnOrderStartingWithNextOpponent(context.controllerId)
-        is Player.EachOpponent -> state.turnOrder.filter { it != context.controllerId }
+        is Player.EachOpponent -> state.getOpponents(context.controllerId)
         is Player.EachOtherPlayer -> state.getOtherPlayers(context.controllerId)
+        is Player.EachTeammate -> state.getTeammates(context.controllerId)
         // "Up to one target player" with no player chosen names nobody (Endurance) — never fall
         // back to the controller, whose own zone the effect would otherwise sweep.
         Player.TargetPlayer, Player.TargetOpponent, is Player.ContextPlayer ->

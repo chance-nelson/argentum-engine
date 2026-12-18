@@ -392,7 +392,9 @@ object Keywords {
         slot("cost", Primitives.manaCost)
         build { KeywordAbility.suspend(it.value<ManaCost>("cost").toString(), it.int("n")) }
         match {
-            (it as? KeywordAbility.Suspend)?.let { s -> bind("n" to s.timeCounters, "cost" to s.cost) }
+            (it as? KeywordAbility.Suspend)?.let { s ->
+                s.timeCounters?.let { n -> bind("n" to n, "cost" to s.cost) }
+            }
         }
     }
 
@@ -434,7 +436,7 @@ object Keywords {
     private val costKeywords: List<Phrase<KeywordAbility>> = listOf(
         costKeyword("cycling", { KeywordAbility.cycling(it.toString()) }) { ability ->
             (ability as? KeywordAbility.Cycling)
-                ?.takeIf { it.searchFilter == null && it.displayPrefix == "Cycling" }
+                ?.takeIf { it.searchFilter == null && it.displayPrefix == "Cycling" && it.nonManaCost == null }
                 ?.cost
         },
         costKeyword("flashback", { KeywordAbility.flashback(it.toString()) }) { ability ->

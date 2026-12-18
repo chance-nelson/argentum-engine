@@ -27,6 +27,7 @@ import com.wingedsheep.sdk.scripting.LookAtTopOfLibrary
 import com.wingedsheep.engine.legalactions.utils.LibraryTopGrants
 import com.wingedsheep.sdk.scripting.OpponentsPlayWithHandsRevealed
 import com.wingedsheep.sdk.scripting.PlayersPlayWithHandsRevealed
+import com.wingedsheep.sdk.scripting.PlayWithHandRevealed
 import com.wingedsheep.sdk.scripting.PlayFromTopOfLibrary
 import com.wingedsheep.sdk.scripting.PlayersRevealTopOfLibrary
 import com.wingedsheep.sdk.scripting.RevealTopOfLibrary
@@ -56,7 +57,7 @@ class Visibility(
     ): Boolean = when (zoneKey.zoneType) {
         Zone.LIBRARY -> false
         // A symmetric reveal is public, so spectators receive it too.
-        Zone.HAND -> debugMode || revealsAllHands(state) || (!isSpectator && (
+        Zone.HAND -> debugMode || revealsAllHands(state) || playsWithHandRevealed(state, zoneKey.ownerId) || (!isSpectator && (
             zoneKey.ownerId == viewingPlayerId ||
                 state.actorFor(zoneKey.ownerId) == viewingPlayerId ||
                 zoneKey.ownerId in state.teammatesOf(viewingPlayerId) ||
@@ -373,6 +374,14 @@ class Visibility(
         hasActiveStaticAbility(state, playerId) { it is OpponentsPlayWithHandsRevealed }
 
     /**
+     * Whether [handOwnerId] plays with their own hand revealed to everyone — a
+     * [PlayWithHandRevealed] they hold, printed on a permanent they control or granted onto them
+     * for a duration (Sen Triplets' "that player … plays with their hand revealed").
+     */
+    private fun playsWithHandRevealed(state: GameState, handOwnerId: EntityId): Boolean =
+        hasActiveStaticAbility(state, handOwnerId) { it is PlayWithHandRevealed }
+
+    /**
      * Whether every hand is face up to everyone: *any* player controls a symmetric
      * [PlayersPlayWithHandsRevealed] (Revelation), which opens every player's hand, including the
      * hands of players who control nothing.
@@ -400,7 +409,7 @@ class Visibility(
         // granted scan the cast-legality path already uses (CastPermissionUtils.playFromTopAlternativeCost),
         // so visibility and castability stay in lockstep — otherwise the top card is castable but the
         // controller never sees it, so there is nothing to play.
-        for (grant in state.grantedStaticAbilities) {
+        for (grant in state.projectedState.liveStaticGrants) {
             // The same holder the cast-legality scan reads (LibraryTopGrants.holderOf), so
             // visibility and castability stay in lockstep — including a grant anchored to the
             // player themself (Xanathar, Guild Kingpin's turn-long peek).

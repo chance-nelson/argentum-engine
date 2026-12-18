@@ -1,3 +1,4 @@
+import { distributeAccent } from '@/utils/divisionUnit.ts'
 import { CounterAllocationControls } from './CounterAllocationControls'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useGameStore } from '@/store/gameStore.ts'
@@ -69,7 +70,7 @@ import { SvgGlyph } from '@/assets/icons/SvgGlyph'
 import { RenderProfiler } from '@/utils/renderProfiler'
 import { useCardInteractionState } from './useCardInteractionState'
 import { buildActionOptions, handCostRange } from '@/utils/actionOptions.ts'
-import { getRemainingCostAfterConvoke, parseManaCost, pickConvokeColor, totalManaNeeded } from '@/utils/manaCost.ts'
+import { getRemainingCostAfterConvoke, parseManaCost, pickConvokeColor, priceAgainstPrinted } from '@/utils/manaCost.ts'
 
 /** Shared empty list for cards that can never be played from where they are — see GameCardImpl. */
 const NO_LEGAL_ACTIONS: readonly LegalActionInfo[] = Object.freeze([])
@@ -270,12 +271,12 @@ function GameCardImpl({
   // The interaction in progress (targeting, combat, decisions, payment selections), reduced to what
   // it means for this card — see useCardInteractionState. Hotseat's "which row is ours" is folded in.
   const {
-    isInTargetingMode, isValidTarget, isSelectedTarget, isBeingCast, costIfSacrificed,
+    isInTargetingMode, isValidTarget, isSelectedTarget, isBeingCast, isBeingCycled, costIfSacrificed,
     hasPendingDecision, isChooseTargetsDecision, isValidDecisionTarget, isManaPaymentWindow,
-    isTriggerYesNo, isDecisionSubject,
+    isTriggerYesNo, isDecisionSubject, previouslyChosen,
     hasDecisionSelection, isValidDecisionSelection, isSelectedDecisionOption,
-    isDistributeTarget, distributeAllocated, distributeRemaining, distributeMinPerTarget, distributeMaxForCard,
-    counterCreature, counterDistInner,
+    isDistributeTarget, distributeAllocated, distributePreventsDamage, distributeRemaining, distributeMinPerTarget, distributeMaxForCard,
+    counterCreature, counterDistInner, counterDistFull,
     isInManaSelectionMode, isManaValidSource, isManaSelected,
     isInTapForPowerMode, isValidTapForPowerCreature, isSelectedTapForPowerCreature,
     isInConvokeMode, isValidConvokeCreature, isSelectedConvokeCreature,
@@ -323,8 +324,19 @@ function GameCardImpl({
   // preview would land on top of the menu's buttons — the menu already shows the card full-size.
   const menuOpen = useGameStore((s) => s.selectedCardId !== null)
 
+  // An element that goes away under the pointer gets no leave event: tapping lands to pay regroups
+  // them, and the preview of the land under the cursor stayed up over the next decision.
+  const openedPreview = useRef(false)
+  useEffect(() => () => {
+    if (!openedPreview.current) return
+    openedPreview.current = false
+    const store = useGameStore.getState()
+    if (store.hoveredCardId === card.id) store.hoverCard(null)
+  }, [card.id])
+
   const handleHoverEnter = useCallback((e: React.PointerEvent) => {
     if (e.pointerType === 'touch' || menuOpen) return
+    openedPreview.current = true
     useGameStore.getState().hoverCard(card.id, { x: e.clientX, y: e.clientY })
   }, [card.id, menuOpen])
 
@@ -337,6 +349,7 @@ function GameCardImpl({
   // the preview that long-press just opened.
   const handleHoverLeave = useCallback((e: React.PointerEvent) => {
     if (e.pointerType === 'touch') return
+    openedPreview.current = false
     useGameStore.getState().hoverCard(null)
   }, [])
 
@@ -352,6 +365,7 @@ function GameCardImpl({
     longPressTimer.current = setTimeout(() => {
       setLongPressActive(true)
       const store = useGameStore.getState()
+      openedPreview.current = true
       store.hoverCard(card.id)
       // Cancel any in-progress drag
       store.stopDraggingCard()
@@ -370,6 +384,7 @@ function GameCardImpl({
     }
     if (longPressActive) {
       setLongPressActive(false)
+      openedPreview.current = false
       useGameStore.getState().hoverCard(null)
       // Mark as handled by drag to suppress click
       handledByDrag.current = true
@@ -459,6 +474,7 @@ function GameCardImpl({
       : []
 
   // Inline damage distribution checks
+  const distributeColors = distributeAccent(distributePreventsDamage)
   const distributeAtMax = distributeMaxForCard !== undefined && distributeAllocated >= distributeMaxForCard
 
   // The permanent the pending prompt is currently *about* (`isDecisionSubject`) — Killing Wave asks
@@ -561,13 +577,10 @@ function GameCardImpl({
     // The tint compares the *cheapest* way to play the card against the printed cost, so it says
     // "cheaper or dearer than the card claims". Judging the dear end instead would paint a kicker red
     // for merely offering a pricier mode, when its base price never moved.
-    const printedMana = totalManaNeeded(parseManaCost(card.manaCost))
-    const lowMana = totalManaNeeded(parseManaCost(range.low))
     return {
       cost: range.high,
       floor: range.isRange ? range.low : null,
-      isReduced: lowMana < printedMana,
-      isIncreased: lowMana > printedMana,
+      ...priceAgainstPrinted(card.manaCost, range.low),
     }
   }, [showCastCostOverlay, faceDown, playableActions, card])
 
@@ -1050,7 +1063,7 @@ function GameCardImpl({
     // Green highlight for selected targets (already chosen in targeting mode)
     borderStyle = `3px solid ${SELECTED_COLOR}`
     boxShadow = `0 0 20px ${SELECTED_GLOW}, 0 0 40px ${SELECTED_SHADOW}`
-  } else if (isSelectedDecisionOption) {
+  } else if (isSelectedDecisionOption || (previouslyChosen && !isValidDecisionSelection)) {
     // Green highlight for selected decision options
     borderStyle = `3px solid ${SELECTED_COLOR}`
     boxShadow = `0 0 20px ${SELECTED_GLOW}, 0 0 40px ${SELECTED_SHADOW}`
@@ -1064,13 +1077,13 @@ function GameCardImpl({
     borderStyle = '3px solid var(--color-decision-subject)'
     boxShadow = '0 0 16px var(--color-decision-subject-glow), 0 0 32px var(--color-decision-subject-shadow)'
   } else if (isDistributeTarget && distributeAllocated > 0) {
-    // Orange for distribute targets with damage allocated
-    borderStyle = '3px solid #ff6b35'
-    boxShadow = '0 0 16px rgba(255, 107, 53, 0.7), 0 0 32px rgba(255, 107, 53, 0.4)'
+    // Orange for distribute targets with damage allocated, blue when the shares prevent damage
+    borderStyle = `3px solid ${distributeColors.border}`
+    boxShadow = distributeColors.glow
   } else if (isDistributeTarget) {
-    // Dim orange for unallocated distribute targets
-    borderStyle = '2px solid #ff8c42'
-    boxShadow = '0 0 12px rgba(255, 140, 66, 0.5), 0 0 24px rgba(255, 140, 66, 0.3)'
+    // Dimmer for unallocated distribute targets
+    borderStyle = `2px solid ${distributeColors.idleBorder}`
+    boxShadow = distributeColors.idleGlow
   } else if (isManaSelected) {
     // Green highlight for selected mana sources
     borderStyle = `3px solid ${SELECTED_COLOR}`
@@ -1846,34 +1859,6 @@ function GameCardImpl({
         </div>
       )}
 
-      {/* Stun counter badge */}
-      {battlefield && getStunCounters(card) > 0 && (
-        <div style={{
-          ...styles.stunCounterBadge,
-          fontSize: responsive.badges.counterTextFontSize,
-          padding: responsive.badges.badgePadding,
-        }}>
-          <i className={`ms ms-${counterManaClass.STUN}`} style={{ fontSize: responsive.badges.counterIconFontSize }} />
-          <span style={{ fontWeight: 700 }}>
-            {getStunCounters(card)}
-          </span>
-        </div>
-      )}
-
-      {/* Shield counter badge (CR 122.1c) */}
-      {battlefield && getShieldCounters(card) > 0 && (
-        <div style={{
-          ...styles.shieldCounterBadge,
-          fontSize: responsive.badges.counterTextFontSize,
-          padding: responsive.badges.badgePadding,
-        }}>
-          <i className={`ms ms-${counterManaClass.SHIELD}`} style={{ fontSize: responsive.badges.counterIconFontSize }} />
-          <span style={{ fontWeight: 700 }}>
-            {getShieldCounters(card)}
-          </span>
-        </div>
-      )}
-
       {/* Finality counter badge */}
       {battlefield && getFinalityCounters(card) > 0 && (
         <div style={{
@@ -2323,13 +2308,41 @@ function GameCardImpl({
         const showGrantedColors = battlefield && !faceDown && !!card.grantedColors && card.grantedColors.length > 0
         const showCopyOf = !faceDown && !!card.copyOf
         const showKeywords = battlefield && !hideKeywordIcons && (card.keywords.length > 0 || (card.abilityFlags && card.abilityFlags.length > 0) || (card.protections && card.protections.length > 0) || (card.hexproofFromColors && card.hexproofFromColors.length > 0) || card.isSuspected || card.isSolved || card.isRenowned || card.isMonstrous)
-        const showHeaderRow = showToken || showRingBearer || showGrantedColors
-        if (!showHeaderRow && !showCopyOf && !card.isPlotted && !card.isPrepared && !card.isPreparedSpell && !showKeywords) return null
+        // Not on a landscape print (a battle's Siege front): its frame already prints the transform
+        // marker beside the name.
+        const showDfc = battlefield && !faceDown && card.isDoubleFaced && !isLandscapePrint
+        const showHeaderRow = showToken || showRingBearer || showGrantedColors || showDfc
+        // Stun and shield counters live in this stack rather than as their own absolutely
+        // positioned badges: they share the top-left corner with the keyword icons, and as
+        // separate layers the (higher) keyword stack painted over them.
+        const stunCount = battlefield ? getStunCounters(card) : 0
+        const shieldCount = battlefield ? getShieldCounters(card) : 0
+        const showCornerCounters = stunCount > 0 || shieldCount > 0
+        if (!showHeaderRow && !showCornerCounters && !showCopyOf && !card.isPlotted && !card.isPrepared && !card.isPreparedSpell && !showKeywords) return null
         const markerSize = responsive.badges.ptFontSize * 1.7
         return (
           <div style={{ ...styles.cornerStack, top: responsive.badges.badgeInset, left: responsive.badges.badgeInset }}>
             {showHeaderRow && (
               <div style={styles.cornerStackRow}>
+                {/* Double-faced card marker: which face is up (sun = front, moon = back). It lives in
+                    this corner rather than along the bottom edge, where it sat on top of the P/T. */}
+                {showDfc && (
+                  <div
+                    aria-label={card.currentFace === 'BACK' ? 'Double-faced card, back face up' : 'Double-faced card, front face up'}
+                    style={{
+                      backgroundColor: 'rgba(20, 20, 40, 0.9)',
+                      color: card.currentFace === 'BACK' ? '#b0b8d0' : '#f0d060',
+                      fontSize: responsive.badges.manaCostFontSize,
+                      padding: responsive.badges.badgePaddingTight,
+                      borderRadius: 4,
+                      border: `1px solid ${card.currentFace === 'BACK' ? 'rgba(160, 170, 200, 0.5)' : 'rgba(240, 208, 96, 0.5)'}`,
+                      lineHeight: 1,
+                    }}
+                  >
+                    <i className={`ms ms-dfc-${card.currentFace === 'BACK' ? 'night' : 'day'}`} />
+                  </div>
+                )}
+
                 {/* A token's full-card image (a real token print, or a copy of a real card — Dance
                     of Many, Clone-style tokens) doesn't read as a token at battlefield size; the
                     generated frame only kicks in for art-crop tokens. This chip is the marker: it
@@ -2387,6 +2400,39 @@ function GameCardImpl({
                     {card.grantedColors.map((c) => (
                       <ManaSymbol key={c} symbol={ColorSymbols[c]} size={responsive.badges.ptFontSize * 1.25} />
                     ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Stun (can't untap — CR 122.1d) and shield (CR 122.1c) counters, above the keyword
+                icons so neither hides the other. */}
+            {showCornerCounters && (
+              <div style={styles.cornerStackRow}>
+                {stunCount > 0 && (
+                  <div
+                    title={`${stunCount} stun counter${stunCount === 1 ? '' : 's'}`}
+                    style={{
+                      ...styles.stunCounterBadge,
+                      fontSize: responsive.badges.counterTextFontSize,
+                      padding: responsive.badges.badgePadding,
+                    }}
+                  >
+                    <i className={`ms ms-${counterManaClass.STUN}`} style={{ fontSize: responsive.badges.counterIconFontSize }} />
+                    <span style={{ fontWeight: 700 }}>{stunCount}</span>
+                  </div>
+                )}
+                {shieldCount > 0 && (
+                  <div
+                    title={`${shieldCount} shield counter${shieldCount === 1 ? '' : 's'}`}
+                    style={{
+                      ...styles.shieldCounterBadge,
+                      fontSize: responsive.badges.counterTextFontSize,
+                      padding: responsive.badges.badgePadding,
+                    }}
+                  >
+                    <i className={`ms ms-${counterManaClass.SHIELD}`} style={{ fontSize: responsive.badges.counterIconFontSize }} />
+                    <span style={{ fontWeight: 700 }}>{shieldCount}</span>
                   </div>
                 )}
               </div>
@@ -2532,29 +2578,6 @@ function GameCardImpl({
         </>
       )}
 
-      {/* DFC (double-faced card) indicator badge. Not on a landscape print (a battle's Siege
-          front): its frame already prints the transform marker beside the name, and the turned
-          card has no bottom-edge strip clear of the rules text for a badge to sit on. */}
-      {!faceDown && battlefield && card.isDoubleFaced && !isLandscapePrint && (
-        <div style={{
-          position: 'absolute',
-          bottom: 4,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          backgroundColor: 'rgba(20, 20, 40, 0.9)',
-          color: card.currentFace === 'BACK' ? '#b0b8d0' : '#f0d060',
-          fontSize: responsive.badges.manaCostFontSize,
-          padding: responsive.badges.badgePaddingTight,
-          borderRadius: 4,
-          border: `1px solid ${card.currentFace === 'BACK' ? 'rgba(160, 170, 200, 0.5)' : 'rgba(240, 208, 96, 0.5)'}`,
-          pointerEvents: 'none',
-          zIndex: 5,
-          lineHeight: 1,
-        }}>
-          <i className={`ms ms-dfc-${card.currentFace === 'BACK' ? 'night' : 'day'}`} />
-        </div>
-      )}
-
       {/* Original-card preview. HoverCardPreview portals itself to <body>, so it escapes the
           card's overflow:hidden / transform containing block (tapped cards rotate). */}
       {!faceDown && card.copyOf && copyBadgeHoverPos && (
@@ -2631,9 +2654,27 @@ function GameCardImpl({
             {handCostInfo.floor && (
               <span aria-hidden style={{ color: '#9aa4b8', fontSize: responsive.badges.manaCostFontSize - 2, lineHeight: 1 }}>–</span>
             )}
-            <ManaCost cost={handCostInfo.cost} size={responsive.badges.manaCostFontSize} gap={1} />
+            {/* A split card's printed cost stacks its halves, for the same reason a range does. */}
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+              {handCostInfo.cost.split(' // ').map((half, index) => (
+                <ManaCost key={index} cost={half} size={responsive.badges.manaCostFontSize} gap={1} />
+              ))}
+            </div>
           </div>
         </div>
+      )}
+
+      {previouslyChosen && (
+        <span style={{
+          position: 'absolute', top: '50%', left: '50%',
+          transform: `translate(-50%, -50%) rotate(${-totalRotateDeg}deg)`,
+          transition: counterRotateTransition,
+          background: '#123c2f', color: '#e1fff0', border: `1px solid ${SELECTED_COLOR}`,
+          borderRadius: 4, padding: responsive.badges.badgePaddingTight,
+          fontSize: responsive.badges.manaCostFontSize, fontWeight: 700, pointerEvents: 'none', zIndex: 15,
+        }}>
+          Chosen
+        </span>
       )}
 
       {/* Count badge for grouped cards */}
@@ -2666,7 +2707,7 @@ function GameCardImpl({
           position: 'absolute',
           top: responsive.badges.badgeInset,
           right: responsive.badges.badgeInset,
-          backgroundColor: '#dc2626',
+          backgroundColor: distributeColors.badge,
           color: 'white',
           width: responsive.badges.distributeBadgeSize,
           height: responsive.badges.distributeBadgeSize,
@@ -2676,7 +2717,7 @@ function GameCardImpl({
           justifyContent: 'center',
           fontWeight: 'bold',
           fontSize: responsive.badges.distributeBadgeFontSize,
-          boxShadow: '0 2px 8px rgba(220, 38, 38, 0.6)',
+          boxShadow: distributeColors.badgeShadow,
           zIndex: 15,
         }}>
           {distributeAllocated}
@@ -2754,7 +2795,7 @@ function GameCardImpl({
             gap: 2,
             padding: responsive.isMobile ? '2px 1px' : '3px 2px',
             backgroundColor: 'rgba(0, 0, 0, 0.85)',
-            borderTop: '1px solid rgba(255, 140, 66, 0.5)',
+            borderTop: `1px solid ${distributeColors.idleBorder}80`,
             zIndex: 15,
           }}
         >
@@ -2812,7 +2853,7 @@ function GameCardImpl({
         </div>
       )}
 
-      {/* "Casting" badge for the spell being cast during cost selection */}
+      {/* "Casting" / "Cycling" badge for the card being cast or cycled during cost selection */}
       {isBeingCast && (
         <div style={{
           position: 'absolute',
@@ -2838,7 +2879,7 @@ function GameCardImpl({
             textTransform: 'uppercase',
             letterSpacing: 1,
           }}>
-            Casting
+            {isBeingCycled ? 'Cycling' : 'Casting'}
           </span>
         </div>
       )}
@@ -2866,7 +2907,7 @@ function GameCardImpl({
           }}
         >
           {counterRows.map((row) => {
-            const atMax = row.allocated >= row.available
+            const atMax = row.allocated >= row.available || counterDistFull
             const showLabel = counterRows.length > 1
             return (
               <div

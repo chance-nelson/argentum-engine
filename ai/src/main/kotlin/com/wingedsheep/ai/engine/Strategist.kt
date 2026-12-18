@@ -9,6 +9,7 @@ import com.wingedsheep.ai.engine.evaluation.BoardEvaluator
 import com.wingedsheep.ai.engine.evaluation.BoardPresence
 import com.wingedsheep.ai.engine.evaluation.EvaluationWeights
 import com.wingedsheep.ai.engine.evaluation.LibraryClock
+import com.wingedsheep.ai.engine.evaluation.SuspendedCards
 import com.wingedsheep.ai.engine.evaluation.ThreatAssessment
 import com.wingedsheep.ai.engine.knowledge.CastBanWindow
 import com.wingedsheep.ai.engine.knowledge.CounterThresholds
@@ -35,7 +36,9 @@ import com.wingedsheep.ai.insight.CombatPlan
 import com.wingedsheep.ai.insight.CombatPlanTrace
 import com.wingedsheep.engine.core.ActivateAbility
 import com.wingedsheep.engine.core.CastSpell
+import com.wingedsheep.engine.core.CoinFlipEvent
 import com.wingedsheep.engine.core.CrewVehicle
+import com.wingedsheep.engine.core.CycleCard
 import com.wingedsheep.engine.core.DeclareAttackers
 import com.wingedsheep.engine.core.DeclareBlockers
 import com.wingedsheep.engine.core.GameAction
@@ -44,7 +47,9 @@ import com.wingedsheep.engine.core.PaymentStrategy
 import com.wingedsheep.engine.core.PassPriority
 import com.wingedsheep.engine.core.PlayLand
 import com.wingedsheep.engine.core.SaddleMount
+import com.wingedsheep.engine.core.SuspendCardFromHand
 import com.wingedsheep.engine.state.components.battlefield.SummoningSicknessComponent
+import com.wingedsheep.engine.state.components.battlefield.SuspendedComponent
 import com.wingedsheep.engine.state.components.battlefield.TappedComponent
 import com.wingedsheep.engine.core.doesntUntapDuringUntapStep
 import com.wingedsheep.ai.engine.knowledge.SelfTapGrowthWindow
@@ -61,6 +66,7 @@ import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.TokenComponent
 import com.wingedsheep.engine.state.ZoneKey
 import com.wingedsheep.engine.state.components.player.LandDropsComponent
+import com.wingedsheep.engine.state.components.stack.ActivatedAbilityOnStackComponent
 import com.wingedsheep.engine.state.components.stack.ChosenTarget
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.CounterType
@@ -83,6 +89,7 @@ import com.wingedsheep.sdk.scripting.effects.ScryEffect
 import com.wingedsheep.sdk.scripting.effects.SurveilEffect
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
+import kotlin.math.abs
 
 /**
  * Chooses which [LegalAction] to take when the AI has priority.
@@ -248,6 +255,12 @@ class Strategist(
      */
     private val recastBouncedPermanents: Boolean = false,
     /**
+     * [AiProfile.castGrantedGraveyardCards] — a line that makes a card in our graveyard castable
+     * scores as at least casting it right after, and its target aims where that cast is worth most.
+     * See [grantedCastFollowUps] and [bestGrantedCast].
+     */
+    private val castGrantedGraveyardCards: Boolean = false,
+    /**
      * [AiProfile.anticipateTargetResponses] — a candidate aimed at an opponent's permanents is
      * scored with that opponent's visible answer already used against it. See [TargetResponses].
      */
@@ -310,6 +323,10 @@ class Strategist(
      * pay, cheapest creatures first. See [withAutomaticConvoke].
      */
     private val convokeLandsFirst: Boolean = false,
+    /** [AiProfile.suspendedCardsAreComing] — judge suspending a card by what it brings. See [suspendCredit]. */
+    private val suspendedCardsAreComing: Boolean = false,
+    /** [AiProfile.coinFlipsWeighBothSides] — score a play that flips a coin over its outcomes. See [otherFlips]. */
+    private val coinFlipsWeighBothSides: Boolean = false,
     /**
      * The profile's `EvaluationWeights.boardPresence`. Only [HoldPolicy] reads it, to quote a
      * patience discount in the same units the leaf score prices board value in.
@@ -334,6 +351,9 @@ class Strategist(
      */
     private val opponentKnowledge: com.wingedsheep.ai.engine.hidden.OpponentKnowledge? = null,
 ) {
+    /** What [suspendCredit] weighs suspending a card against: casting it from hand later. */
+    private val suspendedCards = SuspendedCards(intents)
+
     private val holdPolicy = HoldPolicy(
         intents,
         tricksWaitForBlocks = combatTricksWaitForBlocks,
@@ -437,6 +457,8 @@ class Strategist(
         // the real option it is rather than as a separately-computed threshold.
         val leaves = mutableListOf<LegalAction>()
         val leafStates = mutableListOf<GameState>()
+        // Per leaf, where its coins landing the other way would have led instead — see [otherFlips].
+        val flipped = mutableListOf<List<GameState>>()
         // Local testing mode only: the candidates that never reached scoring. Reading the panel
         // without them makes the AI look like it never considered a play it in fact discarded.
         val dropped = if (insightSink != null) mutableListOf<AiActionOption>() else null
@@ -458,6 +480,8 @@ class Strategist(
             } else {
                 passSimulation.state
             }
+            // Passing lets a flip already on the stack happen, so it is weighed the same way.
+            flipped += otherFlips(evaluationState, pass.action, playerId, passSimulation)
         }
         for (action in affordable) {
             searched++
@@ -467,6 +491,8 @@ class Strategist(
                 sacrificeManaFirst(evaluationState, legalActions, action, materialized, materializedSimulation)
             } else null
             val simulation = rescue?.second ?: materializedSimulation
+            val flips = if (rescue == null) otherFlips(evaluationState, materialized, playerId, simulation) else emptyList()
+            fun progresses(state: GameState) = StateProgress.digest(state).let { it != here && it !in positionsActedFrom }
             val usable = when {
                 // LegalAction affordability is necessarily a preview for costs such as convoke and
                 // modal/additional payments. If materializing the concrete action cannot pass the
@@ -481,14 +507,14 @@ class Strategist(
                 // hands us back the very position that made it look good. Aphetto Alchemist untapping
                 // itself is the degenerate case (`here`); two of them untapping each other is the same
                 // thing one step longer. See [StateProgress].
-                else -> StateProgress.digest(simulation.state)
-                    .let { leaf -> leaf != here && leaf !in positionsActedFrom }
+                else -> progresses(simulation.state) || flips.any(::progresses)
             }
             if (usable) {
                 val leaf = action.copy(action = materialized)
                 if (rescue != null) manaFirst[leaf] = rescue.first
                 leaves += leaf
                 leafStates += simulation.state
+                flipped += flips
             } else {
                 val illegal = simulation is SimulationResult.Illegal
                 dropped?.add(
@@ -540,6 +566,10 @@ class Strategist(
             if (recastBouncedPermanents && !forcedPlay) {
                 addAll(bouncedPermanentFollowUps(evaluationState, leaves, leafStates, playerId, budget))
             }
+            // ── Pass 1e': the graveyard card a line makes castable, cast — see [grantedCastFollowUps] ──
+            if (castGrantedGraveyardCards && !forcedPlay) {
+                addAll(grantedCastFollowUps(evaluationState, leaves, leafStates, playerId, budget))
+            }
             // ── Pass 1f: what a line that takes away an opponent's answer lets through — see [answerBreakerFollowUps] ──
             if (!forcedPlay) {
                 addAll(answerBreakerFollowUps(evaluationState, leaves, leafStates, playerId, budget))
@@ -552,10 +582,15 @@ class Strategist(
 
         // ── Pass 2: score every leaf at once ──
         val allScores = candidateEvaluator.scoreAll(
-            evaluationState, leafStates + followUps.map { it.leaf }, playerId, budget,
+            evaluationState, leafStates + followUps.map { it.leaf } + flipped.flatten(), playerId, budget,
         )
-        val leafScores = allScores.subList(0, leafStates.size)
-        val followUpScores = allScores.subList(leafStates.size, allScores.size)
+        val followUpScores = allScores.subList(leafStates.size, leafStates.size + followUps.size)
+        // A leaf that flipped a coin is worth the mean of where the coin can take it.
+        var nextFlip = leafStates.size + followUps.size
+        val flipScores = flipped.map { states -> states.map { allScores[nextFlip++] } }
+        val leafScores = leafStates.indices.map { i ->
+            if (flipScores[i].isEmpty()) allScores[i] else meanOf(flipScores[i] + allScores[i])
+        }
         val passScore = if (pass != null) {
             leafScores.first()
         } else {
@@ -565,12 +600,31 @@ class Strategist(
 
         // ── Pass 3: per-card timing and advisor adjustments, in raw evaluator units ──
         val firstCandidate = if (pass != null) 1 else 0
+        val rooted by lazy(LazyThreadSafetyMode.NONE) { evaluator.rootedAt(evaluationState, playerId) }
+        fun staticScore(i: Int) = (flipped[i] + leafStates[i]).map { rooted.evaluate(it, it.projectedState, playerId) }.let(::meanOf)
         val owns = (0 until leaves.size).map { i ->
             if (i < firstCandidate) null
             else if (forcedPlay) AdjustedScore(leafScores[i])
-            else adjustScore(evaluationState, leaves[i], playerId, leafScores[i], passScore, leafStates[i])
+            else if (coinFlipsWeighBothSides && pass != null && alreadyWaiting(evaluationState, leaves[i].action) &&
+                abs(staticScore(i) - staticScore(0)) <= SCORE_EPSILON
+            ) {
+                AdjustedScore(passScore, "the same ability is already on the stack, and a second adds nothing")
+            }
+            else if (flipped[i].isEmpty()) adjustScore(evaluationState, leaves[i], playerId, leafScores[i], passScore, leafStates[i])
+            else {
+                // What an adjustment credits (a permanent deployed, a creature tapped) depends on
+                // the side the coin landed, so each side is adjusted on its own.
+                val sides = (flipped[i] + leafStates[i]).zip(flipScores[i] + allScores[i]).map { (leaf, score) ->
+                    adjustScore(evaluationState, leaves[i], playerId, score, passScore, leaf)
+                }
+                AdjustedScore(
+                    score = meanOf(sides.map { it.score }),
+                    note = listOfNotNull("coin flip: mean of ${sides.size} outcomes", sides.firstNotNullOfOrNull { it.note }).joinToString("; "),
+                    idleBonus = sides.map { it.idleBonus }.average(),
+                    floored = sides.all { it.floored },
+                )
+            }
         }
-        val rooted by lazy(LazyThreadSafetyMode.NONE) { evaluator.rootedAt(evaluationState, playerId) }
         val adjusted = (firstCandidate until leaves.size).map { i ->
             val own = owns[i]!!
             // A land drop is worth at least the best spell it unlocks, judged as that spell's own
@@ -822,6 +876,61 @@ class Strategist(
     private fun simulateAnswered(state: GameState, action: GameAction, playerId: EntityId): SimulationResult {
         val resolved = simulator.simulate(state, action)
         return targetResponses?.answered(state, action, playerId, resolved) ?: resolved
+    }
+
+    /**
+     * Where [action] leads when the coins it flips land differently than they did in [resolved] —
+     * empty when it flips none, or they cannot land otherwise (a replacement wins every flip).
+     *
+     * One simulation flips with the state's own generator, so on its own it scores Frenetic Sliver's
+     * "win: exile it and return it, lose: sacrifice it" as a certain save or a certain loss. Here the
+     * line is replayed on reseeded generators. For a single coin that is until it lands the other
+     * way, giving the two sides equal weight; for several it is [FLIP_SAMPLES] independent replays.
+     * Reseeding is a fixed function of the state, so every candidate of a decision sees the same coins.
+     *
+     * Not replayed: a line paid for with sacrificed mana ([sacrificeManaFirst]), and a follow-up
+     * credited to a line that flipped. Both keep the one result the state's generator gave.
+     */
+    private fun otherFlips(
+        state: GameState,
+        action: GameAction,
+        playerId: EntityId,
+        resolved: SimulationResult,
+    ): List<GameState> {
+        if (!coinFlipsWeighBothSides || resolved !is SimulationResult.Terminal) return emptyList()
+        fun flips(result: SimulationResult) =
+            result.events.filterIsInstance<CoinFlipEvent>().filterNot { it.ignored }.map { it.won }
+        val first = flips(resolved)
+        if (first.isEmpty()) return emptyList()
+        var rng = state.rng
+        val replays = generateSequence {
+            val (reseeded, advanced) = rng.split()
+            rng = advanced
+            simulateAnswered(state.copy(rng = reseeded), action, playerId) as? SimulationResult.Terminal
+        }
+        return if (first.size == 1) {
+            listOfNotNull(replays.take(MAX_REFLIPS).firstOrNull { flips(it).firstOrNull() == !first.single() }?.state)
+        } else {
+            replays.take(FLIP_SAMPLES).map { it.state }.toList()
+        }
+    }
+
+    /** The mean, divided before summing: a won game scores near `Double.MAX_VALUE`, and a few would overflow. */
+    private fun meanOf(scores: List<Double>): Double = scores.sumOf { it / scores.size }
+
+    /**
+     * Whether [action] activates an ability that is already on the stack from the same source.
+     *
+     * Passing resolves the waiting one, so a second that leads to a board no better ("if this
+     * permanent is on the battlefield, flip a coin": the first flip moves it) buys nothing. The two
+     * lines' playouts still differ by noise, and a free ability would be piled on for that noise.
+     */
+    private fun alreadyWaiting(state: GameState, action: GameAction): Boolean {
+        val activation = action as? ActivateAbility ?: return false
+        return state.stack.any { id ->
+            state.getEntity(id)?.get<ActivatedAbilityOnStackComponent>()
+                ?.let { it.sourceId == activation.sourceId && (it.abilityIdentity?.abilityId ?: activation.abilityId) == activation.abilityId } == true
+        }
     }
 
     /**
@@ -1161,6 +1270,10 @@ class Strategist(
         passScore: Double,
         leafState: GameState,
     ): AdjustedScore {
+        // Before the hold policy and the advisors: both judge the card as if it were cast now.
+        suspendCredit(state, action, playerId, leafState)?.let { credit ->
+            return AdjustedScore(rawLeafScore + credit, "suspended, not spent %+.2f".format(credit))
+        }
         if (spendFuelWalkers) fuelWalkerSpend(state, action, playerId, passScore, leafState)?.let { return it }
         val deployed = deploymentCredit(state, action, leafState, playerId)
         val fuel = fuelLoyaltyCredit(state, action, leafState, playerId)
@@ -1175,6 +1288,14 @@ class Strategist(
             if (freeTap > 0.0) "tap is free: it untaps before it is needed %+.2f".format(freeTap) else null,
         ).joinToString("; ").ifEmpty { null }
         rideForTheAttack(state, action, playerId, leafState, passScore)?.let { return it }
+        (action.action as? CycleCard)?.let { cycle ->
+            val timing = holdPolicy.cycleVerdict(state, playerId, cycle) as? TimingVerdict.Adjust ?: return@let
+            return AdjustedScore(
+                leafScore + timing.delta,
+                listOfNotNull(creditNote, "hold policy ${timing.reason} %+.2f".format(timing.delta)).joinToString("; "),
+                idleBonus = if (timing.onlyWhenIdle) timing.delta else 0.0,
+            )
+        }
         val cardName = resolveCardName(state, action) ?: return AdjustedScore(leafScore, creditNote)
 
         // A precombat pump the attack plan needs is priced by the attack it buys, ahead of the
@@ -1214,7 +1335,7 @@ class Strategist(
         val timingReason = (timing as? TimingVerdict.Adjust)?.reason ?: "timing"
         // An X spell cast smaller than our mana is about to make it — see [XPatience].
         val xPatience = if (holdXSpellsForBiggerX) {
-            XPatience.discount(state, playerId, action, boardPresenceWeight)
+            XPatience.discount(state, playerId, action, boardPresenceWeight, intents)
         } else {
             0.0
         }
@@ -1628,12 +1749,14 @@ class Strategist(
     /** What identifies an X-cost action across positions: the spell's card, or the ability's source and index. */
     private fun xCostSourceKey(action: GameAction): Any? = when (action) {
         is CastSpell -> action.cardId
+        is SuspendCardFromHand -> "suspend" to action.cardId
         is ActivateAbility -> action.sourceId to action.abilityId
         else -> null
     }
 
     private fun xValueOf(action: GameAction): Int? = when (action) {
         is CastSpell -> action.xValue
+        is SuspendCardFromHand -> action.xValue
         is ActivateAbility -> action.xValue
         else -> null
     }
@@ -1915,6 +2038,84 @@ class Strategist(
         }
     }
 
+    /**
+     * For each non-land leaf, casting the graveyard cards it made castable —
+     * [AiProfile.castGrantedGraveyardCards].
+     *
+     * The search is one action deep, so "target instant or sorcery card in your graveyard gains
+     * flashback until end of turn" (Dralnu, Lich Lord's {T}; the SOS instant Flashback) scores as a
+     * tapped creature or a card spent for a permission the board evaluator gives no weight to, and the
+     * AI never grants it — or grants it where the granted card can't be cast before the grant ends.
+     * What the grant buys is the cast it makes legal, so the line is worth at least that cast, adjusted
+     * as its own decision would be. Where no cast is legal and affordable in the leaf (a sorcery
+     * granted on the opponent's turn, no mana left for the flashback cost) there is no follow-up and
+     * the line keeps its own score: the grant is wasted, and passing beats it.
+     *
+     * Any window, not only our main phase — an instant granted at the opponent's end step is cast
+     * there. Only a leaf where we hold priority again with nothing pending, in the step the line
+     * started in, and only cards in our graveyard the line granted a graveyard-cast keyword
+     * (flashback, harmonize, escape — `GameState.grantedKeywordAbilities`): a leaf with no new grant
+     * costs one list comparison, never an enumeration. Stops when the budget does.
+     */
+    private fun grantedCastFollowUps(
+        root: GameState,
+        leaves: List<LegalAction>,
+        leafStates: List<GameState>,
+        playerId: EntityId,
+        budget: DecisionBudget,
+    ): List<LandFollowUp> {
+        val followUps = mutableListOf<LandFollowUp>()
+        for (i in leaves.indices) {
+            if (budget.expired()) return followUps
+            val action = leaves[i].action
+            if (action !is CastSpell && action !is ActivateAbility) continue
+            val after = leafStates[i]
+            val casts = grantedCasts(root, after, playerId)
+            if (casts.isEmpty()) continue
+            val here = StateProgress.digest(after)
+            for (cast in casts) {
+                if (budget.expired()) return followUps
+                val (materialized, simulation) = materialize(after, cast, playerId, budget, here)
+                if (simulation is SimulationResult.Illegal || simulation is SimulationResult.StoppedAtLimit) continue
+                followUps += LandFollowUp(i, cast.copy(action = materialized), simulation.state, note = "then casts")
+            }
+        }
+        return followUps
+    }
+
+    /** The best static score among the graveyard casts [leaf] made legal — [grantedCastFollowUps]' target twin. */
+    private fun bestGrantedCast(root: GameState, leaf: GameState, playerId: EntityId): Double =
+        grantedCasts(root, leaf, playerId).maxOfOrNull { cast ->
+            simulator.simulate(leaf, heuristicTargets(leaf, cast, playerId)).scoreOrRankLast { after ->
+                evaluator.evaluate(after, after.projectedState, playerId)
+            }
+        } ?: Double.NEGATIVE_INFINITY
+
+    /**
+     * The affordable casts, from [leaf], of cards in [playerId]'s graveyard that the line from [root]
+     * granted a graveyard-cast keyword. Empty — without enumerating — when the line granted none, or
+     * when [leaf] is not a position where we hold priority again, in the step the line started in,
+     * with nothing pending.
+     */
+    private fun grantedCasts(root: GameState, leaf: GameState, playerId: EntityId): List<LegalAction> {
+        if (leaf.gameOver || leaf.pendingDecision != null || leaf.step != root.step ||
+            leaf.priorityPlayerId != playerId
+        ) return emptyList()
+        val grants = leaf.grantedKeywordAbilities
+        if (grants.isEmpty() || grants === root.grantedKeywordAbilities) return emptyList()
+        val before = root.grantedKeywordAbilities.toHashSet()
+        val graveyard = leaf.getZone(ZoneKey(playerId, Zone.GRAVEYARD))
+        val granted = grants.mapNotNullTo(HashSet()) { grant ->
+            grant.entityId.takeIf { grant !in before && it in graveyard }
+        }
+        if (granted.isEmpty()) return emptyList()
+        return candidatesFrom(simulator.getLegalActions(leaf, playerId)).filter { cast ->
+            val action = cast.action as? CastSpell ?: return@filter false
+            action.cardId in granted && !cast.hasUnfillableTargetRequirement &&
+                !(targetPolarityFromEffect && TargetSelection.aimsOnlyAtTheWrongSide(leaf, cast, playerId, intents))
+        }
+    }
+
     /** The mana value of an enumerated cast's price, or null when it has none to compare (X). */
     private fun priceOf(action: LegalAction): Int? {
         if (action.hasXCost) return null
@@ -1953,13 +2154,35 @@ class Strategist(
         val cast = action.action as? CastSpell ?: return 0.0
         if (!root.isActiveTurnFor(playerId) || root.stack.isNotEmpty()) return 0.0
         if (root.step != Step.PRECOMBAT_MAIN && root.step != Step.POSTCOMBAT_MAIN) return 0.0
-        val hand = ZoneKey(playerId, Zone.HAND)
-        if (cast.cardId !in root.getZone(hand)) return 0.0
+        if (cast.cardId !in root.getZone(ZoneKey(playerId, Zone.HAND))) return 0.0
         if (cast.cardId !in leaf.getBattlefield(playerId)) return 0.0
-        val without = root.removeFromZone(hand, cast.cardId)
+        return handCharge(root, cast.cardId, playerId)
+    }
+
+    /** What the evaluator charges for [cardId] leaving our hand in [root], never negative. */
+    private fun handCharge(root: GameState, cardId: EntityId, playerId: EntityId): Double {
+        val without = root.removeFromZone(ZoneKey(playerId, Zone.HAND), cardId)
         val charge = evaluator.evaluate(root, root.projectedState, playerId) -
             evaluator.evaluate(without, without.projectedState, playerId)
         return charge.coerceAtLeast(0.0)
+    }
+
+    /**
+     * What suspending a card from hand earns on top of its leaf — [AiProfile.suspendedCardsAreComing]
+     * — or null when [action] is no suspend, or its leaf does not hold the card suspended.
+     *
+     * The card is *deployed*, not spent, so the hand-curve charge comes back as it does for a
+     * permanent cast ([deploymentCredit]); the leaf already prices what is coming
+     * ([SuspendedCards]). Against it stands the play it gives up: a card we can cast from hand within
+     * a turn or two is worth that instead, so a six-land hand does not put a seven-drop four turns away.
+     */
+    private fun suspendCredit(root: GameState, action: LegalAction, playerId: EntityId, leaf: GameState): Double? {
+        if (!suspendedCardsAreComing) return null
+        val suspend = action.action as? SuspendCardFromHand ?: return null
+        if (leaf.getEntity(suspend.cardId)?.has<SuspendedComponent>() != true) return null
+        if (suspend.cardId !in root.getZone(ZoneKey(playerId, Zone.HAND))) return null
+        return handCharge(root, suspend.cardId, playerId) -
+            boardPresenceWeight * suspendedCards.heldValue(root, root.projectedState, playerId, suspend.cardId)
     }
 
     /**
@@ -2249,7 +2472,7 @@ class Strategist(
         val slotPolarities =
             if (targetPolarityFromEffect) TargetSelection.polarities(state, action, intents) else emptyList()
         fun rankSlot(index: Int) =
-            TargetSelection.slotRanker(state, playerId, intents, rankTarget, slotPolarities.getOrNull(index))
+            TargetSelection.slotRanker(state, playerId, intents, rankTarget, slotPolarities, index)
         val taken = if (targetPolarityFromEffect) TargetSelection.takenSlots(state, action, intents) else emptySet()
         fun worth(index: Int, candidates: List<EntityId>) = TargetSelection.worthTargeting(
             state, targetInfos[index], candidates, playerId, slotPolarities.getOrNull(index), index in taken,
@@ -2324,7 +2547,10 @@ class Strategist(
                             }
                         } else null
                         if (attackGain != null) evaluator.evaluate(state, state.projectedState, playerId) + attackGain
-                        else if (recastBouncedPermanents) maxOf(direct, bestReplayOfBounced(state, leaf, playerId)) else direct
+                        else {
+                            val replayed = if (recastBouncedPermanents) maxOf(direct, bestReplayOfBounced(state, leaf, playerId)) else direct
+                            if (castGrantedGraveyardCards) maxOf(replayed, bestGrantedCast(state, leaf, playerId)) else replayed
+                        }
                     }
                 }
             } ?: continue
@@ -2486,11 +2712,13 @@ class Strategist(
         val existing = when (gameAction) {
             is CastSpell -> gameAction.additionalCostPayment
             is ActivateAbility -> gameAction.costPayment
+            is CycleCard -> gameAction.costPayment
             else -> null
         } ?: AdditionalCostPayment()
         val payerId = when (gameAction) {
             is CastSpell -> gameAction.playerId
             is ActivateAbility -> gameAction.playerId
+            is CycleCard -> gameAction.playerId
             else -> null
         }
         val cheapestFirst = SelectionCostPayment.CandidateOrder(
@@ -2540,10 +2768,11 @@ class Strategist(
             else -> return gameAction
         }
         // "Discard a card and sacrifice a creature": every further selection cost is paid too.
-        val payment = info.alsoRequired.fold(primary) { acc, extra -> SelectionCostPayment.plain(extra, acc, cheapestFirst, xValue) ?: acc }
+        val payment = info.alsoRequired.fold(primary) { acc, extra -> SelectionCostPayment.plain(extra, acc, cheapestFirst, xValue, alongside = true) ?: acc }
         return when (gameAction) {
             is CastSpell -> gameAction.copy(additionalCostPayment = payment)
             is ActivateAbility -> gameAction.copy(costPayment = payment)
+            is CycleCard -> gameAction.copy(costPayment = payment)
             else -> gameAction
         }
     }
@@ -3043,7 +3272,8 @@ class Strategist(
             // An empty expansion means the spell is uncastable to any purpose right now (every
             // affordable X leaves a mandatory target slot empty). Dropping it beats offering the
             // bare action, which would be submitted at X=0 and fizzle.
-            is CastSpell -> XCostSelection.expandToX(state, action)
+            // "Suspend X—{X}…" (Aeon Chronicler): one candidate per X, like a targetless X spell.
+            is CastSpell, is SuspendCardFromHand -> XCostSelection.expandToX(state, action)
             else -> listOf(action)
         }
     }
@@ -3177,6 +3407,12 @@ class Strategist(
          * magnitude above this and floating-point summation-order noise orders of magnitude below.
          */
         const val SCORE_EPSILON = 1e-9
+
+        /** Replays [otherFlips] tries for a single coin's other side; each lands on it half the time. */
+        const val MAX_REFLIPS = 8
+
+        /** Replays [otherFlips] averages when several coins are flipped. */
+        const val FLIP_SAMPLES = 4
 
         /**
          * What looking at one card with a surveil or scry is worth to [fuelWalkerSpend], in evaluator

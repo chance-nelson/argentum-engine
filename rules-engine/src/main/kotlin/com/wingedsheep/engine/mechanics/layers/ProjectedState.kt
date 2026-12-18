@@ -1,14 +1,21 @@
 package com.wingedsheep.engine.mechanics.layers
 
+import com.wingedsheep.engine.event.GrantedStaticAbility
+import com.wingedsheep.engine.mechanics.durations.GrantDurationGate
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.core.Keyword
+import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.core.Supertype
+import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.EntityId
+import com.wingedsheep.sdk.scripting.StaticAbility
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.ControllerComponent
 import com.wingedsheep.engine.state.components.stack.SpellOnStackComponent
+
+private val allCreatureTypes = Subtype.ALL_CREATURE_TYPES.toSet()
 
 /**
  * An active "this object is also the chosen creature type" (or "every creature type") grant that
@@ -70,7 +77,7 @@ data class ProjectedValues(
     val name: String? = null,
     val keywords: Set<String> = emptySet(),
     /**
-     * How many continuous effects granted each `RENOWN_<n>` (or bare `EXALTED`) string in [keywords] since the last "loses all abilities" or removal of that
+     * How many continuous effects granted each `RENOWN_<n>` / `ABSORB_<n>` (or bare `EXALTED` / `VANISHING`) string in [keywords] since the last "loses all abilities" or removal of that
      * keyword. [keywords] is a set, so two "attacking creatures you control have renown 1" grants
      * leave one `RENOWN_1`; this keeps the second instance, which CR 702.112c makes a second
      * trigger. Printed keywords are not counted. Read it through [ProjectedState.grantedKeywordInstances],
@@ -86,6 +93,12 @@ data class ProjectedValues(
      * read date the ability by the later of holder and granter (CR 613.7a).
      */
     val staticAbilitySourceIds: List<EntityId> = emptyList(),
+    /**
+     * Replacement effects the object has through a [com.wingedsheep.sdk.scripting.GrantReplacementEffect]
+     * (Layer 6) — beside, never instead of, its printed ones. Read through
+     * [com.wingedsheep.engine.state.GameState.activeReplacementSource].
+     */
+    val replacementEffects: List<com.wingedsheep.sdk.scripting.ReplacementEffect> = emptyList(),
     val enchantmentRestrictions: List<ActiveEnchantmentRestriction> = emptyList(),
     /**
      * For each `PROTECTION_FROM_*` keyword in [keywords] held *only* by grants that spare some
@@ -142,6 +155,14 @@ data class ProjectedValues(
      * which it survives, from a later one, which strips it (CR 613.7).
      */
     val lostAllAbilitiesTimestamp: Long? = null,
+    /** [lostAllAbilitiesTimestamp] over the effects that didn't spare mana abilities ([keepsManaAbilities]). */
+    val lostManaAbilitiesTimestamp: Long? = null,
+    /**
+     * The layer-6 timestamp of this permanent's working "Cards in graveyards lose all abilities"
+     * ([Modification.RemoveGraveyardAbilities]), or null. Read through
+     * [ProjectedState.hasLostAbilitiesInGraveyard].
+     */
+    val removesGraveyardAbilitiesAt: Long? = null,
     /**
      * True when every "loses all abilities" effect on this object spared its mana abilities
      * (Blood Sun: "all lands lose all abilities except mana abilities"). Only meaningful with
@@ -150,6 +171,8 @@ data class ProjectedValues(
     val keepsManaAbilities: Boolean = false,
     /** See [Modification.GrantExileOnDeathAbility]. */
     val hasExileOnDeathAbility: Boolean = false,
+    /** See [Modification.GrantUnprojectedAbility]. */
+    val hasUnprojectedAbility: Boolean = false,
     /**
      * True when a continuous effect SET this permanent's basic land types (Blood Moon,
      * Zhao's "nonbasic lands are Mountains", Spreading Seas, …). Such effects grant the
@@ -161,9 +184,10 @@ data class ProjectedValues(
 )
 
 /**
- * One off-battlefield color-setting reach (a `SetColors` static's `offBattlefield`): objects whose
- * controller (a spell) or owner (a card outside the battlefield) is in [players] and that
- * [eligible] accepts have exactly [colors].
+ * One off-battlefield color reach (a `SetColors` or `GrantChosenColor` static's `offBattlefield`):
+ * objects whose controller (a spell) or owner (a card outside the battlefield) is in [players] and
+ * that [eligible] accepts have exactly [colors] — or, when [additive], [colors] in addition to the
+ * ones they already have (Painter's Servant).
  */
 class OffBattlefieldColorRule(
     val players: Set<EntityId>,
@@ -172,8 +196,13 @@ class OffBattlefieldColorRule(
     val sourceId: EntityId,
     /** Which objects the rule reaches, for callers that only hold a card definition. */
     val eligibility: GameObjectFilter,
-    val eligible: (EntityId) -> Boolean
-)
+    val eligible: (EntityId) -> Boolean,
+    /** "In addition to its other colors": add [colors] rather than set them. */
+    val additive: Boolean = false
+) {
+    /** The colors an object reached by this rule has, given the [current] ones before it applies. */
+    fun applyTo(current: Set<String>): Set<String> = if (additive) current + colors else colors
+}
 
 /**
  * The full projected game state.
@@ -197,7 +226,8 @@ class ProjectedState(
     /**
      * Colors set on **non-battlefield** objects by a `SetColors` static's off-battlefield reach —
      * Mycosynth Lattice's "All cards that aren't on the battlefield, spells, and permanents are
-     * colorless". In layer order; empty for virtually every game state. Read lazily per object, so
+     * colorless" — and added by a `GrantChosenColor` one (Painter's Servant), as additive rules. In
+     * layer order; empty for virtually every game state. Read lazily per object, so
      * a spell mid-resolution (popped off the stack list, still a spell) is reached too.
      */
     val offBattlefieldColorRules: List<OffBattlefieldColorRule> = emptyList()
@@ -239,14 +269,17 @@ class ProjectedState(
         }
         var result: Set<String>? = null
         for (rule in offBattlefieldColorRules) {
-            if (player in rule.players && rule.eligible(entityId)) result = rule.colors
+            if (player in rule.players && rule.eligible(entityId)) {
+                result = rule.applyTo(result ?: card.colors.mapTo(linkedSetOf()) { it.name })
+            }
         }
         return result
     }
 
     /**
      * The colors a spell printed with [printed] has as [casterId] casts it: [printed], unless an
-     * off-battlefield `SetColors` reaching that player's spells sets them (Mycosynth Lattice). For
+     * off-battlefield `SetColors` reaching that player's spells sets them (Mycosynth Lattice) or a
+     * `GrantChosenColor` adds to them (Painter's Servant). For
      * callers that judge a spell from its definition before or while it is cast; [entityId] is the
      * card being cast, needed only by a rule whose reach is filtered.
      */
@@ -255,7 +288,8 @@ class ProjectedState(
         for (rule in offBattlefieldColorRules) {
             if (casterId !in rule.players) continue
             val reaches = rule.eligibility.cardPredicates.isEmpty() || (entityId != null && rule.eligible(entityId))
-            if (reaches) result = rule.colors.mapNotNullTo(linkedSetOf()) { name -> Color.entries.firstOrNull { it.name == name } }
+            if (reaches) result = rule.applyTo(result.mapTo(linkedSetOf()) { it.name })
+                .mapNotNullTo(linkedSetOf()) { name -> Color.entries.firstOrNull { it.name == name } }
         }
         return result
     }
@@ -277,7 +311,7 @@ class ProjectedState(
      * normal Layer 4 projection ([getSubtypes]). Returns empty (fast path) when no such grant is
      * active, which is the common case.
      *
-     * Read by the subtype predicates in `PredicateEvaluator` and by `SelectFromCollectionExecutor`
+     * Read by the subtype predicates in `PredicateEvaluator`
      * for objects with no projection entry, so a Leyline-granted type drives type-matters checks
      * (targeting "a Zombie spell" / "a Zombie card in your graveyard", search filters, …).
      */
@@ -394,7 +428,7 @@ class ProjectedState(
     /**
      * How many continuous effects granted [keyword] to the object — the raw tally behind
      * [grantedKeywordInstances], zero when no grant put it there (printed, or from a keyword
-     * counter). For keywords whose instances also come from elsewhere, e.g. exalted.
+     * counter). For keywords whose instances also come from elsewhere, e.g. exalted and vanishing.
      */
     fun keywordGrantCount(entityId: EntityId, keyword: String): Int {
         val values = projectedValues[entityId] ?: return 0
@@ -477,6 +511,29 @@ class ProjectedState(
     /** CR 205.4f — a world permanent, subject to the world rule (CR 704.5k). */
     fun isWorld(entityId: EntityId): Boolean = hasType(entityId, "WORLD")
 
+    /**
+     * Subtypes in any zone. A battlefield projection is authoritative even when empty, since
+     * type changes can remove all printed types, including those supplied by Changeling.
+     * Use the caller’s [state] for other zones because it may model an alternate spell face.
+     */
+    fun subtypesOf(state: GameState, entityId: EntityId): Set<String> {
+        projectedValues[entityId]?.let { return it.subtypes }
+        val card = state.getEntity(entityId)?.get<CardComponent>() ?: return emptySet()
+        val grants = crossZoneGrantedSubtypes(state, entityId)
+        val printed = card.typeLine.subtypes
+        val changeling = Keyword.CHANGELING in card.baseKeywords
+        if (changeling && printed.all { it.value in allCreatureTypes } && grants.all { it in allCreatureTypes }) {
+            return allCreatureTypes
+        }
+        if (!changeling && printed.isEmpty()) return grants
+        if (!changeling && grants.isEmpty() && printed.size == 1) return setOf(printed.first().value)
+        return buildSet {
+            printed.forEach { add(it.value) }
+            if (changeling) addAll(allCreatureTypes)
+            addAll(grants)
+        }
+    }
+
     fun getSubtypes(entityId: EntityId): Set<String> = projectedValues[entityId]?.subtypes ?: emptySet()
 
     /**
@@ -547,6 +604,10 @@ class ProjectedState(
     fun getStaticAbilities(entityId: EntityId): List<com.wingedsheep.sdk.scripting.StaticAbility> =
         projectedValues[entityId]?.staticAbilities ?: emptyList()
 
+    /** See [ProjectedValues.replacementEffects]. */
+    fun getGrantedReplacementEffects(entityId: EntityId): List<com.wingedsheep.sdk.scripting.ReplacementEffect> =
+        projectedValues[entityId]?.replacementEffects ?: emptyList()
+
     /**
      * The ids of the effect sources behind [getStaticAbilities], index for index — see
      * [ProjectedValues.staticAbilitySourceIds].
@@ -561,17 +622,120 @@ class ProjectedState(
      * Whether this object's own mana abilities (CR 605.1a) are gone: it lost all abilities and no
      * "except mana abilities" clause spared them. Every reader of a permanent's mana abilities asks
      * this rather than [hasLostAllAbilities], which also covers Blood Sun's lands.
+     *
+     * A face-down permanent has none of its printed abilities either (CR 708.2), so it answers true:
+     * a face-down Zoetic Cavern or Rattleclaw Mystic is not a mana source. Granted ones are kept.
      */
     fun hasLostManaAbilities(entityId: EntityId): Boolean =
-        projectedValues[entityId]?.let { it.lostAllAbilities && !it.keepsManaAbilities } == true
+        projectedValues[entityId]?.let { it.isFaceDown || (it.lostAllAbilities && !it.keepsManaAbilities) } == true
 
     /**
-     * Whether an ability-adding effect with layer-6 [timestamp] is undone by a "loses all
-     * abilities" effect on [entityId] — one with a later timestamp (CR 613.7). See
-     * [ProjectedValues.lostAllAbilitiesTimestamp].
+     * Whether an ability the permanent [entityId] was granted at [grantTimestamp] is gone: a "loses
+     * all abilities" effect with a later timestamp took it (CR 613.7). A null timestamp is an ability
+     * of the object itself kept in a grant store (a token's own mana ability, a copy exception), gone
+     * with any removal and while the object is face down (CR 708.2). A removal that spares mana abilities (Blood Sun) leaves an [isManaAbility]
+     * grant. Readers of the activated, state-triggered and keyword grant stores ask this, or the shared
+     * [GrantDurationGate] check built on it.
      */
-    fun lostAllAbilitiesAfter(entityId: EntityId, timestamp: Long): Boolean =
-        projectedValues[entityId]?.lostAllAbilitiesTimestamp?.let { it > timestamp } == true
+    fun abilityGrantLost(entityId: EntityId, grantTimestamp: Long?, isManaAbility: Boolean = false): Boolean {
+        if (grantTimestamp == null && projectedValues[entityId]?.isFaceDown == true) return true
+        val lostAt =
+            if (isManaAbility) projectedValues[entityId]?.lostManaAbilitiesTimestamp else abilitiesStrippedAt(entityId)
+        return !GrantDurationGate.survivesAbilityLoss(grantTimestamp, lostAt)
+    }
+
+    /**
+     * The static abilities resolved effects handed out ([GameState.grantedStaticAbilities]) that
+     * work right now: each one's "for as long as …" duration holds, and its holder still has it. A
+     * later "loses all abilities" effect takes a gained ability (CR 613.7), as a later "Cards in
+     * graveyards lose all abilities" takes a graveyard card's; a record mirroring a token's own
+     * static goes with any removal and while the token is face down. What an effect only states about
+     * the object ("can't be blocked this turn") is no ability of it (CR 113.12) and stays, and so
+     * does a rule a player holds. Every point-of-use reader of granted statics asks this, never the
+     * raw store.
+     */
+    val liveStaticGrants: List<GrantedStaticAbility> by lazy(LazyThreadSafetyMode.NONE) {
+        val grants = baseState.grantedStaticAbilities
+        if (grants.isEmpty()) grants else grants.filter { grant ->
+            GrantDurationGate.holds(baseState, grant.entityId, grant.sourceId, grant.duration) &&
+                (!grant.isAbility || !abilityGrantLost(grant.entityId, grant.layerTimestamp) &&
+                    !graveyardGrantLost(grant.entityId, grant.layerTimestamp))
+        }
+    }
+
+    /** The [liveStaticGrants] held by [entityId]. */
+    fun liveStaticGrantsOn(entityId: EntityId): List<StaticAbility> =
+        if (liveStaticGrants.isEmpty()) emptyList()
+        else liveStaticGrants.filter { it.entityId == entityId }.map { it.ability }
+
+    /**
+     * [abilityGrantLost] for an ability a static of [granterId] — a permanent or an emblem — gives a
+     * group the permanent [entityId] is in ("Creatures you control have '{T}: …'"). The effect has the
+     * granter's timestamp, or [staticGainedAt] when the granter gained that static later (CR 613.7a).
+     */
+    fun abilityGrantFromLost(
+        entityId: EntityId,
+        granterId: EntityId,
+        isManaAbility: Boolean,
+        staticGainedAt: Long? = null,
+    ): Boolean {
+        if (!hasLostAllAbilities(entityId)) return false
+        val granterAt = LayerTimestamps.of(baseState, granterId)
+        return abilityGrantLost(entityId, maxOf(granterAt, staticGainedAt ?: granterAt), isManaAbility)
+    }
+
+    /**
+     * The timestamp at which cards in graveyards lost all abilities (Yixlid Jailer), or null when
+     * nothing is doing that: the latest of the working "Cards in graveyards lose all abilities"
+     * effects. An ability such a card gained later survives (CR 613.7).
+     */
+    val graveyardAbilitiesLostAt: Long? by lazy(LazyThreadSafetyMode.NONE) {
+        projectedValues.values.maxOfOrNull { it.removesGraveyardAbilitiesAt ?: Long.MIN_VALUE }
+            ?.takeIf { it != Long.MIN_VALUE }
+    }
+
+    /** [graveyardAbilitiesLostAt] for the one battlefield permanent [entityId], or null if it removes nothing. */
+    fun removesGraveyardAbilitiesAt(entityId: EntityId): Long? = projectedValues[entityId]?.removesGraveyardAbilitiesAt
+
+    /**
+     * Whether [entityId] is a card in a graveyard that has lost the abilities printed on it.
+     *
+     * Separate from [hasLostAllAbilities], which is about permanents and stays false here: a card
+     * leaving a graveyard still enters with its own replacement effects, and one put there from the
+     * battlefield still has its "dies" triggers (they look back), so each reader of an ability that
+     * functions *in* the graveyard asks this one explicitly. Abilities the card was granted go
+     * through [graveyardGrantLost], which compares timestamps.
+     */
+    fun hasLostAbilitiesInGraveyard(entityId: EntityId): Boolean =
+        graveyardAbilitiesLostAt != null && baseState.logicalZone(entityId)?.zoneType == Zone.GRAVEYARD
+
+    /**
+     * Whether an ability granted to the graveyard card [entityId] at [grantTimestamp] is gone: the
+     * removal came later (CR 613.7). A null timestamp is a grant that recorded none, read as older.
+     */
+    fun graveyardGrantLost(entityId: EntityId, grantTimestamp: Long?): Boolean {
+        val lostAt = graveyardAbilitiesLostAt ?: return false
+        return lostAt > (grantTimestamp ?: Long.MIN_VALUE) && hasLostAbilitiesInGraveyard(entityId)
+    }
+
+    /**
+     * [graveyardGrantLost] for an ability the battlefield permanent [granterId] gives a group of
+     * graveyard cards ("Each artifact creature card in your graveyard has encore"): its effect has
+     * the granter's own timestamp (CR 613.7a).
+     */
+    fun graveyardGrantFromLost(entityId: EntityId, granterId: EntityId): Boolean =
+        graveyardAbilitiesLostAt != null && graveyardGrantLost(
+            entityId,
+            baseState.getEntity(granterId)
+                ?.get<com.wingedsheep.engine.state.components.battlefield.TimestampComponent>()?.timestamp
+        )
+
+    /**
+     * The timestamp of the latest "loses all abilities" effect on [entityId], or null when it has
+     * its abilities. See [ProjectedValues.lostAllAbilitiesTimestamp].
+     */
+    fun abilitiesStrippedAt(entityId: EntityId): Long? =
+        projectedValues[entityId]?.takeIf { it.lostAllAbilities }?.let { it.lostAllAbilitiesTimestamp ?: Long.MAX_VALUE }
 
     /** See [Modification.GrantExileOnDeathAbility]. */
     fun hasExileOnDeathAbility(entityId: EntityId): Boolean =
@@ -613,6 +777,7 @@ internal fun buildIntermediateProjectedState(
             grantedKeywordInstances = v.grantedKeywordInstances.toMap(),
             staticAbilities = v.staticAbilities.toList(),
             staticAbilitySourceIds = v.staticAbilitySourceIds.toList(),
+            replacementEffects = if (v.replacementEffects.isEmpty()) emptyList() else v.replacementEffects.toList(),
             enchantmentRestrictions = v.enchantmentRestrictions.toList(),
             protectionSpares = if (v.protectionSpares.isEmpty()) emptyMap() else v.protectionSpares.mapValues { it.value.toList() },
             prohibitedKeywords = v.prohibitedKeywords.toSet(),
@@ -639,8 +804,11 @@ internal fun buildIntermediateProjectedState(
             manaAbilityLifeTax = v.manaAbilityLifeTax,
             lostAllAbilities = v.lostAllAbilities,
             lostAllAbilitiesTimestamp = v.lostAllAbilitiesTimestamp,
+            lostManaAbilitiesTimestamp = v.lostManaAbilitiesTimestamp,
+            removesGraveyardAbilitiesAt = v.removesGraveyardAbilitiesAt,
             keepsManaAbilities = v.keepsManaAbilities,
             hasExileOnDeathAbility = v.hasExileOnDeathAbility,
+            hasUnprojectedAbility = v.hasUnprojectedAbility,
             name = v.name
         )
     }

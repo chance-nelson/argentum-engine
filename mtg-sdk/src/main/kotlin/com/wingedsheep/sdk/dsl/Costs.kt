@@ -100,7 +100,7 @@ object Costs {
      * `PayLife(DynamicAmounts.commanderColorIdentityCount())`; Hand of Vecna's "Pay 1 life for
      * each card in your hand" is `PayLife(DynamicAmounts.cardsInYourHand())`. Only
      * amounts [CostAtom.PayLife] admits (a [DynamicAmount.CommanderColorIdentityCount] or a
-     * [DynamicAmount.Count] for `Player.You`) are accepted.
+     * `DynamicAmounts.count` for `Player.You`) are accepted.
      */
     fun PayLife(amount: DynamicAmount): AbilityCost =
         AbilityCost.Atom(CostAtom.PayLife(amount))
@@ -184,6 +184,18 @@ object Costs {
         count: Int = 1,
         filter: GameObjectFilter = GameObjectFilter.Any
     ): AbilityCost = AbilityCost.Atom(CostAtom.PutFromHandOnTopOfLibrary(count, filter))
+
+    /**
+     * Reveal [count] cards matching [filter] from your hand as an activation cost; the cards stay
+     * in hand (CR 701.20b). [sharedColor] for "… that share a color" — Illuminated Folio's
+     * "{1}, {T}, Reveal two cards from your hand that share a color: Draw a card." The player
+     * always chooses which cards to reveal (it's information), unless their hand is exactly [count].
+     */
+    fun RevealFromHand(
+        count: Int = 1,
+        filter: GameObjectFilter = GameObjectFilter.Any,
+        sharedColor: Boolean = false
+    ): AbilityCost = AbilityCost.Atom(CostAtom.RevealFromHand(filter, count, sharedColor))
 
     // =========================================================================
     // Mill Costs
@@ -705,12 +717,19 @@ object Costs {
      *   — "Remove two +1/+1 counters from among artifacts you control"
      * - `Costs.RemoveCounters(count = 3, filter = Filters.Creature)`
      *   — "Remove three counters from among creatures you control" (any type)
+     * - `Costs.RemoveCounters(counterType = CounterType.TIME, exileFilter = GameObjectFilter.Any.suspended())`
+     *   — "Remove a time counter from a permanent you control or suspended card you own"
+     *
+     * [exileFilter] adds matching cards you own in exile to the pool; null keeps it to permanents.
      */
     fun RemoveCounters(
         count: Int = 1,
         counterType: CounterType? = null,
-        filter: GameObjectFilter = GameObjectFilter.Permanent
-    ): AbilityCost = AbilityCost.Atom(CostAtom.RemoveCounters(counterType, DynamicAmount.Fixed(count), filter))
+        filter: GameObjectFilter = GameObjectFilter.Permanent,
+        exileFilter: GameObjectFilter? = null
+    ): AbilityCost = AbilityCost.Atom(
+        CostAtom.RemoveCounters(counterType, DynamicAmount.Fixed(count), filter, exileFilter = exileFilter)
+    )
 
     /**
      * Remove X counters of any type from among creatures you control.
@@ -761,7 +780,7 @@ object Costs {
      * ability. Combine with [Mana] inside [Composite] to express the full cost shape:
      *
      * ```kotlin
-     * Costs.Composite(Costs.Mana("{4}{R}"), Costs.Craft(Filters.Dinosaur))
+     * Costs.Composite(Costs.Mana("{4}{R}"), Costs.Craft(GameObjectFilter.Any.withSubtype(Subtype.DINOSAUR)))
      * ```
      */
     fun Craft(filter: GameObjectFilter, minCount: Int = 1, maxCount: Int? = null): AbilityCost =

@@ -164,6 +164,44 @@
     ]
 }
 
+// Beacon of Destruction
+{
+    "name": "Beacon of Destruction",
+    "manaCost": "{3}{R}{R}",
+    "typeLine": "Instant",
+    "oracleText": "Beacon of Destruction deals 5 damage to any target. Shuffle Beacon of Destruction into its owner's library.",
+    "script": {
+        "spellEffect": {
+            "type": "DealDamage",
+            "amount": {
+                "type": "Fixed",
+                "amount": 5
+            },
+            "target": {
+                "type": "BoundVariable",
+                "name": "t0"
+            }
+        },
+        "targetRequirements": [
+            {
+                "type": "AnyTarget",
+                "id": "t0"
+            }
+        ],
+        "selfLibraryPlacementOnResolve": "Shuffled"
+    },
+    "metadata": {
+        "collectorNumber": "61",
+        "rarity": "RARE",
+        "artist": "Greg Hildebrandt",
+        "flavorText": "The Great Furnace's blessing is a spectacular sight, but the best view comes at a high cost.",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/0/c0fae532-7189-450e-aa7f-e639163278fc.jpg?1783944396"
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
 // Beacon of Immortality
 {
     "name": "Beacon of Immortality",
@@ -220,6 +258,53 @@
     },
     "colorIdentityOverride": [
         "WHITE"
+    ]
+}
+
+// Beacon of Unrest
+{
+    "name": "Beacon of Unrest",
+    "manaCost": "{3}{B}{B}",
+    "typeLine": "Sorcery",
+    "oracleText": "Put target artifact or creature card from a graveyard onto the battlefield under your control. Shuffle Beacon of Unrest into its owner's library.",
+    "script": {
+        "spellEffect": {
+            "type": "MoveToZone",
+            "target": {
+                "type": "BoundVariable",
+                "name": "t0"
+            },
+            "destination": "Battlefield",
+            "controllerOverride": "Controller",
+            "fromZone": "Graveyard"
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": "artifact|creature",
+                    "zone": "Graveyard"
+                },
+                "id": "t0"
+            }
+        ],
+        "selfLibraryPlacementOnResolve": "Shuffled"
+    },
+    "metadata": {
+        "collectorNumber": "41",
+        "rarity": "RARE",
+        "artist": "Alan Pollack",
+        "flavorText": "A vertical scream pierces the night air and echoes doom through the clouds.",
+        "imageUri": "https://cards.scryfall.io/normal/front/2/4/246a0e0c-cf75-46ec-a65b-e6d3d371f28a.jpg?1783944401",
+        "rulings": [
+            {
+                "date": "2020-08-07",
+                "text": "If the target card is an illegal target by the time Beacon of Unrest tries to resolve, the spell won't resolve. You won't shuffle it into your library."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "BLACK"
     ]
 }
 
@@ -919,6 +1004,101 @@
     ]
 }
 
+// Doubling Cube
+{
+    "name": "Doubling Cube",
+    "manaCost": "{2}",
+    "typeLine": "Artifact",
+    "oracleText": "{3}, {T}: Double the amount of each type of unspent mana you have.",
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Doubling Cube:1",
+                "cost": {
+                    "type": "CostComposite",
+                    "costs": [
+                        {
+                            "type": "CostAtomWrapper",
+                            "atom": {
+                                "type": "AtomMana",
+                                "cost": "{3}"
+                            }
+                        },
+                        "CostTap"
+                    ]
+                },
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "AddMana",
+                            "color": "WHITE",
+                            "amount": {
+                                "type": "UnspentMana",
+                                "player": "You",
+                                "manaType": "WHITE"
+                            }
+                        },
+                        {
+                            "type": "AddMana",
+                            "color": "BLUE",
+                            "amount": {
+                                "type": "UnspentMana",
+                                "player": "You",
+                                "manaType": "BLUE"
+                            }
+                        },
+                        {
+                            "type": "AddMana",
+                            "color": "BLACK",
+                            "amount": {
+                                "type": "UnspentMana",
+                                "player": "You",
+                                "manaType": "BLACK"
+                            }
+                        },
+                        {
+                            "type": "AddMana",
+                            "color": "RED",
+                            "amount": {
+                                "type": "UnspentMana",
+                                "player": "You",
+                                "manaType": "RED"
+                            }
+                        },
+                        {
+                            "type": "AddMana",
+                            "color": "GREEN",
+                            "amount": {
+                                "type": "UnspentMana",
+                                "player": "You",
+                                "manaType": "GREEN"
+                            }
+                        },
+                        {
+                            "type": "AddColorlessMana",
+                            "amount": {
+                                "type": "UnspentMana",
+                                "player": "You",
+                                "manaType": "COLORLESS"
+                            }
+                        }
+                    ]
+                },
+                "timing": "ManaAbility",
+                "isManaAbility": true
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "116",
+        "rarity": "RARE",
+        "artist": "Mark Tedin",
+        "flavorText": "The cube's surface is pockmarked with jagged runes that seem to shift when unobserved.",
+        "imageUri": "https://cards.scryfall.io/normal/front/2/2/220d3a38-10f8-4d4a-84b8-f17b10a2cd6c.jpg"
+    }
+}
+
 // Dross Crocodile
 {
     "name": "Dross Crocodile",
@@ -1058,18 +1238,20 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsNonland",
-                                        "IsPermanent",
-                                        {
-                                            "type": "ManaValueEqualsDynamic",
-                                            "amount": {
-                                                "type": "LastKnownSourceCounters",
-                                                "counterType": "CHARGE"
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsNonland",
+                                            "IsPermanent",
+                                            {
+                                                "type": "ManaValueEqualsDynamic",
+                                                "amount": {
+                                                    "type": "LastKnownSourceCounters",
+                                                    "counterType": "CHARGE"
+                                                }
                                             }
-                                        }
-                                    ]
+                                        ]
+                                    }
                                 }
                             },
                             "storeAs": "destroyAll_gathered"
@@ -2065,6 +2247,51 @@
     ]
 }
 
+// Pentad Prism
+{
+    "name": "Pentad Prism",
+    "manaCost": "{2}",
+    "typeLine": "Artifact",
+    "oracleText": "Sunburst (This artifact enters with a charge counter on it for each color of mana spent to cast it.)\nRemove a charge counter from this artifact: Add one mana of any color.",
+    "keywords": [
+        "SUNBURST"
+    ],
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Pentad Prism:1",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomRemoveCounters",
+                        "counterType": "CHARGE",
+                        "self": true
+                    }
+                },
+                "effect": "AddManaOfChoice",
+                "timing": "ManaAbility",
+                "isManaAbility": true
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "143",
+        "artist": "David Martin",
+        "imageUri": "https://cards.scryfall.io/normal/front/6/7/672b9b16-daef-44e6-9a3a-cfd9f3c78bc7.jpg?1783944376",
+        "rulings": [
+            {
+                "date": "2020-08-07",
+                "text": "Sunburst checks what mana was actually spent to cast the spell. If an effect allows you to spend mana \"as though it were mana\" of any color or type, that allows you to spend mana you couldn't otherwise spend, but it doesn't change what mana you spent to cast the spell."
+            },
+            {
+                "date": "2020-08-07",
+                "text": "Once Pentad Prism has run out of charge counters, it remains on the battlefield."
+            }
+        ]
+    },
+    "colorIdentityOverride": []
+}
+
 // Plasma Elemental
 {
     "name": "Plasma Elemental",
@@ -2128,6 +2355,78 @@
     "colorIdentityOverride": [
         "BLUE"
     ]
+}
+
+// Razormane Masticore
+{
+    "name": "Razormane Masticore",
+    "manaCost": "{5}",
+    "typeLine": "Artifact Creature — Masticore",
+    "oracleText": "First strike (This creature deals combat damage before creatures without first strike.)\nAt the beginning of your upkeep, sacrifice this creature unless you discard a card.\nAt the beginning of your draw step, you may have this creature deal 3 damage to target creature.",
+    "creatureStats": {
+        "power": 5,
+        "toughness": 5
+    },
+    "keywords": [
+        "FIRST_STRIKE"
+    ],
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Razormane Masticore:1",
+                "trigger": {
+                    "type": "StepEvent",
+                    "step": "UPKEEP"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "PayOrSuffer",
+                    "cost": {
+                        "type": "PayAtom",
+                        "atom": "AtomDiscard"
+                    },
+                    "suffer": "SacrificeSelf"
+                }
+            },
+            {
+                "id": "Razormane Masticore:2",
+                "trigger": {
+                    "type": "StepEvent",
+                    "step": "DRAW"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "Gated",
+                    "gate": "Gate.MayDecide",
+                    "then": {
+                        "type": "DealDamage",
+                        "amount": {
+                            "type": "Fixed",
+                            "amount": 3
+                        },
+                        "target": {
+                            "type": "BoundVariable",
+                            "name": "t0"
+                        }
+                    }
+                },
+                "targetRequirement": {
+                    "type": "TargetObject",
+                    "filter": {
+                        "baseFilter": "creature"
+                    },
+                    "id": "t0"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "146",
+        "rarity": "RARE",
+        "artist": "Jim Murray",
+        "imageUri": "https://cards.scryfall.io/normal/front/b/8/b81dbdc0-dffe-4c10-9e81-d66a77eb6c49.jpg"
+    },
+    "colorIdentityOverride": []
 }
 
 // Relentless Rats
@@ -2883,6 +3182,66 @@
     },
     "colorIdentityOverride": [
         "WHITE"
+    ]
+}
+
+// Vedalken Mastermind
+{
+    "name": "Vedalken Mastermind",
+    "manaCost": "{U}{U}",
+    "typeLine": "Creature — Vedalken Wizard",
+    "oracleText": "{U}, {T}: Return target permanent you control to its owner's hand.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 2
+    },
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Vedalken Mastermind:1",
+                "cost": {
+                    "type": "CostComposite",
+                    "costs": [
+                        {
+                            "type": "CostAtomWrapper",
+                            "atom": {
+                                "type": "AtomMana",
+                                "cost": "{U}"
+                            }
+                        },
+                        "CostTap"
+                    ]
+                },
+                "effect": {
+                    "type": "MoveToZone",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "destination": "Hand"
+                },
+                "targetRequirements": [
+                    {
+                        "type": "TargetObject",
+                        "filter": {
+                            "baseFilter": "permanent ctrl:you"
+                        },
+                        "id": "t0"
+                    }
+                ],
+                "descriptionOverride": "{U}, {T}: Return target permanent you control to its owner's hand."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "40",
+        "rarity": "UNCOMMON",
+        "artist": "Darrell Riche",
+        "flavorText": "The vedalken see other beings from a cold distance, as either experimental subjects or objects of study.",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/4/c4d8c7ed-62ce-4865-8f9e-5fcc8b23cff5.jpg?1783944402"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
     ]
 }
 

@@ -418,6 +418,7 @@ export interface SelectCardsDecision extends PendingDecisionBase {
   readonly remainderLabel?: string | null
   /** Cards shown to the player but not selectable (used for "look at" effects) */
   readonly nonSelectableOptions?: readonly EntityId[]
+  readonly previouslyChosenPermanents?: readonly EntityId[]
   /** When true, at most one card of each card type may be selected */
   readonly onePerCardType?: boolean
   /** When true, at most one card of each colour may be selected (colourless unconstrained) */
@@ -430,7 +431,7 @@ export interface SelectCardsDecision extends PendingDecisionBase {
   readonly onePerCardName?: boolean
   /**
    * When true, at most one land of each basic land type may be selected (a kept land claims
-   * every basic type it has); a land with no basic land type can't be selected (Global Ruin).
+   * every basic type it has); a land with no basic land type can't be selected (Yasharn’s library search).
    */
   readonly onePerBasicLandType?: boolean
   /**
@@ -444,6 +445,12 @@ export interface SelectCardsDecision extends PendingDecisionBase {
    * enforces this; the UI disables cards sharing an already-claimed mana value.
    */
   readonly onePerManaValue?: boolean
+  /**
+   * Server-computed pools the selection must stay inside: every pick belongs to one group (a card
+   * may sit in several). "Reveal two cards that share a color" sends one group per color. The UI
+   * disables cards outside every group compatible with the current picks; the server re-checks.
+   */
+  readonly selectionGroups?: readonly (readonly EntityId[])[] | null
   /**
    * The colour budget for [onePerColor] when restricted to the chooser's permanent colours
    * (e.g., Sanar's Vivid trigger). One pip per colour name (e.g., ["WHITE","BLUE"]). When
@@ -720,6 +727,8 @@ export interface DistributeDecision extends PendingDecisionBase {
   readonly minPerTarget: number
   readonly maxPerTarget?: Record<EntityId, number>
   readonly allowPartial?: boolean
+  /** The shares are prevention shields on the targets, not something dealt to them. */
+  readonly preventsDamage?: boolean
 }
 
 /**
@@ -1285,7 +1294,7 @@ export interface LegalActionInfo {
   readonly totalDamageByX?: Readonly<Record<number, number>>
   /** Minimum damage per target (usually 1 per MTG rules) */
   readonly minDamagePerTarget?: number
-  /** What the division divides when it isn't damage — "+1/+1 counter" (Ajani, Sleeper Agent's −3). Absent means damage. */
+  /** What the division divides when it isn't damage — "+1/+1 counter" (Ajani, Sleeper Agent's −3), "damage prevention" (Remedy). Absent means damage. */
   readonly distributionUnit?: string
   /** Which target requirement (index) the division is among, when scoped to one — Magma Opus divides among its "any number of targets", not the permanents it taps. Absent means every chosen target. */
   readonly distributionTargetGroup?: number | null
@@ -1645,6 +1654,11 @@ export interface GameOverMessage {
   readonly gameId?: string
   /** What changed hands because the game was played for ante (CR 407). Absent/null otherwise. */
   readonly ante?: AnteResult | null
+  /**
+   * A vs-AI quick game the server can replay at once with the same two decks (random pools and the
+   * AI's generated deck included) — send `playAgainVsAi`.
+   */
+  readonly canPlayAgain?: boolean
 }
 
 /**
@@ -2606,6 +2620,7 @@ export type ClientMessage =
   | { readonly type: 'postGameAddFriend'; readonly gameId: string }
   | { readonly type: 'postGameBlock'; readonly gameId: string; readonly block: boolean }
   | { readonly type: 'postGameLeave'; readonly gameId: string }
+  | { readonly type: 'playAgainVsAi'; readonly gameId: string }
 
 /**
  * Connect to the server with a player name.

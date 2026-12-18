@@ -99,6 +99,7 @@ enum class TriggerCategory {
     FOUGHT,
     EXPLOITED,
     TRAINED,
+    KEYWORD_COST_PAID,
     EVOLVED,
     DIE_ROLLED,
     ENLISTED,
@@ -147,6 +148,11 @@ class TriggerIndex(
     val subtypeDamageObservers: List<IndexedEntity>,
     val damageObservers: List<IndexedEntity>,
     val creatureDamageDeathTrackers: List<IndexedEntity>,
+    /**
+     * Cards in a graveyard, exile or the command zone with triggered abilities that function there
+     * (CR 113.6b), each entry holding only those abilities and controlled by the card's owner.
+     */
+    val outsideBattlefield: List<IndexedEntity>,
 ) {
     /**
      * Get indexed entities that might have triggers matching the given engine event.
@@ -228,6 +234,7 @@ class TriggerIndex(
             subtypeDamageObservers = emptyList(),
             damageObservers = emptyList(),
             creatureDamageDeathTrackers = emptyList(),
+            outsideBattlefield = emptyList(),
         )
 
         /**
@@ -244,7 +251,10 @@ class TriggerIndex(
             //   - BlocksOrBecomesBlockedByEvent, to compute the combat partner (Barrow-Blade)
             //   - BecomesUnblockedEvent, whose "isn't blocked" is a *negative* over the whole map
             //     (Farrel's Mantle)
+            //   - BlockEvent with an attackerFilter, to fire once per matching blocked attacker
+            //     (Shield of the Righteous)
             if (binding == TriggerBinding.ATTACHED &&
+                !(trigger is SdkGameEvent.BlockEvent && trigger.attackerFilter != null) &&
                 trigger !is SdkGameEvent.BecomesBlockedEvent &&
                 trigger !is SdkGameEvent.BlocksOrBecomesBlockedByEvent &&
                 trigger !is SdkGameEvent.BecomesUnblockedEvent
@@ -348,6 +358,7 @@ class TriggerIndex(
                 is SdkGameEvent.ExploitedEvent -> EXPLOITED_LIST
                 is SdkGameEvent.DieRolledEvent -> DIE_ROLLED_LIST
                 is SdkGameEvent.TrainedEvent -> TRAINED_LIST
+                is SdkGameEvent.KeywordCostPaidEvent -> KEYWORD_COST_PAID_LIST
                 is SdkGameEvent.EvolvedEvent -> EVOLVED_LIST
                 is SdkGameEvent.EnlistedEvent -> ENLISTED_LIST
                 is SdkGameEvent.ExertedEvent -> EXERTED_LIST
@@ -463,6 +474,7 @@ class TriggerIndex(
             is com.wingedsheep.engine.core.DieRolledEvent -> DIE_ROLLED_LIST
             is com.wingedsheep.engine.core.DiceRolledEvent -> DIE_ROLLED_LIST
             is com.wingedsheep.engine.core.TrainedEvent -> TRAINED_LIST
+            is com.wingedsheep.engine.core.KeywordCostPaidEvent -> KEYWORD_COST_PAID_LIST
             is com.wingedsheep.engine.core.EvolvedEvent -> EVOLVED_LIST
             is com.wingedsheep.engine.core.EnlistedEvent -> ENLISTED_LIST
             is com.wingedsheep.engine.core.ExertedEvent -> EXERTED_LIST
@@ -500,6 +512,7 @@ class TriggerIndex(
             is com.wingedsheep.engine.core.PlayerActionTakenEvent,
             is com.wingedsheep.engine.core.CompanionPutIntoHandEvent,
             is com.wingedsheep.engine.core.StaticEffectIgnoredEvent,
+            is com.wingedsheep.engine.core.DelayedTriggerStoppedEvent,
             is com.wingedsheep.engine.core.OwnershipChangedEvent,
             is com.wingedsheep.engine.core.TurnEndedByEffectEvent,
             is com.wingedsheep.engine.core.GameRestartedEvent,
@@ -632,6 +645,7 @@ class TriggerIndex(
         private val EXPLOITED_LIST = listOf(TriggerCategory.EXPLOITED)
         private val DIE_ROLLED_LIST = listOf(TriggerCategory.DIE_ROLLED)
         private val TRAINED_LIST = listOf(TriggerCategory.TRAINED)
+        private val KEYWORD_COST_PAID_LIST = listOf(TriggerCategory.KEYWORD_COST_PAID)
         private val EVOLVED_LIST = listOf(TriggerCategory.EVOLVED)
         private val ENLISTED_LIST = listOf(TriggerCategory.ENLISTED)
         private val EXERTED_LIST = listOf(TriggerCategory.EXERTED)

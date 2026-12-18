@@ -27,6 +27,11 @@ class PlayLandEnumerator : ActionEnumerator {
                 result.addAll(landPlays(context, cardId, cardComponent))
             }
         }
+        // Lands from another player's hand the player may play from (Sen Triplets).
+        for (cardId in com.wingedsheep.engine.legalactions.utils.HandPlayGrants.cardsInOpenHands(state, playerId)) {
+            val cardComponent = state.getEntity(cardId)?.get<CardComponent>() ?: continue
+            result.addAll(landPlays(context, cardId, cardComponent))
+        }
 
         // Lands from graveyard (Muldrotha, Crucible of Worlds)
         if (context.castPermissionUtils.hasGraveyardPlayPermissionForType(state, playerId, "LAND")) {
@@ -53,7 +58,8 @@ class PlayLandEnumerator : ActionEnumerator {
 
         // Lands played from the graveyard via Mayhem (CR 702.187c): a Mayhem land you discarded
         // this turn is *played* (not cast) at no cost. Oscorp Industries. `context.canPlayLand`
-        // (checked above) already enforces land timing — main phase, empty stack, a land drop left.
+        // (checked above) and `landTimingAllows` enforce land timing — main phase, empty stack, a
+        // land drop left.
         val discardedThisTurn = state.getEntity(playerId)
             ?.get<com.wingedsheep.engine.state.components.player.CardsDiscardedThisTurnComponent>()
             ?.cardIds ?: emptyList()
@@ -63,7 +69,7 @@ class PlayLandEnumerator : ActionEnumerator {
                 if (cardId !in discardedThisTurn) continue
                 val cardComponent = state.getEntity(cardId)?.get<CardComponent>() ?: continue
                 if (!cardComponent.typeLine.isLand) continue
-                if (context.cantPlayLand(cardId)) continue
+                if (!context.landTimingAllows(cardId) || context.cantPlayLand(cardId)) continue
                 val cardDef = context.cardRegistry.getCard(cardComponent.cardDefinitionId) ?: continue
                 if (com.wingedsheep.engine.mechanics.MayhemGrants.effectiveMayhem(state, cardId, cardDef) == null) continue
                 result.add(LegalAction(
@@ -129,7 +135,7 @@ class PlayLandEnumerator : ActionEnumerator {
         if (context.cantPlayLand(cardId)) return emptyList()
 
         val result = mutableListOf<LegalAction>()
-        if (cardComponent.typeLine.isLand) {
+        if (cardComponent.typeLine.isLand && context.landTimingAllows(cardId)) {
             result.add(LegalAction(
                 actionType = "PlayLand",
                 description = "Play ${cardComponent.name}",
@@ -140,7 +146,7 @@ class PlayLandEnumerator : ActionEnumerator {
         val backLand = ModalDfcCasts.landFace(
             context.cardRegistry.getCard(cardComponent.cardDefinitionId)
         )
-        if (backLand != null) {
+        if (backLand != null && context.landTimingAllows(cardId, asBackFace = true)) {
             result.add(LegalAction(
                 actionType = "PlayLand",
                 description = "Play ${backLand.name}",

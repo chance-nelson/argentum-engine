@@ -299,6 +299,77 @@
     ]
 }
 
+// Elvish Berserker
+{
+    "name": "Elvish Berserker",
+    "manaCost": "{G}",
+    "typeLine": "Creature — Elf Berserker",
+    "oracleText": "Whenever this creature becomes blocked, it gets +1/+1 until end of turn for each creature blocking it.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 1
+    },
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Elvish Berserker:1",
+                "trigger": "BecomesBlockedEvent",
+                "effect": {
+                    "type": "ModifyStats",
+                    "powerModifier": {
+                        "type": "EntityProperty",
+                        "entity": "TriggeringEntity",
+                        "numericProperty": "BlockerCount"
+                    },
+                    "toughnessModifier": {
+                        "type": "EntityProperty",
+                        "entity": "TriggeringEntity",
+                        "numericProperty": "BlockerCount"
+                    },
+                    "target": "TriggeringEntity"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "110",
+        "artist": "Paolo Parente",
+        "flavorText": "Their fury scatters enemies like a pile of dry leaves.",
+        "imageUri": "https://cards.scryfall.io/normal/front/d/f/dfa69a8e-1b75-4d93-918d-d772cec69e99.jpg?1783946506"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
+// High Ground
+{
+    "name": "High Ground",
+    "manaCost": "{W}",
+    "typeLine": "Enchantment",
+    "oracleText": "Each creature you control can block an additional creature each combat.",
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "CanBlockAdditionalForCreatureGroup",
+                "filter": {
+                    "baseFilter": "creature ctrl:you"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "7",
+        "rarity": "UNCOMMON",
+        "artist": "rk post",
+        "flavorText": "In war, as in society, position is everything.",
+        "imageUri": "https://cards.scryfall.io/normal/front/1/c/1c5239dc-f51b-48c0-91a2-ed6551aaff32.jpg?1783946532"
+    },
+    "colorIdentityOverride": [
+        "WHITE"
+    ]
+}
+
 // Maniacal Rage
 {
     "name": "Maniacal Rage",
@@ -758,6 +829,55 @@
     ]
 }
 
+// Seismic Assault
+{
+    "name": "Seismic Assault",
+    "manaCost": "{R}{R}{R}",
+    "typeLine": "Enchantment",
+    "oracleText": "Discard a land card: This enchantment deals 2 damage to any target.",
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Seismic Assault:1",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomDiscard",
+                        "filter": "land"
+                    }
+                },
+                "effect": {
+                    "type": "DealDamage",
+                    "amount": {
+                        "type": "Fixed",
+                        "amount": 2
+                    },
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    }
+                },
+                "targetRequirements": [
+                    {
+                        "type": "AnyTarget",
+                        "id": "t0"
+                    }
+                ]
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "101",
+        "rarity": "RARE",
+        "artist": "Dermot Power",
+        "flavorText": "The flowstone seemed for a moment to assume Greven's rage—it lunged like a wild beast at the *Weatherlight*.",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/c/cc494af5-4da4-43f5-a193-426ef84d80a7.jpg?1783946508"
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
 // Shackles
 {
     "name": "Shackles",
@@ -847,6 +967,32 @@
     ]
 }
 
+// Spellbook
+{
+    "name": "Spellbook",
+    "manaCost": "{0}",
+    "typeLine": "Artifact — Book",
+    "oracleText": "You have no maximum hand size.",
+    "script": {
+        "staticAbilities": [
+            "NoMaximumHandSize"
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "138",
+        "rarity": "UNCOMMON",
+        "artist": "Ciruelo",
+        "flavorText": "\"Everything the wise woman learned she wrote in a book, and when the pages were black with ink, she took white ink and began again.\"\n—Karn, silver golem",
+        "imageUri": "https://cards.scryfall.io/normal/front/3/3/33fb104c-f8ca-4da2-8f1f-8fe6f291407e.jpg?1783946498",
+        "rulings": [
+            {
+                "date": "2009-10-01",
+                "text": "If multiple effects modify your hand size, apply them in timestamp order. For example, if you put Null Profusion (an enchantment that says your maximum hand size is two) onto the battlefield and then put Spellbook onto the battlefield, you'll have no maximum hand size. However, if those permanents entered in the opposite order, your maximum hand size would be two."
+            }
+        ]
+    }
+}
+
 // Standing Troops
 {
     "name": "Standing Troops",
@@ -868,6 +1014,99 @@
     },
     "colorIdentityOverride": [
         "WHITE"
+    ]
+}
+
+// Thrull Surgeon
+{
+    "name": "Thrull Surgeon",
+    "manaCost": "{1}{B}",
+    "typeLine": "Creature — Thrull",
+    "oracleText": "{1}{B}, Sacrifice this creature: Look at target player's hand and choose a card from it. That player discards that card. Activate only as a sorcery.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 1
+    },
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Thrull Surgeon:1",
+                "cost": {
+                    "type": "CostComposite",
+                    "costs": [
+                        {
+                            "type": "CostAtomWrapper",
+                            "atom": {
+                                "type": "AtomMana",
+                                "cost": "{1}{B}"
+                            }
+                        },
+                        "CostSacrificeSelf"
+                    ]
+                },
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "GatherCards",
+                            "source": {
+                                "type": "FromZone",
+                                "zone": "Hand",
+                                "player": {
+                                    "type": "BoundVariable",
+                                    "name": "t0"
+                                }
+                            },
+                            "storeAs": "gathered0"
+                        },
+                        {
+                            "type": "SelectFromCollection",
+                            "from": "gathered0",
+                            "selection": {
+                                "type": "ChooseExactly",
+                                "count": {
+                                    "type": "Fixed",
+                                    "amount": 1
+                                }
+                            },
+                            "storeSelected": "selected1",
+                            "prompt": "Choose a card for that player to discard",
+                            "showAllCards": true,
+                            "alwaysPrompt": true
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "selected1",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Graveyard",
+                                "player": {
+                                    "type": "BoundVariable",
+                                    "name": "t0"
+                                }
+                            },
+                            "moveType": "Discard"
+                        }
+                    ]
+                },
+                "targetRequirements": [
+                    {
+                        "type": "TargetPlayer",
+                        "id": "t0"
+                    }
+                ],
+                "timing": "SorcerySpeed"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "76",
+        "artist": "rk post",
+        "flavorText": "\"Just take a little off the top.\"",
+        "imageUri": "https://cards.scryfall.io/normal/front/d/6/d6e89bf1-42c9-4829-a565-78cac632810b.jpg?1783946514"
+    },
+    "colorIdentityOverride": [
+        "BLACK"
     ]
 }
 

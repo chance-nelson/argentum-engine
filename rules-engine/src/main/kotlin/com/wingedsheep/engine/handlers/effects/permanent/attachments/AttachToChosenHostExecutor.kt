@@ -15,6 +15,7 @@ import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.battlefield.AttachedToComponent
 import com.wingedsheep.engine.state.components.identity.CardComponent
+import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.scripting.effects.AttachToChosenHostEffect
 import kotlin.reflect.KClass
 
@@ -27,6 +28,13 @@ import kotlin.reflect.KClass
  * host ("another"), narrowed to those it could legally be attached to ([AttachmentMover.canAttach],
  * CR 701.3a). With none, nothing happens and the attachment stays put (CR 701.3b); otherwise the
  * controller picks one and [AttachToChosenHostContinuation] performs the move.
+ *
+ * With another `hostZone` the candidates are the cards in that zone of every player instead ("attach
+ * this Aura to another instant card in a graveyard", Spellweaver Volute).
+ *
+ * With `from` set, every attachment in that pipeline collection moves onto the one chosen host
+ * (Glamer Spinners): only hosts all of them could be attached to, and none is on already, are
+ * offered — otherwise none move.
  */
 class AttachToChosenHostExecutor(
     private val predicateEvaluator: PredicateEvaluator,
@@ -40,25 +48,32 @@ class AttachToChosenHostExecutor(
         effect: AttachToChosenHostEffect,
         context: EffectContext
     ): EffectResult {
-        val attachmentId = context.resolveTarget(effect.attachment, state)
-            ?: return EffectResult.success(state)
-        if (attachmentId !in state.getBattlefield()) return EffectResult.success(state)
+        val attachments = if (effect.from != null) {
+            context.pipeline.storedCollections[effect.from].orEmpty()
+        } else {
+            listOfNotNull(context.resolveTarget(effect.attachment, state))
+        }.filter { it in state.getBattlefield() }.distinct()
+        if (attachments.isEmpty()) return EffectResult.success(state)
 
-        val currentHost = state.getEntity(attachmentId)?.get<AttachedToComponent>()?.targetId
+        val currentHosts = attachments.mapNotNull { state.getEntity(it)?.get<AttachedToComponent>()?.targetId }.toSet()
         val projected = state.projectedState
         val predicateContext = PredicateContext.fromEffectContext(context)
-        val legalHosts = state.getBattlefield().filter { hostId ->
-            hostId != currentHost &&
+        val candidates = if (effect.hostZone == Zone.BATTLEFIELD) state.getBattlefield()
+            else state.turnOrder.flatMap { state.getZone(it, effect.hostZone) }
+        val legalHosts = candidates.filter { hostId ->
+            hostId !in currentHosts &&
                 predicateEvaluator.matches(state, projected, hostId, effect.hostFilter, predicateContext) &&
-                AttachmentMover.canAttach(state, predicateEvaluator, cardRegistry, attachmentId, hostId)
+                attachments.all { AttachmentMover.canAttach(state, predicateEvaluator, cardRegistry, it, hostId) }
         }
         if (legalHosts.isEmpty()) return EffectResult.success(state)
 
-        val attachmentName = state.getEntity(attachmentId)?.get<CardComponent>()?.name ?: "it"
+        val prompt = attachments.singleOrNull()
+            ?.let { "Choose what ${state.getEntity(it)?.get<CardComponent>()?.name ?: "it"} attaches to" }
+            ?: "Choose the permanent all ${attachments.size} attachments move to"
         val decision = { decisionId: String -> ChooseTargetsDecision(
             id = decisionId,
             playerId = context.controllerId,
-            prompt = "Choose what $attachmentName attaches to",
+            prompt = prompt,
             context = DecisionContext(
                 sourceId = context.sourceId,
                 sourceName = context.sourceId?.let { state.getEntity(it)?.get<CardComponent>()?.name },
@@ -67,7 +82,8 @@ class AttachToChosenHostExecutor(
             targetRequirements = listOf(
                 TargetRequirementInfo(
                     index = 0,
-                    description = "another ${effect.hostFilter.description}",
+                    description = if (attachments.size == 1) "another ${effect.hostDescription}"
+                        else "the permanent all ${attachments.size} attachments move to",
                     minTargets = 1,
                     maxTargets = 1
                 )
@@ -75,7 +91,7 @@ class AttachToChosenHostExecutor(
             legalTargets = mapOf(0 to legalHosts)
         ) }
         val continuation = AttachToChosenHostContinuation(
-            attachmentId = attachmentId,
+            attachmentIds = attachments,
             controllerId = context.controllerId
         )
         return EffectResult.from(state.suspendForDecision(decision, continuation, emptyList()))

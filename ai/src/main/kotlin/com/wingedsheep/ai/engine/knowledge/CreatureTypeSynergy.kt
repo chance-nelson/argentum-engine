@@ -38,7 +38,7 @@ import kotlinx.serialization.json.contentOrNull
  * you control" a trigger watches, the "Goblin spells" a cost reducer discounts, the "Goblin" a
  * sacrifice cost or a tutor wants, the Pirate an Aura's "as long as enchanted creature is a Pirate"
  * gates its bonus on. A creature-type predicate under a `Not` ("non-Goblin") doesn't
- * count, nor does one in a filter scoped to an opponent's objects ("Merfolk an opponent controls"),
+ * count, nor does a check on the card's own types ("if this creature is a Spirit"), nor does one in a filter scoped to an opponent's objects ("Merfolk an opponent controls"),
  * nor a static that shrinks the type ("all Goblins get -1/-1"), which [SynergyStrength.punished] reads.
  *
  * The filters live anywhere in the ability tree (statics, triggers, costs, effects, targets), so
@@ -153,20 +153,24 @@ internal object CreatureTypeSynergy {
                 // "Must be blocked by an Eldrazi if able" (Slayer's Cleaver), "All Walls able to
                 // block it do so" (Marble Priest): the blocker filter always names the defending
                 // player's creatures — a tribe it fights, never one it asks for.
+                // "If this creature is a Spirit" (Figure of Destiny), "as long as it's a Wall" (Mistform
+                // Wall): a check on the card's own types reads what it already is or becomes by its own
+                // animation ([fed]), never a tribe it asks the deck for.
+                if (type == "EntityMatches" && (element["entity"] as? JsonObject)?.string("type") == "Self") return
                 if (type == "MustBeBlockedStatic") {
                     element.forEach { (key, value) -> if (key != "blockers") collect(value, out) }
                     return
                 }
                 // "Can block Dragons as though it had reach" (Dragon Hunter): the attacker filter
                 // names the creatures it blocks — a tribe it walls, never one it asks for.
-                if (type == "CanBlockAsThoughHadReach") {
+                if (type == "CanBlockAsThough") {
                     element.forEach { (key, value) -> if (key != "attackers") collect(value, out) }
                     return
                 }
                 when (type) {
                     // "As long as enchanted creature is a Pirate" (Sea Legs, Gift of Fangs) wants the
                     // Aura on one of that tribe; its "otherwise" half sits under the `Not` above.
-                    "HasSubtype", "EnchantedCreatureHasSubtype" -> element.string("subtype")?.let(out::add)
+                    "HasSubtype" -> element.string("subtype")?.let(out::add)
                     // "Spend this mana only to cast colorless Eldrazi spells or activate abilities of
                     // colorless Eldrazi" (Eldrazi Temple), "…only to cast Myr spells" (Myr Reservoir),
                     // "…a Dragon spell" (Crucible of the Spirit Dragon): mana only the tribe can spend
@@ -175,7 +179,7 @@ internal object CreatureTypeSynergy {
                     "HasAnyOfSubtypes", "SubtypeSpellsOnly" -> (element["subtypes"] as? JsonArray)
                         ?.mapNotNullTo(out) { (it as? JsonPrimitive)?.contentOrNull }
                     // Not a creature type, so [rewarded] drops it; [asksForASharedType] reads it.
-                    "SharesCreatureTypeWith" -> out += SHARED_TYPE
+                    "SharesCreatureTypeWith", "HasSubtypeInEachStoredGroup" -> out += SHARED_TYPE
                 }
                 element.values.forEach { collect(it, out) }
             }
@@ -192,7 +196,7 @@ internal object CreatureTypeSynergy {
     /** [collect]'s marker for a "shares a creature type with" predicate. */
     private const val SHARED_TYPE = "<shares a creature type>"
 
-    private val PLAYER_SCOPED_COUNTS = setOf("Count", "AggregateBattlefield")
+    private val PLAYER_SCOPED_COUNTS = setOf("AggregateZone", "AggregateBattlefield")
 
     private val OPPONENT_PLAYERS = setOf(
         "AnOpponent", "DefendingPlayer", "EachDefendingPlayer", "EachAttackedPlayer", "EachOpponent",

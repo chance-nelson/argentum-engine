@@ -276,6 +276,132 @@
     ]
 }
 
+// Academy Researchers
+{
+    "name": "Academy Researchers",
+    "manaCost": "{1}{U}{U}",
+    "typeLine": "Creature — Human Wizard",
+    "oracleText": "When this creature enters, you may put an Aura card from your hand onto the battlefield attached to this creature.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Academy Researchers:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "to": "Battlefield"
+                },
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "GatherCards",
+                            "source": {
+                                "type": "FromZone",
+                                "zone": "Hand",
+                                "filter": {
+                                    "cardPredicates": [
+                                        "IsEnchantment",
+                                        {
+                                            "type": "HasSubtype",
+                                            "subtype": "Aura"
+                                        },
+                                        {
+                                            "type": "CouldAttachTo",
+                                            "reference": "Self"
+                                        }
+                                    ]
+                                }
+                            },
+                            "storeAs": "gathered0"
+                        },
+                        {
+                            "type": "SelectFromCollection",
+                            "from": "gathered0",
+                            "selection": {
+                                "type": "ChooseUpTo",
+                                "count": {
+                                    "type": "Fixed",
+                                    "amount": 1
+                                }
+                            },
+                            "storeSelected": "selected1",
+                            "prompt": "Put an Aura card onto the battlefield attached to Academy Researchers"
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "selected1",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Battlefield"
+                            },
+                            "attachTo": "Self"
+                        }
+                    ]
+                },
+                "descriptionOverride": "When this creature enters, you may put an Aura card from your hand onto the battlefield attached to this creature."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "58",
+        "rarity": "UNCOMMON",
+        "artist": "Stephen Daniele",
+        "imageUri": "https://cards.scryfall.io/normal/front/6/c/6ca58c8e-9f40-4ed8-a3ed-a01fe67c600d.jpg?1783946365",
+        "rulings": [
+            {
+                "date": "2007-07-15",
+                "text": "You can't put an Aura card from your hand onto the battlefield this way if that Aura can't legally enchant Academy Researchers. For example, you can't put an Aura with \"enchant land\" or \"enchant green creature\" onto the battlefield attached to Academy Researchers (unless Academy Researchers somehow turned into a land or a green creature before the ability resolved)."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
+// Angelic Chorus
+{
+    "name": "Angelic Chorus",
+    "manaCost": "{3}{W}{W}",
+    "typeLine": "Enchantment",
+    "oracleText": "Whenever a creature you control enters, you gain life equal to its toughness.",
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Angelic Chorus:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "filter": "creature ctrl:you",
+                    "to": "Battlefield"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "GainLife",
+                    "amount": {
+                        "type": "EntityProperty",
+                        "entity": "TriggeringEntity",
+                        "numericProperty": "Toughness"
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "3",
+        "rarity": "RARE",
+        "artist": "Ron Spencer",
+        "flavorText": "The very young and the very old know best the song the angels sing.",
+        "imageUri": "https://cards.scryfall.io/normal/front/9/0/907bf221-a1bf-41ab-9b7e-e5a64c385642.jpg?1783946378"
+    },
+    "colorIdentityOverride": [
+        "WHITE"
+    ]
+}
+
 // Angelic Page
 {
     "name": "Angelic Page",
@@ -857,45 +983,55 @@
                     "to": "Battlefield"
                 },
                 "effect": {
-                    "type": "ForEach",
-                    "space": {
-                        "type": "IterationSpace.Players",
-                        "players": "EachOpponent"
-                    },
-                    "body": {
-                        "type": "Composite",
-                        "effects": [
-                            {
-                                "type": "GatherCards",
-                                "source": {
-                                    "type": "FromZone",
-                                    "zone": "Hand"
-                                },
-                                "storeAs": "hand"
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "ForEach",
+                            "space": {
+                                "type": "IterationSpace.Players",
+                                "players": "EachOpponent"
                             },
-                            {
-                                "type": "SelectFromCollection",
-                                "from": "hand",
-                                "selection": {
-                                    "type": "ChooseExactly",
-                                    "count": {
-                                        "type": "Fixed",
-                                        "amount": 1
+                            "body": {
+                                "type": "Composite",
+                                "effects": [
+                                    {
+                                        "type": "GatherCards",
+                                        "source": {
+                                            "type": "FromZone",
+                                            "zone": "Hand"
+                                        },
+                                        "storeAs": "gathered1"
+                                    },
+                                    {
+                                        "type": "SelectFromCollection",
+                                        "from": "gathered1",
+                                        "selection": {
+                                            "type": "ChooseExactly",
+                                            "count": {
+                                                "type": "Fixed",
+                                                "amount": 1
+                                            }
+                                        },
+                                        "storeSelected": "selected2",
+                                        "prompt": "Choose a card to discard"
                                     }
-                                },
-                                "storeSelected": "discarded"
+                                ]
                             },
-                            {
-                                "type": "MoveCollection",
-                                "from": "discarded",
-                                "destination": {
-                                    "type": "ToZone",
-                                    "zone": "Graveyard"
-                                },
-                                "moveType": "Discard"
+                            "collectCollections": {
+                                "selected2": "collected3"
                             }
-                        ]
-                    }
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "collected3",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Graveyard"
+                            },
+                            "moveType": "Discard"
+                        }
+                    ],
+                    "descriptionOverride": "Each opponent discards a card"
                 }
             }
         ]
@@ -1077,6 +1213,130 @@
     "colorIdentityOverride": [
         "GREEN"
     ]
+}
+
+// Chimeric Staff
+{
+    "name": "Chimeric Staff",
+    "manaCost": "{4}",
+    "typeLine": "Artifact",
+    "oracleText": "{X}: This artifact becomes an X/X Construct artifact creature until end of turn.",
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Chimeric Staff:1",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomMana",
+                        "cost": "{X}"
+                    }
+                },
+                "effect": {
+                    "type": "BecomeCreature",
+                    "power": "XValue",
+                    "toughness": "XValue",
+                    "creatureTypes": [
+                        "Construct"
+                    ]
+                },
+                "descriptionOverride": "{X}: This artifact becomes an X/X Construct artifact creature until end of turn."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "288",
+        "rarity": "RARE",
+        "artist": "Michael Sutfin",
+        "flavorText": "A snake in the grasp.",
+        "imageUri": "https://cards.scryfall.io/normal/front/a/2/a27c228b-8339-49d1-af0c-05e7d7ba4c9d.jpg?1783946307"
+    },
+    "colorIdentityOverride": []
+}
+
+// Citanul Flute
+{
+    "name": "Citanul Flute",
+    "manaCost": "{5}",
+    "typeLine": "Artifact",
+    "oracleText": "{X}, {T}: Search your library for a creature card with mana value X or less, reveal it, put it into your hand, then shuffle.",
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Citanul Flute:1",
+                "cost": {
+                    "type": "CostComposite",
+                    "costs": [
+                        {
+                            "type": "CostAtomWrapper",
+                            "atom": {
+                                "type": "AtomMana",
+                                "cost": "{X}"
+                            }
+                        },
+                        "CostTap"
+                    ]
+                },
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "GatherCards",
+                            "source": {
+                                "type": "FromZone",
+                                "zone": "Library",
+                                "filter": {
+                                    "cardPredicates": [
+                                        "IsCreature",
+                                        {
+                                            "type": "CompareNumericProperty",
+                                            "property": "MANA_VALUE",
+                                            "operator": "LTE",
+                                            "amount": "XValue"
+                                        }
+                                    ]
+                                }
+                            },
+                            "storeAs": "searchable",
+                            "search": true
+                        },
+                        {
+                            "type": "SelectFromCollection",
+                            "from": "searchable",
+                            "selection": {
+                                "type": "ChooseUpTo",
+                                "count": {
+                                    "type": "Fixed",
+                                    "amount": 1
+                                }
+                            },
+                            "storeSelected": "found",
+                            "prompt": "Search your library for a creature card with mana value at most X to put into your hand",
+                            "selectedLabel": "Put into your hand"
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "found",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Hand"
+                            },
+                            "revealed": true
+                        },
+                        "ShuffleLibrary",
+                        "EmitLibrarySearchedEvent"
+                    ]
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "289",
+        "rarity": "RARE",
+        "artist": "Berry",
+        "imageUri": "https://cards.scryfall.io/normal/front/b/f/bf71fab2-d936-40f0-bda2-b0630948e1fa.jpg?1783946308"
+    },
+    "colorIdentityOverride": []
 }
 
 // Citanul Hierophants
@@ -2823,7 +3083,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "land"
+                                "group": {
+                                    "baseFilter": "land"
+                                }
                             },
                             "storeAs": "gathered0"
                         },
@@ -3225,7 +3487,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "enchantment"
+                        "group": {
+                            "baseFilter": "enchantment"
+                        }
                     },
                     "storeAs": "destroyAll_gathered"
                 },
@@ -3430,14 +3694,16 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": {
-                            "cardPredicates": [
-                                "IsArtifact",
-                                {
-                                    "type": "ManaValueAtMostDynamic",
-                                    "amount": "XValue"
-                                }
-                            ]
+                        "group": {
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsArtifact",
+                                    {
+                                        "type": "ManaValueAtMostDynamic",
+                                        "amount": "XValue"
+                                    }
+                                ]
+                            }
                         }
                     },
                     "storeAs": "destroyAll_gathered"
@@ -3677,6 +3943,69 @@
     ]
 }
 
+// No Rest for the Wicked
+{
+    "name": "No Rest for the Wicked",
+    "manaCost": "{1}{B}",
+    "typeLine": "Enchantment",
+    "oracleText": "Sacrifice this enchantment: Return to your hand all creature cards in your graveyard that were put there from the battlefield this turn.",
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "No Rest for the Wicked:1",
+                "cost": "CostSacrificeSelf",
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "GatherCards",
+                            "source": {
+                                "type": "FromZone",
+                                "zone": "Graveyard",
+                                "filter": {
+                                    "cardPredicates": [
+                                        "IsCreature"
+                                    ],
+                                    "statePredicates": [
+                                        "PutIntoGraveyardFromBattlefieldThisTurn"
+                                    ]
+                                }
+                            },
+                            "storeAs": "gathered0"
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "gathered0",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Hand"
+                            }
+                        }
+                    ]
+                },
+                "descriptionOverride": "Sacrifice this enchantment: Return to your hand all creature cards in your graveyard that were put there from the battlefield this turn."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "142",
+        "rarity": "UNCOMMON",
+        "artist": "Carl Critchlow",
+        "flavorText": "\"The soul? Here, we have no use for such frivolities.\"\n—Sitrik, birth priest",
+        "imageUri": "https://cards.scryfall.io/normal/front/d/9/d9f9b2b0-65aa-42a1-b9f8-563b194ca5b1.jpg?1783946344",
+        "rulings": [
+            {
+                "date": "2007-07-15",
+                "text": "It doesn't matter who controlled the creature cards when they were on the battlefield. As long as they were put into your graveyard, you get to put them into your hand."
+            },
+            {
+                "date": "2007-07-15",
+                "text": "If you sacrifice No Rest for the Wicked on the same turn you cast it, all creature cards that were put into your graveyard from the battlefield that turn will be returned to your hand, including any that were put into your graveyard before No Rest for the Wicked entered the battlefield."
+            }
+        ]
+    }
+}
+
 // Oppression
 {
     "name": "Oppression",
@@ -3742,6 +4071,55 @@
     },
     "colorIdentityOverride": [
         "BLACK"
+    ]
+}
+
+// Pariah
+{
+    "name": "Pariah",
+    "manaCost": "{2}{W}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant creature\nAll damage that would be dealt to you is dealt to enchanted creature instead.",
+    "script": {
+        "replacementEffects": [
+            {
+                "type": "RedirectDamage",
+                "redirectTo": "EnchantedCreature",
+                "appliesTo": {
+                    "type": "DamageEvent",
+                    "recipient": {
+                        "type": "RecipientPlayer",
+                        "player": "You"
+                    }
+                }
+            }
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "creature"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "28",
+        "rarity": "RARE",
+        "artist": "Jon J Muth",
+        "flavorText": "\"It is *not* sad,\" Radiant chided the lesser angel. \"It is right. Every society must have its outcasts.\"",
+        "imageUri": "https://cards.scryfall.io/normal/front/0/4/0447f9e1-792b-4200-9ef3-7cd95c326b88.jpg?1783946372",
+        "rulings": [
+            {
+                "date": "2024-04-12",
+                "text": "If you would be dealt combat damage, the damage dealt to the enchanted creature instead is still combat damage."
+            },
+            {
+                "date": "2024-04-12",
+                "text": "If you control multiple Pariahs enchanting different creatures, you choose which redirection effect to apply. You can't divide damage dealt by one source or combat damage dealt by multiple creatures simultaneously."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "WHITE"
     ]
 }
 
@@ -3828,7 +4206,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "land"
+                                "group": {
+                                    "baseFilter": "land"
+                                }
                             },
                             "storeAs": "gathered0"
                         },
@@ -4340,7 +4720,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "land"
+                                "group": {
+                                    "baseFilter": "land"
+                                }
                             },
                             "storeAs": "gathered0"
                         },
@@ -4634,11 +5016,17 @@
     "creatureStats": {
         "power": {
             "type": "Dynamic",
-            "source": "YourLifeTotal"
+            "source": {
+                "type": "LifeTotal",
+                "player": "You"
+            }
         },
         "toughness": {
             "type": "Dynamic",
-            "source": "YourLifeTotal"
+            "source": {
+                "type": "LifeTotal",
+                "player": "You"
+            }
         }
     },
     "script": {
@@ -5164,6 +5552,72 @@
     ]
 }
 
+// Sleeper Agent
+{
+    "name": "Sleeper Agent",
+    "manaCost": "{B}",
+    "typeLine": "Creature — Phyrexian Minion",
+    "oracleText": "When this creature enters, target opponent gains control of it.\nAt the beginning of your upkeep, this creature deals 2 damage to you.",
+    "creatureStats": {
+        "power": 3,
+        "toughness": 3
+    },
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Sleeper Agent:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "to": "Battlefield"
+                },
+                "effect": {
+                    "type": "GiveControlToTargetPlayer",
+                    "permanent": "Self",
+                    "newController": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    }
+                },
+                "targetRequirement": {
+                    "type": "TargetOpponent",
+                    "id": "t0"
+                }
+            },
+            {
+                "id": "Sleeper Agent:2",
+                "trigger": {
+                    "type": "StepEvent",
+                    "step": "UPKEEP"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "DealDamage",
+                    "amount": {
+                        "type": "Fixed",
+                        "amount": 2
+                    },
+                    "target": "Controller"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "159",
+        "rarity": "RARE",
+        "artist": "Randy Gallegos",
+        "imageUri": "https://cards.scryfall.io/normal/front/b/1/b1b2c4bd-2397-4ebd-b4fb-3b3e9c6c7dec.jpg?1783946338",
+        "rulings": [
+            {
+                "date": "2004-10-04",
+                "text": "This card is a bit weird. When it enters under your control, you give control of it to an opponent. After that it damages them each turn because the \"you\" on the card means its controller."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "BLACK"
+    ]
+}
+
 // Slippery Karst
 {
     "name": "Slippery Karst",
@@ -5460,6 +5914,29 @@
     ]
 }
 
+// Telepathy
+{
+    "name": "Telepathy",
+    "manaCost": "{U}",
+    "typeLine": "Enchantment",
+    "oracleText": "Your opponents play with their hands revealed.",
+    "script": {
+        "staticAbilities": [
+            "OpponentsPlayWithHandsRevealed"
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "102",
+        "rarity": "UNCOMMON",
+        "artist": "Matthew D. Wilson",
+        "flavorText": "\"The most disappointing thing about learning telepathy is finding out how boring people really are.\"\n—Teferi, fourth-level student",
+        "imageUri": "https://cards.scryfall.io/normal/front/5/1/51729f36-0a0c-47fb-a3bf-22afc78df7a4.jpg"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
 // Thundering Giant
 {
     "name": "Thundering Giant",
@@ -5621,45 +6098,55 @@
     "oracleText": "Each opponent discards two cards.",
     "script": {
         "spellEffect": {
-            "type": "ForEach",
-            "space": {
-                "type": "IterationSpace.Players",
-                "players": "EachOpponent"
-            },
-            "body": {
-                "type": "Composite",
-                "effects": [
-                    {
-                        "type": "GatherCards",
-                        "source": {
-                            "type": "FromZone",
-                            "zone": "Hand"
-                        },
-                        "storeAs": "hand"
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "ForEach",
+                    "space": {
+                        "type": "IterationSpace.Players",
+                        "players": "EachOpponent"
                     },
-                    {
-                        "type": "SelectFromCollection",
-                        "from": "hand",
-                        "selection": {
-                            "type": "ChooseExactly",
-                            "count": {
-                                "type": "Fixed",
-                                "amount": 2
+                    "body": {
+                        "type": "Composite",
+                        "effects": [
+                            {
+                                "type": "GatherCards",
+                                "source": {
+                                    "type": "FromZone",
+                                    "zone": "Hand"
+                                },
+                                "storeAs": "gathered1"
+                            },
+                            {
+                                "type": "SelectFromCollection",
+                                "from": "gathered1",
+                                "selection": {
+                                    "type": "ChooseExactly",
+                                    "count": {
+                                        "type": "Fixed",
+                                        "amount": 2
+                                    }
+                                },
+                                "storeSelected": "selected2",
+                                "prompt": "Choose 2 cards to discard"
                             }
-                        },
-                        "storeSelected": "discarded"
+                        ]
                     },
-                    {
-                        "type": "MoveCollection",
-                        "from": "discarded",
-                        "destination": {
-                            "type": "ToZone",
-                            "zone": "Graveyard"
-                        },
-                        "moveType": "Discard"
+                    "collectCollections": {
+                        "selected2": "collected3"
                     }
-                ]
-            }
+                },
+                {
+                    "type": "MoveCollection",
+                    "from": "collected3",
+                    "destination": {
+                        "type": "ToZone",
+                        "zone": "Graveyard"
+                    },
+                    "moveType": "Discard"
+                }
+            ],
+            "descriptionOverride": "Each opponent discards 2 cards"
         }
     },
     "metadata": {
@@ -6005,7 +6492,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "creature kw:flying"
+                        "group": {
+                            "baseFilter": "creature kw:flying"
+                        }
                     },
                     "storeAs": "destroyAll_gathered"
                 },
@@ -6049,7 +6538,7 @@
                     "amount": {
                         "type": "GreatestAmongPlayers",
                         "inner": {
-                            "type": "Count",
+                            "type": "AggregateZone",
                             "player": "You",
                             "zone": "Hand"
                         }

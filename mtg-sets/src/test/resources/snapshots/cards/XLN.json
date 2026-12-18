@@ -106,8 +106,9 @@
                                     "condition": {
                                         "type": "Compare",
                                         "left": {
-                                            "type": "CombatDamageSourcesThisTurn",
-                                            "sourceFilter": "creature Pirate"
+                                            "type": "DamageSourcesThisTurn",
+                                            "sourceFilter": "creature Pirate",
+                                            "combatOnly": true
                                         },
                                         "operator": "GTE",
                                         "right": {
@@ -10625,7 +10626,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "nonland permanent ctrl:target-player"
+                        "group": {
+                            "baseFilter": "nonland permanent ctrl:target-player"
+                        }
                     },
                     "storeAs": "returnAllToHand_gathered"
                 },
@@ -11222,7 +11225,7 @@
                                 "condition": {
                                     "type": "Compare",
                                     "left": {
-                                        "type": "Count",
+                                        "type": "AggregateZone",
                                         "player": "You",
                                         "zone": "Graveyard"
                                     },
@@ -11479,18 +11482,20 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": {
-                            "cardPredicates": [
-                                "IsCreature"
-                            ],
-                            "statePredicates": [
-                                "IsAttacking"
-                            ],
-                            "controllerPredicate": {
-                                "type": "ControlledByReferencedPlayer",
-                                "target": {
-                                    "type": "BoundVariable",
-                                    "name": "t0"
+                        "group": {
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsCreature"
+                                ],
+                                "statePredicates": [
+                                    "IsAttacking"
+                                ],
+                                "controllerPredicate": {
+                                    "type": "ControlledByReferencedPlayer",
+                                    "target": {
+                                        "type": "BoundVariable",
+                                        "name": "t0"
+                                    }
                                 }
                             }
                         }
@@ -13245,7 +13250,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "creature",
+                                "group": {
+                                    "baseFilter": "creature"
+                                },
                                 "player": "You"
                             },
                             "storeAs": "gathered0"
@@ -14463,7 +14470,7 @@
         "power": {
             "type": "Dynamic",
             "source": {
-                "type": "Count",
+                "type": "AggregateZone",
                 "player": "You",
                 "zone": "Hand"
             }
@@ -14471,7 +14478,7 @@
         "toughness": {
             "type": "Dynamic",
             "source": {
-                "type": "Count",
+                "type": "AggregateZone",
                 "player": "You",
                 "zone": "Hand"
             }
@@ -15613,14 +15620,16 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsCreature",
-                                        {
-                                            "type": "NotSubtype",
-                                            "subtype": "Dinosaur"
-                                        }
-                                    ]
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsCreature",
+                                            {
+                                                "type": "NotSubtype",
+                                                "subtype": "Dinosaur"
+                                            }
+                                        ]
+                                    }
                                 }
                             },
                             "storeAs": "destroyAll_gathered"
@@ -15636,7 +15645,12 @@
                         }
                     ]
                 },
-                "interveningIf": "WasCastFromHand",
+                "interveningIf": {
+                    "type": "WasCast",
+                    "zone": "Hand",
+                    "caster": "You",
+                    "zoneOwner": "You"
+                },
                 "descriptionOverride": "When this creature enters, if you cast it from your hand, destroy all non-Dinosaur creatures."
             }
         ]

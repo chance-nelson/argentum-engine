@@ -361,6 +361,11 @@ internal object AnyNumberForCostReductionCostKind : SpellCostKind<AdditionalCost
                     .filter { it != env.castCardId }
         }
 
+    override fun present(
+        env: SpellCostEnumeration, cost: AdditionalCost.AnyNumberForCostReduction, candidates: List<EntityId>,
+    ): Pair<String, AdditionalCostData>? =
+        data(cost, candidates).takeIf { candidates.isNotEmpty() }?.let { it.description to it }
+
     /** The objects the caster chose for [cost], from the payment channel its action fills. */
     fun chosen(cost: AdditionalCost.AnyNumberForCostReduction, payment: AdditionalCostPayment?): List<EntityId> =
         when (cost.action) {
@@ -481,14 +486,40 @@ internal object ForageCostKind : SpellCostKind<AdditionalCost.Forage> {
     override fun enumerate(env: SpellCostEnumeration, cost: AdditionalCost.Forage, offer: SpellCostOffer) =
         ForageCostResolver.canPay(env.state, env.playerId)
 
+    // Three cards from the graveyard, or one Food — what a forage cast's printed costs leave it.
+    override fun draws(cost: AdditionalCost.Forage): List<Draw> = listOf(
+        mapOf(PaymentChannel.EXILED to ForageCostResolver.EXILE_COUNT),
+        mapOf(PaymentChannel.SACRIFICED to 1),
+    )
+
+    // A forage cast that arrives with no choice (an engine-direct cast) still forages: [pay] picks a
+    // legal payment itself.
+    override fun paysUnprompted(cost: AdditionalCost.Forage) = true
+
+    // A submitted choice must be a forage: three other cards from the caster's graveyard, or a Food
+    // they control. No choice at all is the engine-direct cast, which [pay] auto-pays.
+    override fun validate(check: SpellCostCheck, cost: AdditionalCost.Forage): String? {
+        val payment = check.payment ?: return null
+        val exiled = payment.exiledCards
+        val sacrificed = payment.sacrificedPermanents
+        if (exiled.isEmpty() && sacrificed.isEmpty()) return null
+        val candidates = ForageCostResolver.candidates(check.state, check.playerId, excludeCardId = check.action.cardId)
+        val exiles = exiled.size == ForageCostResolver.EXILE_COUNT && exiled.toSet().size == exiled.size &&
+            exiled.all { it in candidates.exileCards }
+        val sacrifices = sacrificed.size == 1 && sacrificed.single() in candidates.foods
+        return if (exiles || sacrifices) null else "To forage, exile three other cards from your graveyard or sacrifice a Food"
+    }
+
     // Honors the player's mode + card/Food choice, falling back to a legal auto-payment otherwise.
-    // The spell is cast from hand here, so it's not in the exile pool — no exclusion needed.
+    // The spell being cast (from a graveyard, under Osteomancer Adept) can't be one of the three
+    // cards it exiles to pay for itself.
     override fun pay(ledger: SpellCostLedger, cost: AdditionalCost.Forage): String? =
         when (val forageResult = ForageCostResolver.pay(
             ledger.zones,
             ledger.state, ledger.playerId,
             exileChoices = ledger.payment.exiledCards,
             sacrificeChoices = ledger.payment.sacrificedPermanents,
+            excludeCardId = ledger.action.cardId,
         )) {
             is ForageCostResolver.Result.Success -> {
                 ledger.state = forageResult.state
@@ -512,9 +543,6 @@ internal object BlightOrPayCostKind : SpellCostKind<AdditionalCost.BlightOrPay> 
         offer.blightCreatures = blightableCreatures(env)
         return true
     }
-
-    override fun manaSurcharge(cost: AdditionalCost.BlightOrPay, payment: AdditionalCostPayment?) =
-        cost.alternativeManaCost.takeIf { payment?.blightTargets.isNullOrEmpty() }
 
     // The caster chose blight if blightTargets is non-empty; otherwise they chose the mana, which is
     // validated with the mana payment.
@@ -841,7 +869,7 @@ internal object ChoiceCostKind : SpellCostKind<AdditionalCost.Choice> {
 /**
  * Cost-vs-mana ("sacrifice a creature or pay {3}"). [SpellCosts.reduceAlternatives] replaces it with
  * its leg cost when the caster paid the leg, and drops it otherwise, so validation and payment never
- * see it; the declined leg's mana is its [manaSurcharge].
+ * see it; the declined leg's mana is priced through its [CostLeg].
  */
 internal object OrPayCostKind : SpellCostKind<AdditionalCost.OrPay> {
     // Always payable, because the caster can always decline the non-mana leg and fold the
@@ -855,9 +883,6 @@ internal object OrPayCostKind : SpellCostKind<AdditionalCost.OrPay> {
         offer.orPayTargets = SpellCosts.candidates(env, cost.cost)
         return true
     }
-
-    override fun manaSurcharge(cost: AdditionalCost.OrPay, payment: AdditionalCostPayment?) =
-        cost.alternativeManaCost.takeUnless { SpellCosts.selectionSupplied(cost.cost, payment) }
 }
 
 /** Several costs paid together (behold-and-exile). Flattened before every stage but affordability. */

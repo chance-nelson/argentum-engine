@@ -10,6 +10,7 @@ import com.wingedsheep.engine.state.components.battlefield.ChoiceValue
 
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.engine.handlers.effects.linkedexile.LinkedExileLookup
+import com.wingedsheep.engine.handlers.predicates.matchesFilterTree
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.battlefield.ClassLevelComponent
@@ -20,6 +21,7 @@ import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.player.CreaturesDiedThisTurnComponent
 import com.wingedsheep.engine.state.components.identity.CommanderComponent
 import com.wingedsheep.sdk.core.CardType
+import com.wingedsheep.engine.mechanics.targeting.DynamicTargetCount
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.ManaCost
@@ -77,10 +79,24 @@ class CostCalculator(
     private val cardRegistry: CardRegistry,
     private val predicateEvaluator: PredicateEvaluator,
     val optionalCostPayments: List<com.wingedsheep.engine.core.CostModifierPayment> = emptyList(),
+    /**
+     * Which of a spell's [CostLegs][com.wingedsheep.engine.mechanics.cost.spell.CostLegs] is priced:
+     * the mana it pays instead of a declined cost ("… or pay {3}{B}") is then part of every price.
+     * Null prices the spell without it.
+     */
+    val costLeg: Int? = null,
 ) {
     /** Immutable pricing context, used by both declaration variants and the cast totaller. */
     fun withOptionalPayments(payments: List<com.wingedsheep.engine.core.CostModifierPayment>): CostCalculator =
-        if (payments == optionalCostPayments) this else CostCalculator(cardRegistry, predicateEvaluator, payments)
+        if (payments == optionalCostPayments) this else CostCalculator(cardRegistry, predicateEvaluator, payments, costLeg)
+
+    /** The same pricing for one way of paying a spell's either/or additional costs ([costLeg]). */
+    fun withCostLeg(leg: Int?): CostCalculator =
+        if (leg == costLeg) this else CostCalculator(cardRegistry, predicateEvaluator, optionalCostPayments, leg)
+
+    private fun legSurcharge(cardDef: CardDefinition): ManaCost = costLeg?.let {
+        com.wingedsheep.engine.mechanics.cost.spell.CostLegs.of(cardDef.script.additionalCosts).getOrNull(it)?.surcharge
+    } ?: ManaCost.ZERO
 
     fun optionalModifier(state: GameState, payment: com.wingedsheep.engine.core.CostModifierPayment): ModifySpellCost? =
         (state.projectedState.getStaticAbilities(payment.sourceId).getOrNull(payment.abilityIndex) as? ModifySpellCost)
@@ -266,7 +282,9 @@ class CostCalculator(
         // reductions; the mana component is floored at {0} (it can't be reduced below {0}). Apply
         // increases first so a reduction that overshoots {0} doesn't leave a stale increase behind
         // (e.g. {U} +{1} −{2} → {U}, not {1}{U}).
-        var effectiveCost = increaseGenericCost(baseCost, totalIncrease)
+        // The mana of the either/or half this pricing pays ("… or pay {3}{B}") is an additional
+        // cost, so it is part of the total the reductions take generic mana off (CR 601.2f).
+        var effectiveCost = increaseGenericCost(if (costLeg == null) baseCost else baseCost + legSurcharge(cardDef), totalIncrease)
         if (coloredIncreaseSymbols.isNotEmpty()) {
             effectiveCost = increaseColoredCost(effectiveCost, coloredIncreaseSymbols)
         }
@@ -462,6 +480,7 @@ class CostCalculator(
             for (entityId in state.getZone(playerId, zone)) {
                 if (entityId == castCardId) continue
                 val zoneStatics = state.getEntity(entityId)?.get<ZoneStaticEffectsComponent>() ?: continue
+                if (state.projectedState.hasLostAbilitiesInGraveyard(entityId)) continue
                 zoneStatics.costModifiersByZone[zone]?.forEach { results += entityId to it }
             }
         }
@@ -916,17 +935,16 @@ class CostCalculator(
      * died, been exiled, or been bounced still counts — the count is turn history, not a
      * battlefield scan. Cleared with the components at end-of-turn cleanup.
      *
-     * A creature can only be declared as an attacker once per combat and the sets are per
-     * controller, so no de-duplication across players is needed.
+     * Counts creatures, not cards or declarations: one that attacked in two combats counts once,
+     * even if two players declared it, and one that left and came back in between counts twice.
      */
     private fun countCreaturesThatAttackedThisTurn(state: GameState, onlyPlayer: EntityId?): Int =
-        (onlyPlayer?.let(::listOf) ?: state.turnOrder).sumOf { playerId ->
+        (onlyPlayer?.let(::listOf) ?: state.turnOrder).flatMapTo(mutableSetOf()) { playerId ->
             state.getEntity(playerId)
                 ?.get<PlayerAttackersThisTurnComponent>()
-                ?.attackerIds
-                ?.size
-                ?: 0
-        }
+                ?.distinctAttackers()
+                .orEmpty()
+        }.size
 
     /**
      * Whether a creature died this turn under any player's control. Reads the same per-player
@@ -1159,8 +1177,8 @@ class CostCalculator(
      * enumeration. For target-conditional reductions, this assumes the reduction WILL apply
      * iff at least one of the spell's legal targets currently matches the filter — wherever
      * the spell targets, so a graveyard-targeting spell (No One Left Behind) finds its
-     * discounted target in the graveyard. A spell whose targets aren't declared on the script
-     * (modal modes) falls back to any matching battlefield permanent.
+     * discounted target in the graveyard. A modal spell is priced at its cheapest mode selection,
+     * and a spell with no targets earns no such reduction.
      *
      * A modifier counted per target ([CostReductionSource.ChosenTargets] — Hinata, Dawn-Crowned,
      * Fireball) is priced at whichever end of the spell's reachable target counts is cheaper: the
@@ -1181,9 +1199,40 @@ class CostCalculator(
         announcedX: Int? = null,
     ): ManaCost = priceByTargets(state, cardDef, casterId, spellId, baseCost, withTable = false, announcedX = announcedX).min
 
-    /** Whether any modifier that applies to [cardDef] cast by [casterId] is priced per target. */
-    fun pricedPerTarget(state: GameState, cardDef: CardDefinition, casterId: EntityId): Boolean =
-        targetCountDirections(state, cardDef, casterId, scanModifySpellCost(state)).isNotEmpty()
+    /**
+     * Whether what [cardDef] targets changes its price when [casterId] casts it: a modifier counted
+     * per target (Hinata) or a "costs less if it targets …" discount (Killian, Spellwild Ouphe). Each
+     * mode of a choose-one spell is then priced by its own targets.
+     */
+    fun pricedByTargets(state: GameState, cardDef: CardDefinition, casterId: EntityId): Boolean {
+        val modifiers = scanModifySpellCost(state)
+        return targetCountDirections(state, cardDef, casterId, modifiers).isNotEmpty() ||
+            targetDiscounts(state, cardDef, casterId, modifiers).isNotEmpty()
+    }
+
+    /** Each "costs less if it targets …" reduction that applies to this cast, with the permanent it is on. */
+    private fun targetDiscounts(
+        state: GameState,
+        cardDef: CardDefinition,
+        casterId: EntityId,
+        modifiers: List<Pair<EntityId, ModifySpellCost>>,
+        announcedX: Int? = null,
+    ): List<Pair<CostReductionSource.FixedIfAnyTargetMatches, EntityId?>> = buildList {
+        for (ability in cardDef.script.staticAbilities) {
+            if (ability !is ModifySpellCost) continue
+            if (ability.target != SpellCostTarget.SelfCast) continue
+            val src = sourceFromModification(ability.modification)
+            if (src is CostReductionSource.FixedIfAnyTargetMatches) add(src to null)
+        }
+        // A permanent's target-conditional discount (Strong Back: "Aura spells you cast that target
+        // enchanted creature cost {3} less") is just as unknowable before targets are chosen.
+        for ((sourceId, ability) in modifiers) {
+            val src = sourceFromModification(ability.modification) as? CostReductionSource.FixedIfAnyTargetMatches
+                ?: continue
+            if (!targetMatchesSpell(ability.target, cardDef, casterId, sourceId, state, manaValue = spellManaValue(cardDef, announcedX), spellColors = spellColorsFor(state, cardDef, casterId))) continue
+            add(src to sourceId)
+        }
+    }
 
     /**
      * A spell's pre-target price: [min] is [calculateMinPossibleCost]'s cheapest reachable cost,
@@ -1195,6 +1244,10 @@ class CostCalculator(
     class TargetPricedCost(val min: ManaCost, val byCount: Map<Int, ManaCost>?) {
         /** [byCount] as the `LegalAction.manaCostByTargetCount` payload. */
         fun byCountStrings(): Map<Int, String>? = byCount?.mapValues { it.value.toString() }
+
+        /** Every price with [generic] less generic mana, for a discount the caster picks while casting. */
+        fun reducedBy(generic: Int): TargetPricedCost = if (generic == 0) this
+            else TargetPricedCost(min.reduceGeneric(generic), byCount?.mapValues { it.value.reduceGeneric(generic) })
     }
 
     /**
@@ -1233,21 +1286,26 @@ class CostCalculator(
         ).isNotEmpty()
         val declared = requirements ?: castRequirements(cardDef)
         val modal = cardDef.script.spellEffect as? ModalEffect
-        if (countsTargets && requirements == null && declared.isEmpty() && modal != null && modal.modes.isNotEmpty()) {
-            val cheapest = modeSelections(modal).map { selection ->
+        val pricedByMode = requirements == null && declared.isEmpty() && modal != null && modal.modes.isNotEmpty()
+        fun cheapestModeSelection() = TargetPricedCost(
+            modeSelections(modal!!).map { selection ->
                 priceByTargets(
                     state, cardDef, casterId, spellId, baseCost, selection.flatMap { modal.modes[it].targetRequirements },
                     withTable = false, fromZone = fromZone, card = card, declaredCostSlot = declaredCostSlot,
                     announcedX = announcedX, castUsing = castUsing, zonePermissionModification = zonePermissionModification,
                 ).min
-            }.minBy { it.cmc }
-            return TargetPricedCost(cheapest, null)
-        }
+            }.minBy { it.cmc },
+            null,
+        )
+        if (countsTargets && pricedByMode) return cheapestModeSelection()
         val pricing = TargetPricing(
             state, cardDef, casterId, spellId, baseCost, declared, modifiers, fromZone, card, declaredCostSlot, announcedX,
             castUsing, zonePermissionModification,
         )
-        if (!countsTargets) return TargetPricedCost(pricing.priced(pricing.optimisticTargets), null)
+        if (!countsTargets) {
+            if (pricedByMode && pricing.targetDiscounts.isNotEmpty()) return cheapestModeSelection()
+            return TargetPricedCost(pricing.pricedAtBestDiscounts(), null)
+        }
         val key = perTargetCountKey(state, cardDef, modifiers)
         if (key != null) {
             val table = pricing.pricedByDistinctAndMatching(key)
@@ -1320,8 +1378,9 @@ class CostCalculator(
     /**
      * Every mode selection [modal] allows — each choosable number of modes, as index lists
      * (non-decreasing with repeats when a mode may be chosen more than once, CR 700.2d). Only
-     * walked under a per-target modifier, where a choose-N spell's targets — and so its price —
-     * are those of the whole combination it is cast with.
+     * walked when the spell's targets move its price (a per-target modifier or a target-conditional
+     * discount), where a choose-N spell's targets — and so its price — are those of the whole
+     * combination it is cast with.
      */
     private fun modeSelections(modal: ModalEffect): List<List<Int>> {
         val modeCount = modal.modes.size
@@ -1361,28 +1420,53 @@ class CostCalculator(
             requirements.map { targetFinder.findLegalTargets(state, it, casterId, sourceId = spellId).distinct() }
         }
         private val legalTargets: List<EntityId> by lazy { legalByRequirement.flatten().distinct() }
-        val optimisticTargets: List<EntityId> = buildList {
-            fun addOptimisticMatch(src: CostReductionSource.FixedIfAnyTargetMatches, modifierSourceId: EntityId?) {
-                val match = if (requirements.isEmpty()) {
-                    findAnyBattlefieldMatch(state, casterId, src.filter, modifierSourceId)
-                } else {
-                    findAnyMatch(state, casterId, legalTargets, src.filter, modifierSourceId)
-                }
-                if (match != null) add(match)
+
+        /** The [targetDiscounts][CostCalculator.targetDiscounts] this cast could earn. */
+        val targetDiscounts = targetDiscounts(state, cardDef, casterId, modifiers, announcedX)
+
+        /** A legal target earning each of [targetDiscounts]. A spell with no targets earns none. */
+        val optimisticTargets: List<EntityId> = targetDiscounts
+            .mapNotNull { (src, sourceId) -> findAnyMatch(state, casterId, legalTargets, src.filter, sourceId) }
+            .distinct()
+
+        /**
+         * The cheapest price the discount-earning targets can reach together. Two Spellwild Ouphes
+         * discount a spell by {2} each only if it targets both, so a spell with a single target
+         * earns one discount: targets are added while they lower the price and the spell still has
+         * room for them.
+         */
+        fun pricedAtBestDiscounts(): ManaCost {
+            if (optimisticTargets.size <= 1) return priced(optimisticTargets)
+            var chosen = emptyList<EntityId>()
+            var best = priced(chosen)
+            while (true) {
+                val (next, price) = (optimisticTargets - chosen.toSet()).map { chosen + it }.filter { canTargetTogether(it) }
+                    .map { it to priced(it) }.minByOrNull { it.second.cmc } ?: return best
+                if (price.cmc >= best.cmc) return best
+                chosen = next
+                best = price
             }
-            for (ability in cardDef.script.staticAbilities) {
-                if (ability !is ModifySpellCost) continue
-                if (ability.target != SpellCostTarget.SelfCast) continue
-                val src = sourceFromModification(ability.modification)
-                if (src is CostReductionSource.FixedIfAnyTargetMatches) addOptimisticMatch(src, null)
+        }
+
+        /** Whether the requirements have a slot for each of [targets] at once. */
+        private fun canTargetTogether(targets: List<EntityId>, used: Map<Int, Int> = emptyMap()): Boolean {
+            val target = targets.firstOrNull() ?: return true
+            return requirements.indices.any { index ->
+                val taken = used[index] ?: 0
+                taken < slotSizes[index] && target in legalByRequirement[index] &&
+                    canTargetTogether(targets.drop(1), used + (index to taken + 1))
             }
-            // A permanent's target-conditional discount (Strong Back: "Aura spells you cast that target
-            // enchanted creature cost {3} less") is just as unknowable before targets are chosen.
-            for ((sourceId, ability) in modifiers) {
-                val src = sourceFromModification(ability.modification) as? CostReductionSource.FixedIfAnyTargetMatches
-                    ?: continue
-                if (!targetMatchesSpell(ability.target, cardDef, casterId, sourceId, state, manaValue = spellManaValue(cardDef, announcedX), spellColors = spellColorsFor(state, cardDef, casterId))) continue
-                addOptimisticMatch(src, sourceId)
+        }
+
+        /** How many targets each requirement takes at most; a count set by an X not yet announced is open. */
+        private val slotSizes: List<Int> by lazy {
+            val context = EffectContext(sourceId = spellId, controllerId = casterId, xValue = announcedX)
+            requirements.map { requirement ->
+                val dynamicMax = DynamicTargetCount.bounds(requirement, announcedX) {
+                    dynamicAmountEvaluator.evaluate(state, it, context)
+                }.max
+                val unboundX = requirement.dynamicMaxCount == DynamicAmount.XValue && announcedX == null
+                dynamicMax ?: if (requirement.unlimited || unboundX) Int.MAX_VALUE else requirement.count
             }
         }
 
@@ -1680,26 +1764,6 @@ class CostCalculator(
     }
 
     /**
-     * Find any battlefield permanent matching the filter (both players' battlefields).
-     * Used by calculateMinPossibleCost to check if a legal discounted target exists.
-     */
-    private fun findAnyBattlefieldMatch(
-        state: GameState,
-        playerId: EntityId,
-        filter: GameObjectFilter,
-        sourceId: EntityId? = null,
-    ): EntityId? {
-        val projected = state.projectedState
-        val context = PredicateContext(controllerId = playerId, sourceId = sourceId)
-        for (entityId in state.getBattlefield()) {
-            if (predicateEvaluator.matches(state, projected, entityId, filter, context)) {
-                return entityId
-            }
-        }
-        return null
-    }
-
-    /**
      * Count creatures controlled by a player.
      */
     private fun countCreatures(state: GameState, playerId: EntityId): Int {
@@ -1985,7 +2049,8 @@ class CostCalculator(
         for (rule in projected.offBattlefieldColorRules) {
             if (casterId !in rule.players) continue
             if (!matchesCardDefinition(cardDef, rule.eligibility, rule.sourceId, state, projected)) continue
-            colors = rule.colors.mapNotNullTo(linkedSetOf()) { name -> Color.entries.firstOrNull { it.name == name } }
+            colors = rule.applyTo(colors.mapTo(linkedSetOf()) { it.name })
+                .mapNotNullTo(linkedSetOf()) { name -> Color.entries.firstOrNull { it.name == name } }
         }
         return colors
     }
@@ -2010,14 +2075,11 @@ class CostCalculator(
         manaValue: Int = cardDef.manaCost.cmc,
         spellColors: Set<Color> = cardDef.colors,
     ): Boolean {
-        if (filter.cardPredicates.isEmpty() && filter.anyOf.isEmpty()) return true
-        // Conjunction over card predicates; OR lives inside a CardPredicate.Or.
-        if (!filter.cardPredicates.all { matchesCardPredicate(cardDef, it, sourceEntityId, state, projectedState, manaValue, spellColors) }) return false
-        // Recursive union (`or` infix): match if any branch matches.
-        if (filter.anyOf.isNotEmpty()) {
-            return filter.anyOf.any { matchesCardDefinition(cardDef, it, sourceEntityId, state, projectedState, manaValue, spellColors) }
+        return filter.matchesFilterTree { node ->
+            node.cardPredicates.all {
+                matchesCardPredicate(cardDef, it, sourceEntityId, state, projectedState, manaValue, spellColors)
+            }
         }
-        return true
     }
 
     /**
@@ -2068,7 +2130,7 @@ class CostCalculator(
             CardPredicate.IsSorcery -> typeLine.isSorcery
             CardPredicate.HasAdventure -> cardDef.isAdventure
             CardPredicate.IsDoubleFaced -> cardDef.isDoubleFaced
-            CardPredicate.HasNoAbilities -> cardDef.oracleText.isBlank()
+            CardPredicate.HasNoAbilities -> !com.wingedsheep.engine.mechanics.AbilityPresence.printsAbility(cardDef.oracleText)
             CardPredicate.IsBasicLand -> typeLine.isBasicLand
             CardPredicate.IsPermanent -> typeLine.isPermanent
             CardPredicate.IsNonland -> !typeLine.isLand
@@ -2101,7 +2163,8 @@ class CostCalculator(
             is CardPredicate.NotSubtype -> !hasSubtypeOrChangeling(cardDef, predicate.subtype)
             is CardPredicate.HasAnyOfSubtypes -> predicate.subtypes.any { hasSubtypeOrChangeling(cardDef, it) }
             is CardPredicate.HasBasicLandType -> typeLine.hasSubtype(Subtype(predicate.landType))
-            is CardPredicate.NameEquals -> cardDef.name == predicate.name
+            is CardPredicate.NameEquals ->
+                com.wingedsheep.engine.mechanics.ObjectNames.share(cardDef.name, predicate.name)
             // Room-name distinctness is a resolution-time search filter, not a cost concern.
             CardPredicate.NameNotSharedWithControlledRoom -> false
             // Same for "no other permanent you control shares this name" — a targeting
@@ -2251,7 +2314,7 @@ class CostCalculator(
                 val chosenName = (state.getEntity(sourceEntityId)
                     ?.get<CastChoicesComponent>()?.chosen?.get(predicate.slot)
                     as? ChoiceValue.TextChoice)?.text ?: return false
-                cardDef.name.equals(chosenName, ignoreCase = true)
+                com.wingedsheep.engine.mechanics.ObjectNames.share(cardDef.name, chosenName)
             }
             is CardPredicate.CardTypeEqualsChosenComponent -> {
                 if (sourceEntityId == null || state == null) return false
@@ -2679,9 +2742,10 @@ class CostCalculator(
         announcedX: Int? = null,
         spellId: EntityId? = null,
         castUsing: Keyword? = null,
+        card: CardDefinition = cardDef,
     ): ManaCost = calculateEffectiveCost(
         state, cardDef, casterId, chosenTargets, fromZone, baseCost = alternativeCost, spellId = spellId,
-        announcedX = announcedX, castUsing = castUsing,
+        announcedX = announcedX, castUsing = castUsing, card = card,
     )
 
     /**
@@ -2690,7 +2754,8 @@ class CostCalculator(
      * the mana cost, so the cost increases still land on it and the reductions then take them off
      * again (CR 601.2f) — Thalia, a Sphere of Resistance or Hinata's per-target tax make a free
      * spell cost {1}, a commander cast for free from the command zone still owes its tax. {0} on an
-     * empty board.
+     * empty board. Additional costs are still owed too, so the mana of an either/or half this
+     * pricing pays ([costLeg], Eaten Alive's "or pay {3}{B}") is charged.
      */
     fun calculateFreeCastCost(
         state: GameState,

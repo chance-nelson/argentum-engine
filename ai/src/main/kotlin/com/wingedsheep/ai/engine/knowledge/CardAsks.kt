@@ -11,6 +11,7 @@ import com.wingedsheep.sdk.scripting.AbilityCost
 import com.wingedsheep.sdk.scripting.CompositeStaticAbility
 import com.wingedsheep.sdk.scripting.ConditionalStaticAbility
 import com.wingedsheep.sdk.scripting.conditions.Condition
+import com.wingedsheep.sdk.scripting.conditions.EntityMatches
 import com.wingedsheep.sdk.scripting.conditions.Exists
 import com.wingedsheep.sdk.scripting.conditions.PermanentTypeEnteredBattlefieldThisTurn
 import com.wingedsheep.sdk.scripting.CanAttackDespiteDefender
@@ -21,6 +22,7 @@ import com.wingedsheep.sdk.scripting.CascadeMayPutOntoBattlefield
 import com.wingedsheep.sdk.scripting.FreeCyclingCosts
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.GrantActivatedAbility
+import com.wingedsheep.sdk.scripting.GrantCyclingToCardsInHand
 import com.wingedsheep.sdk.scripting.GrantDynamicStats
 import com.wingedsheep.sdk.scripting.GrantFlashToSpellType
 import com.wingedsheep.sdk.scripting.GrantKeyword
@@ -31,6 +33,8 @@ import com.wingedsheep.sdk.scripting.GrantWard
 import com.wingedsheep.sdk.scripting.KeywordAbility
 import com.wingedsheep.sdk.scripting.ModifySpellCost
 import com.wingedsheep.sdk.scripting.ModifyStats
+import com.wingedsheep.sdk.scripting.PlayersCantCastSpells
+import com.wingedsheep.sdk.scripting.PlayersCantPlayLands
 import com.wingedsheep.sdk.scripting.SpellCostTarget
 import com.wingedsheep.sdk.scripting.StaticAbility
 import com.wingedsheep.sdk.scripting.TriggerBinding
@@ -122,6 +126,10 @@ internal object CardAsks {
             // "As long as you control a red or white permanent, …" (Battle Brawler, the Runemarks) is
             // switched on only by the deck's own permanents of that kind, like an intervening "if".
             script.staticAbilities.flatMap(::conditionsOf).forEach { controlCheck(it)?.let(::addPayers) }
+            // "As long as enchanted creature is blue, it gets +1/+1 and has shroud" (Clout of the
+            // Dominus, Edge of the Divinity, Helm of the Ghastlord): a buff switched on by the host's
+            // colour or type pays off only on the deck's own creatures of that kind.
+            script.staticAbilities.filter(::buffsHost).flatMap(::conditionsOf).forEach { hostCheck(it)?.let(::addPayers) }
             for (static in script.staticAbilities.flatMap(::unwrap)) {
                 // A group static reaching only the permanent its source is attached to
                 // (Warmonger's Chariot's "equipped creature with defender") pays off one host at a
@@ -137,6 +145,16 @@ internal object CardAsks {
                 // "You may pay {0} rather than pay cycling costs" (New Perspectives) is fuelled
                 // only by the deck's own cycling cards.
                 if (static is FreeCyclingCosts) asks.merge(CYCLING, DeckSynergy.FEEDERS_WANTED, ::minOf)
+                // "You may pay {0} rather than pay the echo cost for permanents you control"
+                // (Thick-Skinned Goblin) is fuelled only by the deck's own echo permanents.
+                if (static is com.wingedsheep.sdk.scripting.FreeKeywordCosts) {
+                    asks.merge(GameObjectFilter.Any.withKeyword(static.keyword), DeckSynergy.FEEDERS_WANTED, ::minOf)
+                }
+                // "Each [filter] card in your hand has cycling {1}{U}" (Rhet-Tomb Mystic) is fuelled by
+                // the deck's own cards of that kind; a creature type is [CreatureTypeSynergy]'s to read.
+                if (static is GrantCyclingToCardsInHand && static.players != Player.EachOpponent) {
+                    add(static.filter, DeckSynergy.FEEDERS_WANTED, spells = false)
+                }
                 // "As you cascade, you may put a land card from among the exiled cards onto the
                 // battlefield tapped" (Averna, the Chaos Bloom) does something only when the deck's
                 // own cascade cards cascade.
@@ -255,6 +273,20 @@ internal object CardAsks {
         else -> null
     }
 
+    /** "As long as enchanted / equipped creature is [filter]", as "<filter> you control". */
+    private fun hostCheck(condition: Condition): GameObjectFilter? =
+        (condition as? EntityMatches)
+            ?.takeIf {
+                it.entity is EffectTarget.EnchantedPermanent || it.entity is EffectTarget.EnchantedCreature ||
+                    it.entity is EffectTarget.EquippedCreature
+            }
+            ?.filter?.takeIf { it.controllerPredicate == null }?.youControl()
+
+    /** Whether [ability] is a conditional bonus to its host — a positive stat change on it. */
+    private fun buffsHost(ability: StaticAbility): Boolean =
+        ability is ConditionalStaticAbility &&
+            unwrap(ability).any { it is ModifyStats && it.powerBonus + it.toughnessBonus > 0 }
+
     /** "If you control a [filter]" ([Exists] on your battlefield, not negated), as "<filter> you control". */
     private fun controlCheck(condition: Condition?): GameObjectFilter? =
         (condition as? Exists)
@@ -263,7 +295,7 @@ internal object CardAsks {
 
     /**
      * The kinds of permanent [roots] (a card's scripts and stats) count among yours — a [DynamicAmount.AggregateBattlefield]
-     * count or a battlefield [DynamicAmount.Count] over [Player.You], or a
+     * count over [Player.You], or a
      * [PermanentTypeEnteredBattlefieldThisTurn] check on your own — each as "<filter> you
      * control". Walked reflectively, like [GraveyardSynergy], so an amount is found wherever an
      * effect, cost, condition or static holds it.
@@ -274,13 +306,10 @@ internal object CardAsks {
         fun visit(node: Any?) {
             if (node == null || node is String || node is Number || node is Boolean || node is Enum<*>) return
             if (seen.put(node, Unit) != null) return
+            if (readsFromRestrictedSeat(node)) return
             when (node) {
                 is DynamicAmount.AggregateBattlefield ->
                     if (node.player == Player.You && node.aggregation == Aggregation.COUNT && node.counterType == null) {
-                        node.filter.takeIf { it.controllerPredicate == null }?.let { found += it.youControl() }
-                    }
-                is DynamicAmount.Count ->
-                    if (node.player == Player.You && node.zone == Zone.BATTLEFIELD) {
                         node.filter.takeIf { it.controllerPredicate == null }?.let { found += it.youControl() }
                     }
                 // "If a planeswalker entered the battlefield under your control this turn" (Oath of
@@ -300,6 +329,18 @@ internal object CardAsks {
         }
         roots.forEach(::visit)
         return found.toList()
+    }
+
+    /**
+     * A prohibition whose condition is read from the *restricted player's* seat
+     * (`conditionFromCaster`): its `Player.You` is that opponent, not us, so a count inside it
+     * (Ward of Bones's "each opponent who controls more creatures than you") is no ask of our deck.
+     * Shared with [SynergyAxes]' reflective walks.
+     */
+    fun readsFromRestrictedSeat(node: Any): Boolean = when (node) {
+        is PlayersCantCastSpells -> node.conditionFromCaster
+        is PlayersCantPlayLands -> node.conditionFromCaster
+        else -> false
     }
 
     private val AURAS: GameObjectFilter = GameObjectFilter.Enchantment.withSubtype(Subtype.AURA.value)

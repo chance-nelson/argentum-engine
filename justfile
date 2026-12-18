@@ -596,18 +596,17 @@ coverage-verify-all: _coverage-tool
         just coverage-verify "$s"
     done
 
-# Build the Argentum Assay CLI once so the recipes below can call it (fast no-op when up to date).
 # Assay is the first-party Oracle-text parser (docs/oracle-assay.md); it depends on :mtg-sdk (and :mtg-sdk-tooling) only.
-_assay-tool:
-    @scripts/gradle-locked -q --console=plain :oracle-assay:installDist
+# Every assay* recipe goes through scripts/assay-tool, which rebuilds the CLI (via gradle-locked) only
+# when one of its source inputs changed — otherwise it skips Gradle entirely. ASSAY_REBUILD=1 forces it.
 
 # Argentum Assay CLI passthrough — parse / explain / gate / report / corpus.
 #   just assay parse "Serra Angel"        normalized lines + the SDK model each parses to
 #   just assay explain "Wall of Omens"    the same, with a caret on the token a decline died on
 #   just assay corpus --refresh           re-download the Scryfall Oracle bulk (~24 MB, cached 7d)
 [group: 'build']
-assay *ARGS: _assay-tool
-    @oracle-assay/build/install/oracle-assay/bin/oracle-assay {{ARGS}}
+assay *ARGS:
+    @scripts/assay-tool {{ARGS}}
 
 # TOUCHSTONE GATE — print(parse(normalize(t))) == normalize(t) over every Oracle text in the bulk.
 # Fails (exit 1) on ambiguity, print mismatch, or non-invertible normalization. Declines are NOT
@@ -616,16 +615,16 @@ assay *ARGS: _assay-tool
 #   just assay-gate --limit 2000    fast smoke run
 #   just assay-gate --set POR       one set
 [group: 'build']
-assay-gate *ARGS: _assay-tool
-    @oracle-assay/build/install/oracle-assay/bin/oracle-assay gate {{ARGS}}
+assay-gate *ARGS:
+    @scripts/assay-tool gate {{ARGS}}
 
 # The fineness report — the same numbers as the gate, always exit 0, for reading rather than gating.
 # The bottom table ("top declines, ranked by cards blocked") is a continuously-updated SDK gap
 # report: a card that cannot be expressed does not parse, and the decline names the gap.
 #   just assay-report --top 40
 [group: 'build']
-assay-report *ARGS: _assay-tool
-    @oracle-assay/build/install/oracle-assay/bin/oracle-assay report {{ARGS}}
+assay-report *ARGS:
+    @scripts/assay-tool report {{ARGS}}
 
 # DIFFERENTIAL GATE — Assay's reading of a card against the definition a human wrote from the same
 # text, using the committed card goldens as the semantic oracle. This is the gate the touchstone
@@ -636,8 +635,8 @@ assay-report *ARGS: _assay-tool
 #   just assay-differential --set POR    one set's goldens
 #   just assay-differential --top 200    show more divergences
 [group: 'build']
-assay-differential *ARGS: _assay-tool
-    @oracle-assay/build/install/oracle-assay/bin/oracle-assay differential {{ARGS}}
+assay-differential *ARGS:
+    @scripts/assay-tool differential {{ARGS}}
 
 # THE EXPLORER — all of the above in a browser, against the grammar on this classpath rather than a
 # snapshot of it. Serves on loopback and opens a tab; Ctrl-C to stop. The corpus sweep runs in the
@@ -646,8 +645,8 @@ assay-differential *ARGS: _assay-tool
 #   just assay-explore --port 0          pick any free port
 #   just assay-explore --no-open         don't open a browser
 [group: 'dev']
-assay-explore *ARGS: _assay-tool
-    @oracle-assay/build/install/oracle-assay/bin/oracle-assay explore {{ARGS}}
+assay-explore *ARGS:
+    @scripts/assay-tool explore {{ARGS}}
 
 # THE VERDICT LEDGER — one sorted line per card: read whole, or the decline that stopped it.
 # Two readers, and both matter. `game-server` serves it as the "Assay reads this card" badge on the
@@ -659,8 +658,8 @@ assay-explore *ARGS: _assay-tool
 #   just assay-bake --refresh            re-download the Scryfall bulk first
 #   just assay-bake --out /tmp/l.json    somewhere else (a smoke run; don't commit it)
 [group: 'dev']
-assay-bake *ARGS: _assay-tool
-    @oracle-assay/build/install/oracle-assay/bin/oracle-assay bake {{ARGS}}
+assay-bake *ARGS:
+    @scripts/assay-tool bake {{ARGS}}
 
 # Verify backlog/sets/*/cards.md headers match actual [x] / [x]+[ ] counts
 [group: 'build']
@@ -718,11 +717,16 @@ server-accounts PORT="8080":
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -f .env ]; then set -a; . ./.env; set +a; fi
-    db=argentum-accounts-db
+    # Named for the PostgreSQL major: a 16 data directory can't be opened by 19, and from 18 on the
+    # image's volume is /var/lib/postgresql. An older argentum-accounts-db container (16) is only
+    # stopped, to free port 5433; remove it and its argentum_accounts_db volume by hand once you
+    # don't need the data.
+    db=argentum-accounts-db-19
     if ! docker container inspect "$db" >/dev/null 2>&1; then
+      if docker container inspect argentum-accounts-db >/dev/null 2>&1; then docker stop argentum-accounts-db >/dev/null; fi
       docker run -d --name "$db" -e POSTGRES_DB=argentum -e POSTGRES_USER=argentum \
-        -e POSTGRES_PASSWORD=argentum -p 5433:5432 -v argentum_accounts_db:/var/lib/postgresql/data \
-        postgres:16-alpine >/dev/null
+        -e POSTGRES_PASSWORD=argentum -p 5433:5432 -v argentum_accounts_db_19:/var/lib/postgresql \
+        postgres:19-alpine >/dev/null
     else
       docker start "$db" >/dev/null
     fi
@@ -827,7 +831,7 @@ docker-logs:
 # Clear Redis data
 [group: 'env']
 redis-clear:
-    docker exec $(docker ps -q -f ancestor=redis:7-alpine) redis-cli FLUSHALL
+    docker exec $(docker ps -q -f ancestor=redis:8-alpine) redis-cli FLUSHALL
 
 # Start Ollama natively (GPU-accelerated, recommended for macOS)
 [group: 'ai']

@@ -11,6 +11,7 @@ import com.wingedsheep.sdk.scripting.conditions.IsNotYourTurn
 import com.wingedsheep.sdk.scripting.conditions.IsYourTurn
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.text.TextReplacer
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -184,7 +185,7 @@ data class GrantAlternativeCastingCost(
     }
 
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
-        val newCosts = additionalCosts.map { it.applyTextReplacement(replacer) }
+        val newCosts = additionalCosts.applyTextReplacement(replacer)
         val newFilter = spellFilter.applyTextReplacement(replacer)
         return if (newCosts == additionalCosts && newFilter == spellFilter) this
         else copy(additionalCosts = newCosts, spellFilter = newFilter)
@@ -564,29 +565,38 @@ data class GrantMiracleToCardsInHand(
 }
 
 /**
- * Grants cycling (CR 702.29) to cards in the granter's controller's hand that match [filter].
- * Models oracle text like "Each creature card in your hand has cycling {1}{U}." (Rhet-Tomb Mystic).
+ * Grants a cycling ability (CR 702.29) to the cards matching [filter] in the hands of [players].
+ * Models oracle text like "Each creature card in your hand has cycling {1}{U}." (Rhet-Tomb Mystic)
+ * and "Each Sliver card in each player's hand has slivercycling {3}." (Homing Sliver).
  *
- * Read wherever printed plain [KeywordAbility.Cycling] is read — the cycling enumerator and
- * `CycleCardHandler` both go through `CyclingGrants`, so a granted cycling is paid, discarded,
- * counted and triggers exactly like a printed one. A card that already has cycling keeps it and
- * gains this one beside it — two separate activated abilities — so the player picks
- * which cost to pay. Hand-only by construction: cycling functions only from hand (CR 702.29a).
+ * Read wherever printed [KeywordAbility.Cycling] is read — the cycling enumerator, `CycleCardHandler`
+ * and `TypecycleCardHandler` all go through `CyclingGrants`, so a granted cycling is paid, discarded,
+ * counted and triggers exactly like a printed one. The player whose hand holds the card
+ * activates it. A card that already has cycling keeps it and gains this one beside it — two separate
+ * activated abilities — so the player picks which cost to pay. Hand-only by construction: cycling functions only from hand (CR 702.29a).
  *
- * @property filter Which cards in the controller's hand gain cycling (e.g. creature cards).
- * @property cost The cycling cost the granted ability uses.
+ * @property filter Which cards in those hands gain the ability (e.g. creature cards), read relative to
+ *   the granter's controller.
+ * @property cycling The granted ability, as a card would print it: `KeywordAbility.cycling("{1}{U}")` or
+ *   `KeywordAbility.typecycling("Sliver", "{3}")`.
+ * @property players Whose hands the grant reaches, relative to the granter's controller.
  */
 @SerialName("GrantCyclingToCardsInHand")
 @Serializable
 data class GrantCyclingToCardsInHand(
     val filter: GameObjectFilter,
-    val cost: ManaCost
+    val cycling: KeywordAbility.Cycling,
+    val players: Player = Player.You
 ) : StaticAbility {
     override val description: String =
-        "Each ${filter.description} in your hand has cycling $cost"
+        "Each ${filter.description} in ${players.possessive} hand has " +
+            cycling.description.replaceFirstChar { it.lowercase() }
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
-        return if (newFilter !== filter) copy(filter = newFilter) else this
+        val newSearch = cycling.searchFilter?.applyTextReplacement(replacer)
+        return if (newFilter !== filter || newSearch !== cycling.searchFilter) {
+            copy(filter = newFilter, cycling = cycling.copy(searchFilter = newSearch))
+        } else this
     }
 }
 
@@ -1295,6 +1305,13 @@ data class MayCastWithoutPayingManaCost(
  *    in any zone, so it reads the same from hand, graveyard or exile). Defaults to every land;
  *    City in a Bottle narrows it to `originallyPrintedInSet("ARN")`.
  *  - **when** — [condition], evaluated in the controller's context; `null` = always.
+ *    [conditionFromCaster] moves it to the seat of the player trying to play the land, as on
+ *    [PlayersCantCastSpells], for a lock whose gate is relative to each restricted player: Ward of
+ *    Bones's "Each opponent who controls more lands than you can't play lands" =
+ *    `PlayersCantPlayLands(Player.EachOpponent, condition = CompareAmounts(battlefield(You, Land).count(),
+ *    GT, battlefield(ControllerOfSource, Land).count()), conditionFromCaster = true)` — "you" is the
+ *    would-be player, `Player.ControllerOfSource` is Ward's controller, and each opponent is
+ *    tested on their own count.
  *
  * A filtered lock (`landFilter != Any`) never suppresses the land drop wholesale — it is applied
  * per candidate card during enumeration, so the unaffected lands in a hand stay playable.
@@ -1393,7 +1410,9 @@ internal fun zonePhrase(zones: Set<Zone>, conjunction: String = "or"): String =
 data class PlayersCantPlayLands(
     val affected: Player = Player.Each,
     val condition: Condition? = null,
-    val landFilter: GameObjectFilter = GameObjectFilter.Any
+    val landFilter: GameObjectFilter = GameObjectFilter.Any,
+    /** When true, [condition] is evaluated in the context of the player playing the land, not the controller's. */
+    val conditionFromCaster: Boolean = false
 ) : StaticAbility {
     override val description: String = buildString {
         val lands = if (landFilter == GameObjectFilter.Any) "lands" else "${landFilter.description} lands"

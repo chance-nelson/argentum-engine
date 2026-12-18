@@ -19,8 +19,9 @@ import com.wingedsheep.sdk.scripting.OnceOnlyAbilityKind
 /**
  * Puts the non-cast stack objects on the stack — a copy of a spell (CR 707.10), a triggered
  * ability, an activated ability — and owns the "becomes the target" announcement every stack
- * object makes as it goes on the stack (CR 601.2c / 602.2b), including crime detection and the
- * Valiant "first time each turn" tracking.
+ * object makes as it goes on the stack (CR 601.2c / 602.2b) and again for each new target a later
+ * change of targets gives it (`StackRetargeting`), with the Valiant "first time each turn"
+ * tracking. Crimes are detected only as the object goes on the stack.
  */
 internal object StackPlacement {
     /**
@@ -50,9 +51,9 @@ internal object StackPlacement {
         newState = newState.pushToStack(abilityId)
             .copy(priorityPassedBy = emptySet())
 
-        // The only ability a face-down permanent can put on the stack is the ward its face-down
-        // mode grants (CR 702.168a disguise / 701.58a cloak), and reporting `ability.sourceName`
-        // for it announced exactly which card had just refused to be targeted.
+        // A face-down permanent can put the ward its face-down mode grants (CR 702.168a disguise /
+        // 701.58a cloak) or an ability it was given on the stack, and reporting
+        // `ability.sourceName` for it would announce which card it is.
         val sourceDisplayName = nameVisibleToAll(state, ability.sourceId, ability.sourceName)
 
         val events = mutableListOf<GameEvent>(
@@ -168,6 +169,7 @@ internal object StackPlacement {
         val copiedSpellComp = sourceSpell.copy(
             casterId = copyController,
             castFromZone = null,
+            originalCasterId = null,
             castOrdinalThisTurn = null,
             // A granted offspring (Zinnia) came from an effect on spells *cast*, not from the
             // copiable values (CR 707.2), so the uncast copy has no offspring to have paid.
@@ -177,6 +179,9 @@ internal object StackPlacement {
             // Counters owed to the original aren't copied either (CR 707.2) — neither a cast
             // trigger's nor Chorus of the Conclave's bought ones: a copy isn't cast (CR 707.10).
             additionalEntryCounters = emptyList(),
+            // "Target spell can't be countered" acted on the original object, not on its copiable
+            // values (CR 707.2): the copy is counterable.
+            grantedCantBeCountered = false,
             // "As you cast this spell" captures (CR 601.2i) describe the cast, and a copy wasn't
             // cast (CR 707.10): the DTK Dragon-bonus ruling — "the copy wasn't cast, so whether you
             // controlled a Dragon won't matter" — so a copy reads them as absent (0). The one

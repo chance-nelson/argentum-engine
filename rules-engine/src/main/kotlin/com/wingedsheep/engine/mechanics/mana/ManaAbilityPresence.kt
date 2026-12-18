@@ -2,6 +2,7 @@ package com.wingedsheep.engine.mechanics.mana
 
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.legalactions.utils.CastPermissionUtils
+import com.wingedsheep.engine.mechanics.durations.GrantDurationGate
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
@@ -41,7 +42,8 @@ object ManaAbilityPresence {
         val card = container.get<CardComponent>() ?: return false
         val onBattlefield = entityId in state.getBattlefield()
         val faceDown = container.has<FaceDownComponent>()
-        val removed = onBattlefield && projected.hasLostManaAbilities(entityId)
+        val removed = if (onBattlefield) projected.hasLostManaAbilities(entityId)
+        else projected.hasLostAbilitiesInGraveyard(entityId)
         val intrinsic = if (onBattlefield) {
             projected.hasType(entityId, "LAND") && projected.getSubtypes(entityId).any { it in basicLandTypes }
         } else {
@@ -68,17 +70,15 @@ object ManaAbilityPresence {
             }
         }
         if (state.grantedActivatedAbilities.any {
-                it.entityId == entityId && it.ability.isManaAbility && it.ability.activateFromZone == Zone.BATTLEFIELD
+                it.entityId == entityId && it.ability.isManaAbility && it.ability.activateFromZone == Zone.BATTLEFIELD &&
+                    !GrantDurationGate.activatedGrantLost(projected, it)
             }) return true
-        if (state.grantedStaticAbilities.any {
-                it.entityId == entityId && isTriggeredManaAbility(it.ability)
-            }) return true
+        if (projected.liveStaticGrantsOn(entityId).any(::isTriggeredManaAbility)) return true
 
         val nested = predicates.duringManaAbilityQuery(entityId)
         val permissions = CastPermissionUtils(registry, nested, nested.conditions)
         return permissions.getStaticGrantedAbilitiesWithGranter(entityId, state, projected).any {
-            it.ability.isManaAbility && it.ability.activateFromZone == Zone.BATTLEFIELD &&
-                !projected.hasLostAllAbilities(it.granterId)
+            it.ability.isManaAbility && it.ability.activateFromZone == Zone.BATTLEFIELD
         } || onBattlefield && permissions.getEmblemGrantedActivatedAbilities(entityId, state, projected).any {
             it.isManaAbility && it.activateFromZone == Zone.BATTLEFIELD
         }

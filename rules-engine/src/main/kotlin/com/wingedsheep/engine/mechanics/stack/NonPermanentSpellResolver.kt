@@ -128,7 +128,8 @@ internal class NonPermanentSpellResolver(
         val splicedRequirementCount = spellComponent.splicedCardNames.sumOf { name ->
             cardRegistry.getCard(name)?.script?.targetRequirements?.size ?: 0
         }
-        val allTargetRequirements = state.getEntity(spellId)?.get<TargetsComponent>()?.targetRequirements ?: emptyList()
+        val recordedTargets = state.getEntity(spellId)?.get<TargetsComponent>()
+        val allTargetRequirements = recordedTargets?.targetRequirements ?: emptyList()
         val splicedSlotCount = SpliceCasts
             .splicedTargetSlotCounts(spellComponent.splicedCardNames, cardRegistry, allTargetRequirements).sum()
         val spliceEntries = buildSpliceEntries(spellComponent, allTargetRequirements, alignedTargets.takeLast(splicedSlotCount))
@@ -150,7 +151,11 @@ internal class NonPermanentSpellResolver(
                 if (splicedSlotCount == 0) targets else mainAlignedTargets.filterNotNull()
             val context = buildSpellEffectContext(
                 state, spellId, spellComponent, resolvedCardDef, mainTargets, mainAlignedTargets, targetRequirements
-            )
+            ).let { ctx ->
+                if (recordedTargets == null) ctx
+                else ctx.copy(pipeline = ctx.pipeline.copy(referenceOnlyTargets = EffectContext.buildReferenceOnlyTargets(
+                    state, targetRequirements, recordedTargets, mainAlignedTargets)))
+            }
 
             val finishing = FinishResolvingSpellContinuation(
                 spellObject = state.objectRef(spellId)!!,
@@ -505,11 +510,13 @@ internal class NonPermanentSpellResolver(
         val selfLibraryPlacement = resolvedScript?.selfLibraryPlacementOnResolve
         val selfToLibrary = selfLibraryPlacement != null
         val selfShuffleIntoLibrary = selfLibraryPlacement == ZonePlacement.Shuffled
-        // Rebound (CR 702.88): a spell cast from hand that has rebound (printed or granted) exiles
-        // on resolution instead of going to the graveyard, and arms a next-upkeep free recast.
+        // Rebound (CR 702.88a): a spell cast from its controller's own hand that has rebound (printed
+        // or granted) exiles on resolution instead of going to the graveyard, and arms a next-upkeep
+        // free recast.
         // Rebound replaces "put it into its owner's graveyard" too, so a spell that exiles itself
         // (plainly, or suspended with time counters) gives it nothing to replace.
         val reboundExile = !cipherExile && !selfExile && spellComponent.castFromZone == Zone.HAND &&
+            newState.getEntity(spellId)?.get<CardComponent>()?.ownerId == spellComponent.casterId &&
             spellHasRebound(newState, spellId, cardDef)
         // Not a plain priority order, because the underlying replacements aren't totally ordered:
         // the rider loses to the printed self-shuffle clause, the self-shuffle clause loses to
@@ -617,7 +624,7 @@ internal class NonPermanentSpellResolver(
                     placedBy = spellComponent.casterId
                 )
             )
-            newState = newState.markSuspended(spellId, EffectContext(sourceId = spellId, controllerId = ownerId))
+            newState = newState.markSuspended(spellId)
         }
 
         // Rebound (CR 702.88a): arm the caster's next-upkeep free recast of the just-exiled card.
@@ -725,7 +732,8 @@ internal class NonPermanentSpellResolver(
         // A card-intrinsic "shuffle it into its owner's library instead" redirect (Nexus of Fate —
         // the Progenitus shape on a non-permanent card) shuffles the resolved card in, as the countered and fizzled paths already
         // do. Skipped when the card's own Omen / self-shuffle clause already shuffled above.
-        if (destinationZone == Zone.LIBRARY && redirect.shuffleIntoLibrary &&
+        if (redirect.libraryPlacementFor(destinationZone) ==
+            com.wingedsheep.engine.handlers.effects.LibraryPlacement.Shuffled &&
             !destination.omenFaceShuffle && !destination.selfShuffleIntoLibrary
         ) {
             newState = SpellZoneMoves.shuffleOwnerLibrary(newState, ownerId)
@@ -1059,11 +1067,7 @@ internal fun resolvingSpellEffect(
             resolvedCardDef?.script?.overloadSpellEffect ?: cardComponent.spellEffect
         else -> cardComponent?.spellEffect
     }
-    val rawSpellEffect = withAwakenAbility(spellComponent, resolvedCardDef, baseSpellEffect)
-    val textReplacement = TextChanges.forSpell(state, spellId)
-    return if (rawSpellEffect != null && textReplacement != null) {
-        rawSpellEffect.applyTextReplacement(textReplacement)
-    } else {
-        rawSpellEffect
-    }
+    val effect = withAwakenAbility(spellComponent, resolvedCardDef, baseSpellEffect) ?: return null
+    val replacement = TextChanges.forSpell(state, spellId) ?: return effect
+    return effect.applyTextReplacement(replacement)
 }

@@ -252,12 +252,14 @@ data class PutOntoBattlefieldAttachedToChosenContinuation(
  * (AttachToChosenHostEffect — Autumn-Tail, Kitsune Sage). The move is re-checked for legality at
  * resume and does nothing if the attachment or host can no longer be attached (CR 701.3b).
  *
- * @property attachmentId The Aura or Equipment being moved
+ * @property attachmentIds The Auras/Equipment being moved — one, or every attachment of the effect's
+ *   `from` collection, all onto the same host. Any that left the battlefield meanwhile are skipped;
+ *   the rest move only if every one of them can still go there (the Glamer Spinners ruling)
  * @property controllerId The player who chose the host
  */
 @Serializable
 data class AttachToChosenHostContinuation(
-    val attachmentId: EntityId,
+    val attachmentIds: List<EntityId>,
     val controllerId: EntityId
 ) : AnswerContinuation
 
@@ -368,6 +370,8 @@ data class ReturnFromLinkedExileContinuation(
  * @property exiledCards Every card exiled by the cascade walk, in exile order
  * @property cascadeCardId The nonland card with mana value strictly less than the
  *   triggering spell's — the one offered for free cast
+ * @property halves Non-null once the controller said yes to a split card with several castable
+ *   halves: the faces now offered, which the pending option answers
  */
 @Serializable
 data class CascadeMayCastContinuation(
@@ -376,6 +380,7 @@ data class CascadeMayCastContinuation(
     val exiledCards: List<EntityId>,
     val cascadeCardId: EntityId,
     val objectReferences: com.wingedsheep.engine.handlers.ObjectReferenceEnvironment = com.wingedsheep.engine.handlers.ObjectReferenceEnvironment(),
+    val halves: List<Int>? = null,
 ) : AnswerContinuation
 
 /**
@@ -435,6 +440,8 @@ data class CascadePutOntoBattlefieldContinuation(
  * @property discoveredCardId The nonland card with mana value ≤ N
  * @property storeDiscoveredAs Pipeline collection to publish [discoveredCardId] to before [thenEffect]
  * @property thenEffect Follow-up effect resolved after the discover completes
+ * @property halves Non-null once the controller said yes to a split card with several castable
+ *   halves: the faces now offered, which the pending option answers
  */
 @Serializable
 data class DiscoverMayCastContinuation(
@@ -450,6 +457,21 @@ data class DiscoverMayCastContinuation(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val programOrigin: ProgramOrigin? = null,
+    val halves: List<Int>? = null,
+) : AnswerContinuation
+
+/**
+ * Resume after the caster says which half of a split card (CR 709.3) an effect's cast makes.
+ * The resumer records the answer as the selected spell face of [effect]'s collection and runs
+ * [effect] again, exactly as if an earlier spell selection had chosen that face.
+ *
+ * @property halves The castable faces offered, aligned with the decision's options
+ */
+@Serializable
+data class CastFromCollectionHalfContinuation(
+    val effect: com.wingedsheep.sdk.scripting.effects.CastFromCollectionWithoutPayingCostEffect,
+    val effectContext: com.wingedsheep.engine.handlers.EffectContext,
+    val halves: List<Int>,
 ) : AnswerContinuation
 
 /**
@@ -553,16 +575,8 @@ data class CastAnyNumberFromCollectionContinuation(
     val effectContext: com.wingedsheep.engine.handlers.EffectContext,
     /** When true, each chosen card is cast paying its normal mana cost rather than for free. */
     val payManaCost: Boolean = false,
-    /**
-     * Remaining cast budget for a "cast up to N of them" loop, or `null` when uncapped. This is
-     * the budget *as offered by this iteration*; the resumer re-enters the loop with one fewer
-     * after a card is actually cast.
-     */
+    /** Offered allowances. The next iteration deducts the single spell's reported cast. */
     val maxCasts: Int? = null,
-    /**
-     * Remaining total-mana-value budget for a "spells with total mana value N or less" loop, or
-     * `null` when uncapped. The resumer re-enters the loop with the cast card's mana value spent.
-     */
     val maxTotalManaValue: Int? = null,
     /** "Play lands and cast spells from among them": a chosen land is played, not cast. */
     val playLands: Boolean = false,

@@ -39,7 +39,6 @@ import com.wingedsheep.engine.state.components.battlefield.ExertedThisTurnCompon
 import com.wingedsheep.engine.state.components.battlefield.DamageUnpreventableThisTurnComponent
 import com.wingedsheep.engine.state.components.combat.PlayerAttackersThisTurnComponent
 import com.wingedsheep.engine.state.components.identity.CardComponent
-import com.wingedsheep.engine.state.components.identity.RoomFaceStatics
 import com.wingedsheep.engine.state.components.identity.CopyOfComponent
 import com.wingedsheep.engine.state.components.identity.PlayWithoutPayingCostComponent
 import com.wingedsheep.engine.state.components.identity.PlayWithAdditionalCostComponent
@@ -47,6 +46,7 @@ import com.wingedsheep.engine.state.components.identity.RevertCopyAtEndOfTurnCom
 import com.wingedsheep.engine.state.components.identity.RevertCopyAtNextEndStepComponent
 import com.wingedsheep.engine.state.components.identity.RevertCopyAtYourNextTurnComponent
 import com.wingedsheep.engine.state.components.identity.TextReplacementComponent
+import com.wingedsheep.engine.state.components.identity.functioningPrintedStatics
 import com.wingedsheep.engine.state.components.player.SkippingCombatPhaseComponent
 import com.wingedsheep.engine.state.components.player.AdditionalPhasesComponent
 import com.wingedsheep.engine.state.components.player.PlayerCountersRemovedThisTurnComponent
@@ -64,6 +64,7 @@ import com.wingedsheep.engine.state.components.player.InAdditionalEndStepCompone
 import com.wingedsheep.engine.state.components.player.CantActivateLoyaltyAbilitiesComponent
 import com.wingedsheep.engine.state.components.player.CantCastSpellsComponent
 import com.wingedsheep.engine.state.components.player.CantSearchLibrariesComponent
+import com.wingedsheep.engine.state.components.player.CantPlayLandsComponent
 import com.wingedsheep.engine.state.components.player.IgnoresStaticEffectsComponent
 import com.wingedsheep.engine.state.components.player.CantCastFromNonHandZonesComponent
 import com.wingedsheep.engine.state.components.player.CantGainLifeComponent
@@ -99,7 +100,7 @@ import com.wingedsheep.engine.state.components.player.CardTypesReturnedToHandFro
 import com.wingedsheep.engine.state.components.player.ScriedOrSurveiledThisTurnComponent
 import com.wingedsheep.engine.state.components.player.SurveiledThisTurnComponent
 import com.wingedsheep.engine.state.components.player.CombatDamageReceivedThisTurnComponent
-import com.wingedsheep.engine.state.components.player.CombatDamageSourcesThisTurnComponent
+import com.wingedsheep.engine.state.components.player.DamageReceivedSourcesThisTurnComponent
 import com.wingedsheep.engine.state.components.player.WasDealtCombatDamageThisTurnComponent
 import com.wingedsheep.engine.state.components.player.ManaPoolComponent
 import com.wingedsheep.engine.state.components.player.ArtifactsDiedThisTurnComponent
@@ -743,6 +744,7 @@ class CleanupPhaseManager(
                 is Duration.DuringAffectedPlayersNextTurn ->
                     floatingEffect.duringTurnOf != null && !floatingEffect.inAffectedPlayersTurn(newState)
                 is Duration.UntilNextEndStep -> true  // Expired on entry to the next end step (performNextEndStepExpiry)
+                is Duration.UntilTurnedFaceDown -> true  // Copy-only: the copy ends in TurnFaceDownExecutor; no floating effect carries it
                 is Duration.Permanent -> true  // Never expires
                 // Event-bounded ("until this card is cast from exile"): never a turn boundary. Only
                 // the activated-ability grant store reads the ending event today (SpellCaster).
@@ -797,6 +799,7 @@ class CleanupPhaseManager(
                 is Duration.WhileControlledByController -> true  // Gated at projection by controller; cleared on leaving play
                 is Duration.WhileAffectedHasCounter -> true  // Gated per-frame by StateProjector (counter present); latched off by EndedDurationExpiryCheck when the counter leaves
                 is Duration.WhileAffectedTapped -> true  // Gated per-frame by StateProjector / activation-legality checks; latched off by EndedDurationExpiryCheck when the permanent untaps
+                is Duration.WhileAffectedEnchanted -> true  // Gated per-frame by StateProjector; latched off by EndedDurationExpiryCheck when its last Aura leaves
                 is Duration.UntilAfterAffectedControllersNextUntap -> true  // Expires after affected entity's controller's untap
                 is Duration.UntilPhase -> true  // Handle in phase transitions
                 is Duration.UntilCondition -> true  // Handle condition checking elsewhere
@@ -954,6 +957,10 @@ class CleanupPhaseManager(
                 if (cantSearch?.removeOn == PlayerEffectRemoval.EndOfTurn) {
                     result = result.without<CantSearchLibrariesComponent>()
                 }
+                val cantPlayLands = result.get<CantPlayLandsComponent>()
+                if (cantPlayLands?.removeOn == PlayerEffectRemoval.EndOfTurn) {
+                    result = result.without<CantPlayLandsComponent>()
+                }
                 val cantCastNonHand = result.get<CantCastFromNonHandZonesComponent>()
                 if (cantCastNonHand?.removeOn == PlayerEffectRemoval.EndOfTurn) {
                     result = result.without<CantCastFromNonHandZonesComponent>()
@@ -1029,6 +1036,12 @@ class CleanupPhaseManager(
                 if (result.has<CreatureDeathsThisTurnComponent>()) {
                     result = result.without<CreatureDeathsThisTurnComponent>()
                 }
+                if (result.has<com.wingedsheep.engine.state.components.player.PermanentsDestroyedThisTurnComponent>()) {
+                    result = result.without<com.wingedsheep.engine.state.components.player.PermanentsDestroyedThisTurnComponent>()
+                }
+                if (result.has<com.wingedsheep.engine.state.components.player.SpellsCounteredThisTurnComponent>()) {
+                    result = result.without<com.wingedsheep.engine.state.components.player.SpellsCounteredThisTurnComponent>()
+                }
                 if (result.has<PermanentLeftBattlefieldThisTurnComponent>()) {
                     result = result.without<PermanentLeftBattlefieldThisTurnComponent>()
                 }
@@ -1058,6 +1071,9 @@ class CleanupPhaseManager(
                 }
                 if (result.has<RedNoncombatDamageDealtThisTurnComponent>()) {
                     result = result.without<RedNoncombatDamageDealtThisTurnComponent>()
+                }
+                if (result.has<com.wingedsheep.engine.state.components.player.ProwlDamageTypesThisTurnComponent>()) {
+                    result = result.without<com.wingedsheep.engine.state.components.player.ProwlDamageTypesThisTurnComponent>()
                 }
                 if (result.has<com.wingedsheep.engine.state.components.player.DamageSourcesThisTurnComponent>()) {
                     result = result.without<com.wingedsheep.engine.state.components.player.DamageSourcesThisTurnComponent>()
@@ -1125,6 +1141,9 @@ class CleanupPhaseManager(
                 if (result.has<PlayerCountersRemovedThisTurnComponent>()) {
                     result = result.without<PlayerCountersRemovedThisTurnComponent>()
                 }
+                if (result.has<com.wingedsheep.engine.state.components.player.LibrariesSearchedThisTurnComponent>()) {
+                    result = result.without<com.wingedsheep.engine.state.components.player.LibrariesSearchedThisTurnComponent>()
+                }
                 if (result.has<PlusOneCountersPutOnYourCreaturesThisTurnComponent>()) {
                     result = result.without<PlusOneCountersPutOnYourCreaturesThisTurnComponent>()
                 }
@@ -1143,8 +1162,8 @@ class CleanupPhaseManager(
                 if (result.has<CombatDamageReceivedThisTurnComponent>()) {
                     result = result.without<CombatDamageReceivedThisTurnComponent>()
                 }
-                if (result.has<CombatDamageSourcesThisTurnComponent>()) {
-                    result = result.without<CombatDamageSourcesThisTurnComponent>()
+                if (result.has<DamageReceivedSourcesThisTurnComponent>()) {
+                    result = result.without<DamageReceivedSourcesThisTurnComponent>()
                 }
                 result
             }
@@ -1280,13 +1299,16 @@ class CleanupPhaseManager(
         newState.activePlayerId?.let { activePlayerId ->
             val attackedThisTurn = state.getEntity(activePlayerId)
                 ?.get<PlayerAttackersThisTurnComponent>()
-                ?.attackerIds
-                .orEmpty()
             newState = newState.updateEntity(activePlayerId) { c ->
-                if (attackedThisTurn.isEmpty()) {
+                if (attackedThisTurn == null || attackedThisTurn.attackerIds.isEmpty()) {
                     c.without<PlayerAttackersLastTurnComponent>()
                 } else {
-                    c.with(PlayerAttackersLastTurnComponent(attackedThisTurn))
+                    c.with(
+                        PlayerAttackersLastTurnComponent(
+                            attackerIds = attackedThisTurn.attackerIds,
+                            attackers = attackedThisTurn.declaredAs.mapNotNullTo(mutableSetOf()) { it.objectRef }
+                        )
+                    )
                 }
             }
         }
@@ -1572,16 +1594,8 @@ class CleanupPhaseManager(
             cardRegistry: CardRegistry,
             entityId: EntityId,
         ): Boolean {
-            val container = state.getEntity(entityId) ?: return false
-            val cardDef = container.get<CardComponent>()
-                ?.let { cardRegistry.getCard(it.cardDefinitionId) }
-            val printed = cardDef != null &&
-                RoomFaceStatics.activeStaticAbilities(container, cardDef)
-                    .any { it is DamagePersistsThroughCleanup }
-            if (printed) return true
-            return state.grantedStaticAbilities.any {
-                it.entityId == entityId && it.ability is DamagePersistsThroughCleanup
-            }
+            return state.functioningPrintedStatics(entityId, cardRegistry).any { it is DamagePersistsThroughCleanup } ||
+                state.projectedState.liveStaticGrantsOn(entityId).any { it is DamagePersistsThroughCleanup }
         }
     }
 }

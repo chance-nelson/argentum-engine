@@ -58,8 +58,10 @@ class CounterTypeTest : DescribeSpec({
             CounterType.CRYSTAL.printed shouldBe "crystal"
             CounterType.MANIFESTATION.printed shouldBe "manifestation"
             CounterType.BLAZE.printed shouldBe "blaze"
+            CounterType.EON.printed shouldBe "eon"
             CounterType.FILIBUSTER.printed shouldBe "filibuster"
             CounterType.EYEBALL.printed shouldBe "eyeball"
+            CounterType.BRIBERY.printed shouldBe "bribery"
             CounterType.DESPAIR.printed shouldBe "despair"
         }
     }
@@ -138,8 +140,9 @@ class CounterTypeTest : DescribeSpec({
             CounterType.PUPA, CounterType.PHYLACTERY, CounterType.PEACE,
             CounterType.PROMOTION, CounterType.PREY, CounterType.UNITY,
             CounterType.VELOCITY, CounterType.FEEDING, CounterType.ISOLATION,
-            CounterType.CRYSTAL, CounterType.MANIFESTATION, CounterType.BLAZE,
-            CounterType.FILIBUSTER, CounterType.EYEBALL, CounterType.AWAKENING)
+            CounterType.CRYSTAL, CounterType.MANIFESTATION, CounterType.BLAZE, CounterType.EON,
+            CounterType.FILIBUSTER, CounterType.EYEBALL, CounterType.AWAKENING,
+            CounterType.BRIBERY)
 
         /** The values of the retired `object Counters` string constants, verbatim. */
         val LEGACY_SPELLINGS: Map<CounterType, String> = mapOf(
@@ -179,7 +182,7 @@ class CounterTypeTest : DescribeSpec({
             CounterType.FELLOWSHIP to "fellowship", CounterType.BORE to "bore", CounterType.POINT to "point",
             CounterType.WISH to "wish", CounterType.REVIVAL to "revival", CounterType.INGENUITY to "ingenuity",
             CounterType.FILM to "film", CounterType.HARNESS to "harness", CounterType.HONE to "hone",
-            CounterType.STORAGE to "storage", CounterType.HUNGER to "hunger", CounterType.PETRIFICATION to "petrification", CounterType.PRESSURE to "pressure", CounterType.SLIME to "slime", CounterType.OIL to "oil",
+            CounterType.STORAGE to "storage", CounterType.HUNGER to "hunger", CounterType.PETRIFICATION to "petrification", CounterType.PRESSURE to "pressure", CounterType.TOWER to "tower", CounterType.SLIME to "slime", CounterType.OIL to "oil",
             CounterType.JAVELIN to "javelin", CounterType.CREDIT to "credit", CounterType.CUBE to "cube",
             CounterType.TIDE to "tide", CounterType.SKEWER to "skewer", CounterType.ENERGY to "energy",
             CounterType.ICE to "ice", CounterType.PLAN to "plan", CounterType.INVASION to "invasion",

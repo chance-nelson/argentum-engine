@@ -269,6 +269,67 @@
     ]
 }
 
+// Akoum Battlesinger
+{
+    "name": "Akoum Battlesinger",
+    "manaCost": "{1}{R}",
+    "typeLine": "Creature — Human Berserker Ally",
+    "oracleText": "Haste\nWhenever this creature or another Ally you control enters, you may have Ally creatures you control get +1/+0 until end of turn.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 1
+    },
+    "keywords": [
+        "HASTE"
+    ],
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Akoum Battlesinger:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "filter": "permanent Ally ctrl:you",
+                    "to": "Battlefield"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "Gated",
+                    "gate": "Gate.MayDecide",
+                    "then": {
+                        "type": "ForEach",
+                        "space": {
+                            "type": "IterationSpace.Group",
+                            "filter": {
+                                "baseFilter": "creature Ally ctrl:you"
+                            }
+                        },
+                        "body": {
+                            "type": "ModifyStats",
+                            "powerModifier": {
+                                "type": "Fixed",
+                                "amount": 1
+                            },
+                            "toughnessModifier": {
+                                "type": "Fixed",
+                                "amount": 0
+                            },
+                            "target": "IterationEntity"
+                        }
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "71",
+        "artist": "Adi Granov",
+        "imageUri": "https://cards.scryfall.io/normal/front/0/3/031950b6-110f-4e20-b31b-afe5ffdd6086.jpg?1783942052"
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
 // Amulet of Vigor
 {
     "name": "Amulet of Vigor",
@@ -667,6 +728,132 @@
     },
     "colorIdentityOverride": [
         "WHITE"
+    ]
+}
+
+// Bazaar Trader
+{
+    "name": "Bazaar Trader",
+    "manaCost": "{1}{R}",
+    "typeLine": "Creature — Goblin",
+    "oracleText": "{T}: Target player gains control of target artifact, creature, or land you control.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 1
+    },
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Bazaar Trader:1",
+                "cost": "CostTap",
+                "effect": {
+                    "type": "GiveControlToTargetPlayer",
+                    "permanent": {
+                        "type": "BoundVariable",
+                        "name": "t1"
+                    },
+                    "newController": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    }
+                },
+                "targetRequirements": [
+                    {
+                        "type": "TargetPlayer",
+                        "id": "t0"
+                    },
+                    {
+                        "type": "TargetObject",
+                        "filter": {
+                            "baseFilter": "artifact|creature|land ctrl:you"
+                        },
+                        "id": "t1"
+                    }
+                ],
+                "descriptionOverride": "Target player gains control of target artifact, creature, or land you control."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "72",
+        "rarity": "RARE",
+        "artist": "Matt Cavotta",
+        "imageUri": "https://cards.scryfall.io/normal/front/9/2/9235ef13-a363-4cab-b69d-39093a621a5c.jpg?1783942051",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "This effect has no duration. The targeted player retains control of the targeted permanent until the game ends, the permanent leaves the battlefield, or an effect causes someone else to gain control of it."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "If either the targeted player or the targeted permanent is an illegal target by the time the ability resolves, the ability does nothing. The player won't gain control of the permanent."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "You may target yourself with Bazaar Trader's ability. Normally, this won't have any visible effect. However, the ability would override an effect with a limited duration that gave you control of a permanent. For example, if you temporarily gained control of a creature with Act of Treason, targeting yourself and that creature with Bazaar Trader's ability would then cause you to gain control of the creature indefinitely."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
+// Bestial Menace
+{
+    "name": "Bestial Menace",
+    "manaCost": "{3}{G}{G}",
+    "typeLine": "Sorcery",
+    "oracleText": "Create a 1/1 green Snake creature token, a 2/2 green Wolf creature token, and a 3/3 green Elephant creature token.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "CreateToken",
+                    "power": 1,
+                    "toughness": 1,
+                    "colors": [
+                        "GREEN"
+                    ],
+                    "creatureTypes": [
+                        "Snake"
+                    ]
+                },
+                {
+                    "type": "CreateToken",
+                    "power": 2,
+                    "toughness": 2,
+                    "colors": [
+                        "GREEN"
+                    ],
+                    "creatureTypes": [
+                        "Wolf"
+                    ]
+                },
+                {
+                    "type": "CreateToken",
+                    "power": 3,
+                    "toughness": 3,
+                    "colors": [
+                        "GREEN"
+                    ],
+                    "creatureTypes": [
+                        "Elephant"
+                    ]
+                }
+            ]
+        }
+    },
+    "metadata": {
+        "collectorNumber": "97",
+        "rarity": "UNCOMMON",
+        "artist": "Andrew Robinson",
+        "flavorText": "\"My battle cry reaches ears far keener than yours.\"\n—Saidah, Joraga hunter",
+        "imageUri": "https://cards.scryfall.io/normal/front/4/3/434b99c2-26f5-4d45-8453-77d9dedb7892.jpg?1783942046"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
     ]
 }
 
@@ -1102,6 +1289,79 @@
     ]
 }
 
+// Canopy Cover
+{
+    "name": "Canopy Cover",
+    "manaCost": "{1}{G}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant creature\nEnchanted creature can't be blocked except by creatures with flying or reach.\nEnchanted creature can't be the target of spells or abilities your opponents control.",
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "CantBeBlockedExceptBy",
+                "blockerFilter": {
+                    "cardPredicates": [
+                        "IsCreature",
+                        {
+                            "type": "Or",
+                            "predicates": [
+                                {
+                                    "type": "HasKeyword",
+                                    "keyword": "FLYING"
+                                },
+                                {
+                                    "type": "HasKeyword",
+                                    "keyword": "REACH"
+                                }
+                            ]
+                        }
+                    ]
+                },
+                "filter": {
+                    "baseFilter": "permanent",
+                    "scope": "AttachedTo"
+                }
+            },
+            {
+                "type": "CardsInZonesCantBeTargeted",
+                "zones": [
+                    "Battlefield"
+                ],
+                "filter": {
+                    "cardPredicates": [
+                        "IsCreature"
+                    ],
+                    "statePredicates": [
+                        "IsAttachedToBySource"
+                    ]
+                },
+                "sourceController": "EachOpponent"
+            }
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "creature"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "98",
+        "rarity": "UNCOMMON",
+        "artist": "Igor Kieryluk",
+        "imageUri": "https://cards.scryfall.io/normal/front/4/f/4fcc34db-60be-4017-adfa-6bdfacec793f.jpg?1783942046",
+        "rulings": [
+            {
+                "date": "2013-04-15",
+                "text": "This is not the same as hexproof. If, for example, you target one of your opponent’s creatures, your opponents won’t be able to target their own creature with spells or abilities."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Caustic Crawler
 {
     "name": "Caustic Crawler",
@@ -1160,6 +1420,189 @@
     },
     "colorIdentityOverride": [
         "BLACK"
+    ]
+}
+
+// Celestial Colonnade
+{
+    "name": "Celestial Colonnade",
+    "manaCost": "",
+    "typeLine": "Land",
+    "oracleText": "This land enters tapped.\n{T}: Add {W} or {U}.\n{3}{W}{U}: Until end of turn, this land becomes a 4/4 white and blue Elemental creature with flying and vigilance. It's still a land.",
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Celestial Colonnade:1",
+                "cost": "CostTap",
+                "effect": {
+                    "type": "AddMana",
+                    "color": "WHITE"
+                },
+                "timing": "ManaAbility",
+                "isManaAbility": true
+            },
+            {
+                "id": "Celestial Colonnade:2",
+                "cost": "CostTap",
+                "effect": {
+                    "type": "AddMana",
+                    "color": "BLUE"
+                },
+                "timing": "ManaAbility",
+                "isManaAbility": true
+            },
+            {
+                "id": "Celestial Colonnade:3",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomMana",
+                        "cost": "{3}{W}{U}"
+                    }
+                },
+                "effect": {
+                    "type": "BecomeCreature",
+                    "power": {
+                        "type": "Fixed",
+                        "amount": 4
+                    },
+                    "toughness": {
+                        "type": "Fixed",
+                        "amount": 4
+                    },
+                    "keywords": [
+                        "FLYING",
+                        "VIGILANCE"
+                    ],
+                    "creatureTypes": [
+                        "Elemental"
+                    ],
+                    "colors": [
+                        "WHITE",
+                        "BLUE"
+                    ]
+                },
+                "descriptionOverride": "{3}{W}{U}: Until end of turn, this land becomes a 4/4 white and blue Elemental creature with flying and vigilance. It's still a land."
+            }
+        ],
+        "replacementEffects": [
+            "EntersTapped"
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "133",
+        "rarity": "RARE",
+        "artist": "Eric Deschamps",
+        "imageUri": "https://cards.scryfall.io/normal/front/f/6/f6929259-2903-4f6f-9b06-42048fd55c6a.jpg?1783942037",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "A land that becomes a creature may be affected by \"summoning sickness.\" You can't attack with it or use any of its {T} abilities (including its mana abilities) unless it began your most recent turn on the battlefield under your control. Note that summoning sickness cares about when that permanent came under your control, not when it became a creature."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "When a land becomes a creature, that doesn't count as having a creature enter. The permanent was already on the battlefield; it only changed its types. Abilities that trigger whenever a creature enters won't trigger."
+            },
+            {
+                "date": "2018-12-07",
+                "text": "Once Celestial Colonnade has attacked, tapping it for mana won't remove it from combat."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "WHITE",
+        "BLUE"
+    ]
+}
+
+// Chain Reaction
+{
+    "name": "Chain Reaction",
+    "manaCost": "{2}{R}{R}",
+    "typeLine": "Sorcery",
+    "oracleText": "Chain Reaction deals X damage to each creature, where X is the number of creatures on the battlefield.",
+    "script": {
+        "spellEffect": {
+            "type": "ForEach",
+            "space": {
+                "type": "IterationSpace.Group",
+                "filter": {
+                    "baseFilter": "creature"
+                }
+            },
+            "body": {
+                "type": "DealDamage",
+                "amount": {
+                    "type": "AggregateBattlefield",
+                    "player": "Each",
+                    "filter": "creature"
+                },
+                "target": "IterationEntity"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "74",
+        "rarity": "RARE",
+        "artist": "Trevor Claxton",
+        "flavorText": "\"We train for the improbable, like lightning striking the same place twice, or striking everywhere at once.\"\n—Nundari, Sea Gate militia captain",
+        "imageUri": "https://cards.scryfall.io/normal/front/6/1/614b9df9-c959-4bdb-91c0-75ae60b724e4.jpg?1783942051",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "The value of X is determined as Chain Reaction resolves."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
+// Claws of Valakut
+{
+    "name": "Claws of Valakut",
+    "manaCost": "{1}{R}{R}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant creature\nEnchanted creature gets +1/+0 for each Mountain you control and has first strike.",
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "GrantDynamicStats",
+                "filter": {
+                    "baseFilter": "permanent",
+                    "scope": "AttachedTo"
+                },
+                "powerBonus": {
+                    "type": "AggregateBattlefield",
+                    "player": "You",
+                    "filter": "land Mountain"
+                },
+                "toughnessBonus": {
+                    "type": "Fixed",
+                    "amount": 0
+                }
+            },
+            {
+                "type": "GrantKeyword",
+                "keyword": "FIRST_STRIKE"
+            }
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "creature"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "75",
+        "artist": "Igor Kieryluk",
+        "flavorText": "\"Swords may sunder. Shields may fail. My will is stronger than steel, and my flesh and bone far more deadly.\"",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/8/c85fb3ef-be24-4ea4-9f0e-0bb73f8baf90.jpg?1783942052"
+    },
+    "colorIdentityOverride": [
+        "RED"
     ]
 }
 
@@ -1312,6 +1755,68 @@
     ]
 }
 
+// Cosi's Ravager
+{
+    "name": "Cosi's Ravager",
+    "manaCost": "{3}{R}",
+    "typeLine": "Creature — Elemental",
+    "oracleText": "Landfall — Whenever a land you control enters, you may have this creature deal 1 damage to target player or planeswalker.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Cosi's Ravager:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "filter": "land ctrl:you",
+                    "to": "Battlefield"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "Gated",
+                    "gate": "Gate.MayDecide",
+                    "then": {
+                        "type": "DealDamage",
+                        "amount": {
+                            "type": "Fixed",
+                            "amount": 1
+                        },
+                        "target": {
+                            "type": "BoundVariable",
+                            "name": "t0"
+                        }
+                    }
+                },
+                "targetRequirement": {
+                    "type": "TargetPlayerOrPlaneswalker",
+                    "id": "t0"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "77",
+        "artist": "Zoltan Boros & Gabor Szikszai",
+        "imageUri": "https://cards.scryfall.io/normal/front/7/3/7335e73e-f6ac-46b7-9029-ef389a9ebe9f.jpg?1783942051",
+        "rulings": [
+            {
+                "date": "2024-11-08",
+                "text": "A landfall ability triggers whenever a land you control enters for any reason. It triggers whenever you play a land, as well as whenever a spell or ability puts a land onto the battlefield under your control."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "A landfall ability doesn't trigger if a permanent already on the battlefield becomes a land."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
 // Creeping Tar Pit
 {
     "name": "Creeping Tar Pit",
@@ -1403,6 +1908,81 @@
     "colorIdentityOverride": [
         "BLUE",
         "BLACK"
+    ]
+}
+
+// Crusher Zendikon
+{
+    "name": "Crusher Zendikon",
+    "manaCost": "{2}{R}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant land\nEnchanted land is a 4/2 red Beast creature with trample. It's still a land.\nWhen enchanted land dies, return that card to its owner's hand.",
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Crusher Zendikon:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "from": "Battlefield",
+                    "to": "Graveyard"
+                },
+                "binding": "ATTACHED",
+                "effect": {
+                    "type": "MoveToZone",
+                    "target": "TriggeringEntity",
+                    "destination": "Hand"
+                }
+            }
+        ],
+        "staticAbilities": [
+            {
+                "type": "AnimateLandGroup",
+                "filter": {
+                    "baseFilter": "land",
+                    "scope": "AttachedTo"
+                },
+                "power": 4,
+                "toughness": 2,
+                "creatureSubtypes": [
+                    "Beast"
+                ],
+                "colors": [
+                    "RED"
+                ]
+            },
+            {
+                "type": "GrantKeyword",
+                "keyword": "TRAMPLE",
+                "filter": {
+                    "baseFilter": "land",
+                    "scope": "AttachedTo"
+                }
+            }
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "land"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "78",
+        "artist": "Ryan Pancoast",
+        "imageUri": "https://cards.scryfall.io/normal/front/f/b/fbf140fa-a901-41a5-a10f-f97ccef72fcc.jpg?1783942051",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "If a Zendikon and the land it's enchanting are destroyed at the same time (due to Akroma's Vengeance, for example), the Zendikon's last ability will still trigger."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "If a Zendikon's last ability triggers, but the land card it refers to leaves the graveyard before it resolves, it will resolve but do nothing."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "RED"
     ]
 }
 
@@ -1574,7 +2154,10 @@
                             "type": "Fixed",
                             "amount": 0
                         },
-                        "right": "YourLifeTotal"
+                        "right": {
+                            "type": "LifeTotal",
+                            "player": "You"
+                        }
                     },
                     "multiplier": -1
                 },
@@ -1586,7 +2169,10 @@
                             "type": "Fixed",
                             "amount": 0
                         },
-                        "right": "YourLifeTotal"
+                        "right": {
+                            "type": "LifeTotal",
+                            "player": "You"
+                        }
                     },
                     "multiplier": -1
                 }
@@ -1620,6 +2206,80 @@
     },
     "colorIdentityOverride": [
         "BLACK"
+    ]
+}
+
+// Deathforge Shaman
+{
+    "name": "Deathforge Shaman",
+    "manaCost": "{4}{R}",
+    "typeLine": "Creature — Ogre Shaman",
+    "oracleText": "Multikicker {R} (You may pay an additional {R} any number of times as you cast this spell.)\nWhen this creature enters, it deals damage to target player or planeswalker equal to twice the number of times it was kicked.",
+    "creatureStats": {
+        "power": 4,
+        "toughness": 3
+    },
+    "keywordAbilities": [
+        {
+            "type": "Kicker",
+            "manaCost": "{R}",
+            "multi": true,
+            "displayPrefix": "Multikicker"
+        }
+    ],
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Deathforge Shaman:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "to": "Battlefield"
+                },
+                "effect": {
+                    "type": "DealDamage",
+                    "amount": {
+                        "type": "Multiply",
+                        "amount": {
+                            "type": "CastChoice",
+                            "slot": "KICKED"
+                        },
+                        "multiplier": 2
+                    },
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    }
+                },
+                "targetRequirement": {
+                    "type": "TargetPlayerOrPlaneswalker",
+                    "id": "t0"
+                },
+                "descriptionOverride": "When this creature enters, it deals damage to target player or planeswalker equal to twice the number of times it was kicked."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "80",
+        "rarity": "UNCOMMON",
+        "artist": "Dave Kendall",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/b/cbd079fe-83fc-4a9d-8185-dfe620b9d1e0.jpg?1783942051",
+        "rulings": [
+            {
+                "date": "2024-11-08",
+                "text": "If you put a permanent with a kicker ability onto the battlefield without casting it, you can't kick it."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "If you copy a kicked spell on the stack, the copy is also kicked. If the copied spell is a permanent spell, the token the copy of that spell becomes when it enters is also kicked."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "If a card or token enters as a copy of a permanent, the new permanent isn't kicked, even if the original was."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "RED"
     ]
 }
 
@@ -1895,6 +2555,58 @@
     "colorIdentityOverride": []
 }
 
+// Explore
+{
+    "name": "Explore",
+    "manaCost": "{1}{G}",
+    "typeLine": "Sorcery",
+    "oracleText": "You may play an additional land this turn.\nDraw a card.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "PlayAdditionalLands",
+                    "count": {
+                        "type": "Fixed",
+                        "amount": 1
+                    }
+                },
+                {
+                    "type": "DrawCards",
+                    "count": {
+                        "type": "Fixed",
+                        "amount": 1
+                    }
+                }
+            ]
+        }
+    },
+    "metadata": {
+        "collectorNumber": "99",
+        "artist": "John Avon",
+        "flavorText": "An explorer's reward is a view of tomorrow's possibilities.",
+        "imageUri": "https://cards.scryfall.io/normal/front/d/8/d8f81e8a-e309-4bac-81de-326756cd8901.jpg?1783942046",
+        "rulings": [
+            {
+                "date": "2017-03-14",
+                "text": "The effects of multiple Explores in the same turn are cumulative. They're also cumulative with other effects that let you play additional lands."
+            },
+            {
+                "date": "2017-03-14",
+                "text": "Explore's effect allows you to play an additional land during your main phase. Doing so follows the normal timing rules for playing lands. You don't get to play a land as Explore resolves; Explore fully resolves first and you draw a card."
+            },
+            {
+                "date": "2017-03-14",
+                "text": "If you somehow manage to cast Explore when it's not your turn, you'll draw a card when it resolves, but you won't be able to play a land that turn."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Eye of Ugin
 {
     "name": "Eye of Ugin",
@@ -2011,6 +2723,95 @@
     "colorIdentityOverride": []
 }
 
+// Feral Contest
+{
+    "name": "Feral Contest",
+    "manaCost": "{3}{G}",
+    "typeLine": "Sorcery",
+    "oracleText": "Put a +1/+1 counter on target creature you control. Another target creature blocks it this turn if able.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "AddCounters",
+                    "counterType": "PLUS_ONE_PLUS_ONE",
+                    "count": 1,
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    }
+                },
+                {
+                    "type": "ForceBlock",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t1"
+                    },
+                    "attacker": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    }
+                }
+            ]
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": "creature ctrl:you"
+                },
+                "id": "t0"
+            },
+            {
+                "type": "TargetOther",
+                "baseRequirement": {
+                    "type": "TargetObject",
+                    "filter": {
+                        "baseFilter": "creature"
+                    }
+                },
+                "id": "t1"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "100",
+        "artist": "Daarken",
+        "flavorText": "The instinct for survival makes enemies of all.",
+        "imageUri": "https://cards.scryfall.io/normal/front/2/1/215115fa-50a6-42c0-b3c6-8d18e7f65174.jpg?1783942045",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "You must choose two targets as you cast Feral Contest: a creature you control and any other creature. If you can’t (because there’s only one creature on the battlefield, perhaps), then you can’t cast the spell. Note that the second target may also be a creature you control."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "If just the first targeted creature is an illegal target by the time Feral Contest resolves, it won’t get a +1/+1 counter. However, the second targeted creature is still affected by the blocking restriction the spell imposes, so it’ll have to block the first targeted creature that turn if able."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "If just the second targeted creature is an illegal target by the time Feral Contest resolves, the first targeted creature will get a +1/+1 counter, but the second targeted creature won’t have to block it that turn."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "Casting Feral Contest doesn’t force you to attack with the first targeted creature that turn. If that creature doesn’t attack, the second targeted creature is free to block whichever creature its controller chooses, or block no creatures at all."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "If you attack with the first targeted creature but the second targeted creature isn’t able to block it (for example, because the first targeted creature has flying and the second one doesn’t), the requirement to block does nothing. The second targeted creature is free to block whichever creature its controller chooses, or block no creatures at all."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "Tapped creatures, creatures that can’t block as the result of an effect, creatures with unpaid costs to block (such as those from War Cadence), and creatures that aren’t controlled by the defending player are exempt from effects that would require them to block. Such creatures can be targeted by Feral Contest, but the requirement to block does nothing."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Fledgling Griffin
 {
     "name": "Fledgling Griffin",
@@ -2047,6 +2848,59 @@
     },
     "colorIdentityOverride": [
         "WHITE"
+    ]
+}
+
+// Gnarlid Pack
+{
+    "name": "Gnarlid Pack",
+    "manaCost": "{1}{G}",
+    "typeLine": "Creature — Beast",
+    "oracleText": "Multikicker {1}{G} (You may pay an additional {1}{G} any number of times as you cast this spell.)\nThis creature enters with a +1/+1 counter on it for each time it was kicked.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "keywordAbilities": [
+        {
+            "type": "Kicker",
+            "manaCost": "{1}{G}",
+            "multi": true,
+            "displayPrefix": "Multikicker"
+        }
+    ],
+    "script": {
+        "replacementEffects": [
+            {
+                "type": "EntersWithDynamicCounters",
+                "count": {
+                    "type": "CastChoice",
+                    "slot": "KICKED"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "101",
+        "artist": "Johann Bodin",
+        "imageUri": "https://cards.scryfall.io/normal/front/6/8/68716387-c5ec-4967-be5f-723783722c64.jpg?1783942046",
+        "rulings": [
+            {
+                "date": "2024-11-08",
+                "text": "If you put a permanent with a kicker ability onto the battlefield without casting it, you can't kick it."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "If you copy a kicked spell on the stack, the copy is also kicked. If the copied spell is a permanent spell, the token the copy of that spell becomes when it enters is also kicked."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "If a card or token enters as a copy of a permanent, the new permanent isn't kicked, even if the original was."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN"
     ]
 }
 
@@ -3109,6 +3963,89 @@
     ]
 }
 
+// Joraga Warcaller
+{
+    "name": "Joraga Warcaller",
+    "manaCost": "{G}",
+    "typeLine": "Creature — Elf Warrior",
+    "oracleText": "Multikicker {1}{G} (You may pay an additional {1}{G} any number of times as you cast this spell.)\nThis creature enters with a +1/+1 counter on it for each time it was kicked.\nOther Elf creatures you control get +1/+1 for each +1/+1 counter on this creature.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 1
+    },
+    "keywordAbilities": [
+        {
+            "type": "Kicker",
+            "manaCost": "{1}{G}",
+            "multi": true,
+            "displayPrefix": "Multikicker"
+        }
+    ],
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "GrantDynamicStats",
+                "filter": {
+                    "baseFilter": "creature Elf ctrl:you",
+                    "excludeSelf": true
+                },
+                "powerBonus": {
+                    "type": "EntityProperty",
+                    "entity": "Self",
+                    "numericProperty": {
+                        "type": "CounterCount",
+                        "counterType": "PLUS_ONE_PLUS_ONE"
+                    }
+                },
+                "toughnessBonus": {
+                    "type": "EntityProperty",
+                    "entity": "Self",
+                    "numericProperty": {
+                        "type": "CounterCount",
+                        "counterType": "PLUS_ONE_PLUS_ONE"
+                    }
+                }
+            }
+        ],
+        "replacementEffects": [
+            {
+                "type": "EntersWithDynamicCounters",
+                "count": {
+                    "type": "CastChoice",
+                    "slot": "KICKED"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "106",
+        "rarity": "RARE",
+        "artist": "Steven Belledin",
+        "imageUri": "https://cards.scryfall.io/normal/front/6/5/650200df-4408-4d2c-97b0-ef4cd744196c.jpg?1783942043",
+        "rulings": [
+            {
+                "date": "2024-11-08",
+                "text": "If you put a permanent with a kicker ability onto the battlefield without casting it, you can't kick it."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "If you copy a kicked spell on the stack, the copy is also kicked. If the copied spell is a permanent spell, the token the copy of that spell becomes when it enters is also kicked."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "If a card or token enters as a copy of a permanent, the new permanent isn't kicked, even if the original was."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "The last ability counts the total number of +1/+1 counters on Joraga Warcaller, not just the ones placed on it as a result of its \"enters\" ability."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Jwari Shapeshifter
 {
     "name": "Jwari Shapeshifter",
@@ -3217,6 +4154,84 @@
     },
     "colorIdentityOverride": [
         "BLACK"
+    ]
+}
+
+// Kazuul, Tyrant of the Cliffs
+{
+    "name": "Kazuul, Tyrant of the Cliffs",
+    "manaCost": "{3}{R}{R}",
+    "typeLine": "Legendary Creature — Ogre Warrior",
+    "oracleText": "Whenever a creature an opponent controls attacks, if you're the defending player, create a 3/3 red Ogre creature token unless that creature's controller pays {3}.",
+    "creatureStats": {
+        "power": 5,
+        "toughness": 4
+    },
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Kazuul, Tyrant of the Cliffs:1",
+                "trigger": {
+                    "type": "AttackEvent",
+                    "filter": "creature ctrl:opponent"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "PayOrSuffer",
+                    "cost": {
+                        "type": "PayAtom",
+                        "atom": {
+                            "type": "AtomMana",
+                            "cost": "{3}"
+                        }
+                    },
+                    "suffer": {
+                        "type": "CreateToken",
+                        "power": 3,
+                        "toughness": 3,
+                        "colors": [
+                            "RED"
+                        ],
+                        "creatureTypes": [
+                            "Ogre"
+                        ],
+                        "imageUri": "https://cards.scryfall.io/normal/front/a/9/a99c10f3-9f11-42f1-9007-c0320a1929e0.jpg?1783942069"
+                    },
+                    "player": "ControllerOfTriggeringEntity",
+                    "consequenceDescription": "let Kazuul's controller create a 3/3 red Ogre creature token"
+                },
+                "interveningIf": {
+                    "type": "PlayerIs",
+                    "subject": "You",
+                    "player": "DefendingPlayer"
+                },
+                "descriptionOverride": "Whenever a creature an opponent controls attacks, if you're the defending player, create a 3/3 red Ogre creature token unless that creature's controller pays {3}."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "84",
+        "rarity": "RARE",
+        "artist": "Paul Bonner",
+        "flavorText": "Warning to those who scale the cliffs without paying tribute: It's a long way down.",
+        "imageUri": "https://cards.scryfall.io/normal/front/0/9/09154170-70f5-45ca-8903-027ad04bc98b.jpg?1783942049",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "If you're the defending player, Kazuul's ability triggers once for each creature that attacks, not just once per combat. The attacking player chooses whether to pay {3} or let you have an Ogre token each time one of those abilities resolves."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "In a multiplayer game, the ability checks whether you're the defending player for each individual attacking creature. For example, if one creature attacks you and two creatures attack another player, Kazuul's ability triggers just once."
+            },
+            {
+                "date": "2023-07-28",
+                "text": "You're the defending player if a creature is attacking you, a planeswalker you control, or a battle you protect."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "RED"
     ]
 }
 
@@ -3457,6 +4472,119 @@
     },
     "colorIdentityOverride": [
         "WHITE"
+    ]
+}
+
+// Lavaclaw Reaches
+{
+    "name": "Lavaclaw Reaches",
+    "manaCost": "",
+    "typeLine": "Land",
+    "oracleText": "This land enters tapped.\n{T}: Add {B} or {R}.\n{1}{B}{R}: Until end of turn, this land becomes a 2/2 black and red Elemental creature with \"{X}: This creature gets +X/+0 until end of turn.\" It's still a land.",
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Lavaclaw Reaches:1",
+                "cost": "CostTap",
+                "effect": {
+                    "type": "AddMana",
+                    "color": "BLACK"
+                },
+                "timing": "ManaAbility",
+                "isManaAbility": true
+            },
+            {
+                "id": "Lavaclaw Reaches:2",
+                "cost": "CostTap",
+                "effect": {
+                    "type": "AddMana",
+                    "color": "RED"
+                },
+                "timing": "ManaAbility",
+                "isManaAbility": true
+            },
+            {
+                "id": "Lavaclaw Reaches:4",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomMana",
+                        "cost": "{1}{B}{R}"
+                    }
+                },
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "BecomeCreature",
+                            "power": {
+                                "type": "Fixed",
+                                "amount": 2
+                            },
+                            "toughness": {
+                                "type": "Fixed",
+                                "amount": 2
+                            },
+                            "creatureTypes": [
+                                "Elemental"
+                            ],
+                            "colors": [
+                                "BLACK",
+                                "RED"
+                            ]
+                        },
+                        {
+                            "type": "GrantActivatedAbility",
+                            "ability": {
+                                "id": "Lavaclaw Reaches:3",
+                                "cost": {
+                                    "type": "CostAtomWrapper",
+                                    "atom": {
+                                        "type": "AtomMana",
+                                        "cost": "{X}"
+                                    }
+                                },
+                                "effect": {
+                                    "type": "ModifyStats",
+                                    "powerModifier": "XValue",
+                                    "toughnessModifier": {
+                                        "type": "Fixed",
+                                        "amount": 0
+                                    },
+                                    "target": "Self"
+                                },
+                                "descriptionOverride": "{X}: This creature gets +X/+0 until end of turn."
+                            },
+                            "target": "Self"
+                        }
+                    ]
+                },
+                "descriptionOverride": "{1}{B}{R}: Until end of turn, this land becomes a 2/2 black and red Elemental creature with \"{X}: This creature gets +X/+0 until end of turn.\" It's still a land."
+            }
+        ],
+        "replacementEffects": [
+            "EntersTapped"
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "139",
+        "rarity": "RARE",
+        "artist": "Véronique Meignaud",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/7/c7066095-f05a-4f2e-ab9c-47c498608ccb.jpg?1783942036",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "A land that becomes a creature may be affected by \"summoning sickness.\" You can't attack with it or use any of its {T} abilities (including its mana abilities) unless it began your most recent turn on the battlefield under your control. Note that summoning sickness cares about when that permanent came under your control, not when it became a creature."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "When a land becomes a creature, that doesn't count as having a creature enter. The permanent was already on the battlefield; it only changed its types. Abilities that trigger whenever a creature enters won't trigger."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "BLACK",
+        "RED"
     ]
 }
 
@@ -3817,6 +4945,104 @@
     ]
 }
 
+// Mordant Dragon
+{
+    "name": "Mordant Dragon",
+    "manaCost": "{3}{R}{R}{R}",
+    "typeLine": "Creature — Dragon",
+    "oracleText": "Flying\n{1}{R}: This creature gets +1/+0 until end of turn.\nWhenever this creature deals combat damage to a player, you may have it deal that much damage to target creature that player controls.",
+    "creatureStats": {
+        "power": 5,
+        "toughness": 5
+    },
+    "keywords": [
+        "FLYING"
+    ],
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Mordant Dragon:2",
+                "trigger": {
+                    "type": "DealsDamageEvent",
+                    "damageType": "DamageCombat",
+                    "recipient": {
+                        "type": "RecipientPlayer",
+                        "player": "Any"
+                    }
+                },
+                "effect": {
+                    "type": "Gated",
+                    "gate": "Gate.MayDecide",
+                    "then": {
+                        "type": "DealDamage",
+                        "amount": {
+                            "type": "ContextProperty",
+                            "key": "TRIGGER_DAMAGE_AMOUNT"
+                        },
+                        "target": {
+                            "type": "BoundVariable",
+                            "name": "t0"
+                        },
+                        "damageSource": "Self"
+                    }
+                },
+                "targetRequirement": {
+                    "type": "TargetObject",
+                    "filter": {
+                        "baseFilter": {
+                            "cardPredicates": [
+                                "IsCreature"
+                            ],
+                            "controllerPredicate": {
+                                "type": "ControlledByReferencedPlayer",
+                                "target": {
+                                    "type": "PlayerRef",
+                                    "player": "TriggeringPlayer"
+                                }
+                            }
+                        }
+                    },
+                    "id": "t0"
+                }
+            }
+        ],
+        "activatedAbilities": [
+            {
+                "id": "Mordant Dragon:1",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomMana",
+                        "cost": "{1}{R}"
+                    }
+                },
+                "effect": {
+                    "type": "ModifyStats",
+                    "powerModifier": {
+                        "type": "Fixed",
+                        "amount": 1
+                    },
+                    "toughnessModifier": {
+                        "type": "Fixed",
+                        "amount": 0
+                    },
+                    "target": "Self"
+                },
+                "descriptionOverride": "This creature gets +1/+0 until end of turn."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "85",
+        "rarity": "RARE",
+        "artist": "Scott Chou",
+        "imageUri": "https://cards.scryfall.io/normal/front/c/8/c8b32069-a707-4a4b-8379-c097d829bb90.jpg?1783942049"
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
 // Mysteries of the Deep
 {
     "name": "Mysteries of the Deep",
@@ -4043,6 +5269,85 @@
     ]
 }
 
+// Novablast Wurm
+{
+    "name": "Novablast Wurm",
+    "manaCost": "{3}{G}{G}{W}{W}",
+    "typeLine": "Creature — Wurm",
+    "oracleText": "Whenever this creature attacks, destroy all other creatures.",
+    "creatureStats": {
+        "power": 7,
+        "toughness": 7
+    },
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Novablast Wurm:1",
+                "trigger": "AttackEvent",
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "GatherCards",
+                            "source": {
+                                "type": "BattlefieldMatching",
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsCreature"
+                                        ],
+                                        "statePredicates": [
+                                            {
+                                                "type": "StateNot",
+                                                "predicate": "IsSource"
+                                            }
+                                        ]
+                                    }
+                                }
+                            },
+                            "storeAs": "destroyAll_gathered"
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "destroyAll_gathered",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Graveyard"
+                            },
+                            "moveType": "Destroy"
+                        }
+                    ]
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "119",
+        "rarity": "MYTHIC",
+        "artist": "Michael Komarck",
+        "flavorText": "\"The sun was born within its coils, but it fled to the sky. The wurm hungers for its child, and the world will bear its loss.\"\n—Screed of the Mul Daya",
+        "imageUri": "https://cards.scryfall.io/normal/front/6/4/64733f34-2eb4-4df5-8656-57bdb8b3a983.jpg?1783942041",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "Novablast Wurm's ability triggers and resolves during the declare attackers step, before blockers can be declared."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "Novablast Wurm's ability destroys all players' creatures (except Novablast Wurm), including yours."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "If two Novablast Wurms attack, they'll destroy each other. This happens before they can deal combat damage."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN",
+        "WHITE"
+    ]
+}
+
 // Omnath, Locus of Mana
 {
     "name": "Omnath, Locus of Mana",
@@ -4068,12 +5373,12 @@
                 "powerBonus": {
                     "type": "UnspentMana",
                     "player": "You",
-                    "color": "GREEN"
+                    "manaType": "GREEN"
                 },
                 "toughnessBonus": {
                     "type": "UnspentMana",
                     "player": "You",
-                    "color": "GREEN"
+                    "manaType": "GREEN"
                 }
             }
         ]
@@ -4396,6 +5701,70 @@
     ]
 }
 
+// Quest for Renewal
+{
+    "name": "Quest for Renewal",
+    "manaCost": "{1}{G}",
+    "typeLine": "Enchantment",
+    "oracleText": "Whenever a creature you control becomes tapped, you may put a quest counter on this enchantment.\nAs long as there are four or more quest counters on this enchantment, untap all creatures you control during each other player's untap step.",
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Quest for Renewal:1",
+                "trigger": {
+                    "type": "TapEvent",
+                    "filter": "creature ctrl:you"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "Gated",
+                    "gate": "Gate.MayDecide",
+                    "then": {
+                        "type": "AddCounters",
+                        "counterType": "QUEST",
+                        "count": 1,
+                        "target": "Self"
+                    }
+                }
+            }
+        ],
+        "staticAbilities": [
+            {
+                "type": "ConditionalStaticAbility",
+                "ability": {
+                    "type": "UntapFilteredDuringOtherUntapSteps",
+                    "filter": "creature"
+                },
+                "condition": {
+                    "type": "Compare",
+                    "left": {
+                        "type": "EntityProperty",
+                        "entity": "Self",
+                        "numericProperty": {
+                            "type": "CounterCount",
+                            "counterType": "QUEST"
+                        }
+                    },
+                    "operator": "GTE",
+                    "right": {
+                        "type": "Fixed",
+                        "amount": 4
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "110",
+        "rarity": "UNCOMMON",
+        "artist": "Tomasz Jedruszek",
+        "imageUri": "https://cards.scryfall.io/normal/front/4/1/41b7ad82-1115-4f80-886a-3f59f568423f.jpg?1783942043"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Quest for Ula's Temple
 {
     "name": "Quest for Ula's Temple",
@@ -4553,6 +5922,75 @@
     ]
 }
 
+// Quest for the Goblin Lord
+{
+    "name": "Quest for the Goblin Lord",
+    "manaCost": "{R}",
+    "typeLine": "Enchantment",
+    "oracleText": "Whenever a Goblin you control enters, you may put a quest counter on this enchantment.\nAs long as this enchantment has five or more quest counters on it, creatures you control get +2/+0.",
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Quest for the Goblin Lord:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "filter": "permanent Goblin ctrl:you",
+                    "to": "Battlefield"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "Gated",
+                    "gate": "Gate.MayDecide",
+                    "then": {
+                        "type": "AddCounters",
+                        "counterType": "QUEST",
+                        "count": 1,
+                        "target": "Self"
+                    }
+                }
+            }
+        ],
+        "staticAbilities": [
+            {
+                "type": "ConditionalStaticAbility",
+                "ability": {
+                    "type": "ModifyStats",
+                    "powerBonus": 2,
+                    "toughnessBonus": 0,
+                    "filter": {
+                        "baseFilter": "creature ctrl:you"
+                    }
+                },
+                "condition": {
+                    "type": "Compare",
+                    "left": {
+                        "type": "EntityProperty",
+                        "entity": "Self",
+                        "numericProperty": {
+                            "type": "CounterCount",
+                            "counterType": "QUEST"
+                        }
+                    },
+                    "operator": "GTE",
+                    "right": {
+                        "type": "Fixed",
+                        "amount": 5
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "86",
+        "rarity": "UNCOMMON",
+        "artist": "Jesper Ejsing",
+        "imageUri": "https://cards.scryfall.io/normal/front/e/2/e23adb09-d216-47f5-a7d4-cb6a2ce48ada.jpg?1783942049"
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
 // Quest for the Nihil Stone
 {
     "name": "Quest for the Nihil Stone",
@@ -4608,7 +6046,7 @@
                         {
                             "type": "Compare",
                             "left": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": "TriggeringPlayer",
                                 "zone": "Hand"
                             },
@@ -5030,6 +6468,154 @@
     ]
 }
 
+// Ricochet Trap
+{
+    "name": "Ricochet Trap",
+    "manaCost": "{3}{R}",
+    "typeLine": "Instant — Trap",
+    "oracleText": "If an opponent cast a blue spell this turn, you may pay {R} rather than pay this spell's mana cost.\nChange the target of target spell with a single target.",
+    "script": {
+        "spellEffect": "ChangeTarget",
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": {
+                        "statePredicates": [
+                            "HasSingleTarget"
+                        ]
+                    },
+                    "zone": "Stack"
+                },
+                "id": "t0"
+            }
+        ],
+        "selfAlternativeCost": {
+            "manaCost": "{R}",
+            "condition": {
+                "type": "Compare",
+                "left": {
+                    "type": "GreatestAmongPlayers",
+                    "players": "EachOpponent",
+                    "inner": {
+                        "type": "SpellsCastThisTurn",
+                        "filter": "blue"
+                    }
+                },
+                "operator": "GTE",
+                "right": {
+                    "type": "Fixed",
+                    "amount": 1
+                }
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "87",
+        "rarity": "UNCOMMON",
+        "artist": "Jaime Jones",
+        "imageUri": "https://cards.scryfall.io/normal/front/5/d/5d782375-9192-4ed0-bd79-f3404e5a1b01.jpg?1783942048",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "If you cast Ricochet Trap for {R}, you don't have to target the blue spell an opponent cast."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "Ricochet Trap targets only the spell whose target will be changed. It doesn't directly affect the original target of that spell or the new target of that spell."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "You don't choose the new target for the spell until Ricochet Trap resolves. You must change the target if possible. However, you can't change the target to an illegal target. If there are no legal targets to choose from, the target isn't changed. It doesn't matter if the original target of that spell has somehow become illegal itself."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "If you cast Ricochet Trap targeting a spell that targets a spell on the stack (like Cancel does, for example), you can't change that spell's target to itself. You can, however, change that spell's target to Ricochet Trap. If you do, that spell won't resolve when it tries to resolve because Ricochet Trap will have left the stack by then."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "If a spell targets multiple things, you can't target it with Ricochet Trap, even if all but one of those targets have become illegal."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "If a spell targets the same player or object multiple times, you can't target it with Ricochet Trap."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
+// Roiling Terrain
+{
+    "name": "Roiling Terrain",
+    "manaCost": "{2}{R}{R}",
+    "typeLine": "Sorcery",
+    "oracleText": "Destroy target land, then Roiling Terrain deals damage to that land's controller equal to the number of land cards in that player's graveyard.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "MoveToZone",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "destination": "Graveyard",
+                    "byDestruction": true
+                },
+                {
+                    "type": "DealDamage",
+                    "amount": {
+                        "type": "AggregateZone",
+                        "player": {
+                            "type": "ControllerOf",
+                            "targetDescription": "target land"
+                        },
+                        "zone": "Graveyard",
+                        "filter": "land"
+                    },
+                    "target": "TargetController"
+                }
+            ]
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": "land"
+                },
+                "id": "t0"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "88",
+        "artist": "Steve Prescott",
+        "flavorText": "\"The trembling lands ruptured, leaving an open door for things from below to emerge.\"\n—Screed of the Mul Daya",
+        "imageUri": "https://cards.scryfall.io/normal/front/8/7/87d3a425-01d1-4001-92f9-8e297dd862b7.jpg?1783942048",
+        "rulings": [
+            {
+                "date": "2013-07-01",
+                "text": "If the targeted land regenerates or has indestructible, Roiling Terrain still deals damage to the targeted land's controller."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "If the targeted land is an illegal target by the time Roiling Terrain resolves, the entire spell doesn't resolve. No damage will be dealt."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "The effects of the spell happen in sequence. By the time Roiling Terrain checks how many land cards are in the affected player's graveyard, the land Roiling Terrain destroyed is (most likely) already in that graveyard."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
 // Ruin Ghost
 {
     "name": "Ruin Ghost",
@@ -5326,71 +6912,77 @@
     "oracleText": "Searing Blaze deals 1 damage to target player or planeswalker and 1 damage to target creature that player or that planeswalker's controller controls.\nLandfall — If you had a land enter the battlefield under your control this turn, Searing Blaze deals 3 damage to that player or planeswalker and 3 damage to that creature instead.",
     "script": {
         "spellEffect": {
-            "type": "Composite",
-            "effects": [
-                {
-                    "type": "DealDamage",
-                    "amount": {
-                        "type": "Conditional",
-                        "condition": {
-                            "type": "Compare",
-                            "left": {
-                                "type": "TurnTracking",
-                                "player": "You",
-                                "tracker": "LANDS_ENTERED_UNDER_CONTROL"
-                            },
-                            "operator": "GTE",
-                            "right": {
-                                "type": "Fixed",
-                                "amount": 1
-                            }
-                        },
-                        "ifTrue": {
-                            "type": "Fixed",
-                            "amount": 3
-                        },
-                        "ifFalse": {
-                            "type": "Fixed",
-                            "amount": 1
-                        }
+            "type": "Gated",
+            "gate": {
+                "type": "Gate.WhenCondition",
+                "condition": {
+                    "type": "Compare",
+                    "left": {
+                        "type": "TurnTracking",
+                        "player": "You",
+                        "tracker": "LANDS_ENTERED_UNDER_CONTROL"
                     },
-                    "target": {
-                        "type": "BoundVariable",
-                        "name": "t0"
-                    }
-                },
-                {
-                    "type": "DealDamage",
-                    "amount": {
-                        "type": "Conditional",
-                        "condition": {
-                            "type": "Compare",
-                            "left": {
-                                "type": "TurnTracking",
-                                "player": "You",
-                                "tracker": "LANDS_ENTERED_UNDER_CONTROL"
-                            },
-                            "operator": "GTE",
-                            "right": {
-                                "type": "Fixed",
-                                "amount": 1
-                            }
-                        },
-                        "ifTrue": {
-                            "type": "Fixed",
-                            "amount": 3
-                        },
-                        "ifFalse": {
-                            "type": "Fixed",
-                            "amount": 1
-                        }
-                    },
-                    "target": {
-                        "type": "BoundVariable",
-                        "name": "t1"
+                    "operator": "GTE",
+                    "right": {
+                        "type": "Fixed",
+                        "amount": 1
                     }
                 }
-            ]
+            },
+            "then": {
+                "type": "Composite",
+                "effects": [
+                    {
+                        "type": "DealDamage",
+                        "amount": {
+                            "type": "Fixed",
+                            "amount": 3
+                        },
+                        "target": {
+                            "type": "BoundVariable",
+                            "name": "t0"
+                        }
+                    },
+                    {
+                        "type": "DealDamage",
+                        "amount": {
+                            "type": "Fixed",
+                            "amount": 3
+                        },
+                        "target": {
+                            "type": "BoundVariable",
+                            "name": "t1"
+                        }
+                    }
+                ]
+            },
+            "otherwise": {
+                "type": "Composite",
+                "effects": [
+                    {
+                        "type": "DealDamage",
+                        "amount": {
+                            "type": "Fixed",
+                            "amount": 1
+                        },
+                        "target": {
+                            "type": "BoundVariable",
+                            "name": "t0"
+                        }
+                    },
+                    {
+                        "type": "DealDamage",
+                        "amount": {
+                            "type": "Fixed",
+                            "amount": 1
+                        },
+                        "target": {
+                            "type": "BoundVariable",
+                            "name": "t1"
+                        }
+                    }
+                ]
+            }
         },
         "targetRequirements": [
             {
@@ -5433,7 +7025,33 @@
     "metadata": {
         "collectorNumber": "90",
         "artist": "James Paick",
-        "imageUri": "https://cards.scryfall.io/normal/front/3/0/301f13dd-39b8-4a93-9c05-3dc4fa1f1c75.jpg?1783942047"
+        "imageUri": "https://cards.scryfall.io/normal/front/3/0/301f13dd-39b8-4a93-9c05-3dc4fa1f1c75.jpg?1783942047",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "You must choose two targets as you cast Searing Blaze: a player and a creature that player controls. If you can't (because there are no creatures on the battlefield, perhaps), then you can't cast the spell."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "If either target is illegal by the time Searing Blaze resolves, it still deals damage to the other target."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "Whether you had a land enter the battlefield under your control this turn is checked as this spell resolves, not as you cast it."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "Having more than one land enter the battlefield under your control this turn provides no additional benefit."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "The landfall ability checks for an action that has happened in the past. It doesn't matter if a land that entered the battlefield under your control previously in the turn is still on the battlefield, is still under your control, or is still a land."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "The effect of this spell's landfall ability replaces its normal effect. If you had a land enter under your control this turn, only the landfall-based effect happens."
+            }
+        ]
     },
     "colorIdentityOverride": [
         "RED"
@@ -5729,6 +7347,204 @@
     ]
 }
 
+// Skitter of Lizards
+{
+    "name": "Skitter of Lizards",
+    "manaCost": "{R}",
+    "typeLine": "Creature — Lizard",
+    "oracleText": "Multikicker {1}{R} (You may pay an additional {1}{R} any number of times as you cast this spell.)\nHaste\nThis creature enters with a +1/+1 counter on it for each time it was kicked.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 1
+    },
+    "keywords": [
+        "HASTE"
+    ],
+    "keywordAbilities": [
+        {
+            "type": "Kicker",
+            "manaCost": "{1}{R}",
+            "multi": true,
+            "displayPrefix": "Multikicker"
+        }
+    ],
+    "script": {
+        "replacementEffects": [
+            {
+                "type": "EntersWithDynamicCounters",
+                "count": {
+                    "type": "CastChoice",
+                    "slot": "KICKED"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "91",
+        "artist": "Warren Mahy",
+        "imageUri": "https://cards.scryfall.io/normal/front/1/5/153c1465-9cbc-424b-8147-79e95fd45b3d.jpg?1783942047",
+        "rulings": [
+            {
+                "date": "2024-11-08",
+                "text": "If you put a permanent with a kicker ability onto the battlefield without casting it, you can't kick it."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "If you copy a kicked spell on the stack, the copy is also kicked. If the copied spell is a permanent spell, the token the copy of that spell becomes when it enters is also kicked."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "If a card or token enters as a copy of a permanent, the new permanent isn't kicked, even if the original was."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
+// Slavering Nulls
+{
+    "name": "Slavering Nulls",
+    "manaCost": "{1}{R}",
+    "typeLine": "Creature — Goblin Zombie",
+    "oracleText": "Whenever this creature deals combat damage to a player, if you control a Swamp, you may have that player discard a card.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 1
+    },
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Slavering Nulls:1",
+                "trigger": {
+                    "type": "DealsDamageEvent",
+                    "damageType": "DamageCombat",
+                    "recipient": {
+                        "type": "RecipientPlayer",
+                        "player": "Any"
+                    }
+                },
+                "effect": {
+                    "type": "Gated",
+                    "gate": "Gate.MayDecide",
+                    "then": {
+                        "type": "Composite",
+                        "effects": [
+                            {
+                                "type": "GatherCards",
+                                "source": {
+                                    "type": "FromZone",
+                                    "zone": "Hand",
+                                    "player": "TriggeringPlayer"
+                                },
+                                "storeAs": "hand"
+                            },
+                            {
+                                "type": "SelectFromCollection",
+                                "from": "hand",
+                                "selection": {
+                                    "type": "ChooseExactly",
+                                    "count": {
+                                        "type": "Fixed",
+                                        "amount": 1
+                                    }
+                                },
+                                "chooser": "TriggeringPlayer",
+                                "storeSelected": "discarded",
+                                "prompt": "Choose 1 card to discard"
+                            },
+                            {
+                                "type": "MoveCollection",
+                                "from": "discarded",
+                                "destination": {
+                                    "type": "ToZone",
+                                    "zone": "Graveyard",
+                                    "player": "TriggeringPlayer"
+                                },
+                                "moveType": "Discard"
+                            }
+                        ]
+                    }
+                },
+                "interveningIf": {
+                    "type": "Exists",
+                    "player": "You",
+                    "zone": "Battlefield",
+                    "filter": "land Swamp"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "92",
+        "rarity": "UNCOMMON",
+        "artist": "Dave Kendall",
+        "flavorText": "Having lost their minds, they now want yours.",
+        "imageUri": "https://cards.scryfall.io/normal/front/7/1/71790058-3362-421f-b248-a3b2095100eb.jpg?1783942047"
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
+// Slingbow Trap
+{
+    "name": "Slingbow Trap",
+    "manaCost": "{3}{G}",
+    "typeLine": "Instant — Trap",
+    "oracleText": "If a black creature with flying is attacking, you may pay {G} rather than pay this spell's mana cost.\nDestroy target attacking creature with flying.",
+    "script": {
+        "spellEffect": {
+            "type": "MoveToZone",
+            "target": {
+                "type": "BoundVariable",
+                "name": "t0"
+            },
+            "destination": "Graveyard",
+            "byDestruction": true
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": "creature kw:flying attacking"
+                },
+                "id": "t0"
+            }
+        ],
+        "selfAlternativeCost": {
+            "manaCost": "{G}",
+            "condition": {
+                "type": "Exists",
+                "player": "Each",
+                "zone": "Battlefield",
+                "filter": "creature black kw:flying attacking"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "111",
+        "rarity": "UNCOMMON",
+        "artist": "Daniel Ljunggren",
+        "flavorText": "The Tajuru elves devised ways to let the forest defend itself.",
+        "imageUri": "https://cards.scryfall.io/normal/front/d/e/def592b9-9d8b-4e2d-9b52-e1bc9f4bd019.jpg?1783942043",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "If you cast Slingbow Trap for {G}, you may target any attacking creature with flying, not just a black one."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "An \"attacking creature\" is one that has been declared as an attacker this combat, or one that was put onto the battlefield attacking this combat. Unless that creature leaves combat, it continues to be an attacking creature through the end of combat step, even if the player it was attacking has left the game, or the planeswalker it was attacking has left combat."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Smoldering Spires
 {
     "name": "Smoldering Spires",
@@ -5880,6 +7696,182 @@
     ]
 }
 
+// Stirring Wildwood
+{
+    "name": "Stirring Wildwood",
+    "manaCost": "",
+    "typeLine": "Land",
+    "oracleText": "This land enters tapped.\n{T}: Add {G} or {W}.\n{1}{G}{W}: Until end of turn, this land becomes a 3/4 green and white Elemental creature with reach. It's still a land.",
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Stirring Wildwood:1",
+                "cost": "CostTap",
+                "effect": {
+                    "type": "AddMana",
+                    "color": "GREEN"
+                },
+                "timing": "ManaAbility",
+                "isManaAbility": true
+            },
+            {
+                "id": "Stirring Wildwood:2",
+                "cost": "CostTap",
+                "effect": {
+                    "type": "AddMana",
+                    "color": "WHITE"
+                },
+                "timing": "ManaAbility",
+                "isManaAbility": true
+            },
+            {
+                "id": "Stirring Wildwood:3",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomMana",
+                        "cost": "{1}{G}{W}"
+                    }
+                },
+                "effect": {
+                    "type": "BecomeCreature",
+                    "power": {
+                        "type": "Fixed",
+                        "amount": 3
+                    },
+                    "toughness": {
+                        "type": "Fixed",
+                        "amount": 4
+                    },
+                    "keywords": [
+                        "REACH"
+                    ],
+                    "creatureTypes": [
+                        "Elemental"
+                    ],
+                    "colors": [
+                        "GREEN",
+                        "WHITE"
+                    ]
+                },
+                "descriptionOverride": "{1}{G}{W}: Until end of turn, this land becomes a 3/4 green and white Elemental creature with reach. It's still a land."
+            }
+        ],
+        "replacementEffects": [
+            "EntersTapped"
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "144",
+        "rarity": "RARE",
+        "artist": "Eric Deschamps",
+        "imageUri": "https://cards.scryfall.io/normal/front/d/5/d556d10b-83cc-4736-b269-4ce65aae2837.jpg?1783942035",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "A land that becomes a creature may be affected by \"summoning sickness.\" You can't attack with it or use any of its {T} abilities (including its mana abilities) unless it began your most recent turn on the battlefield under your control. Note that summoning sickness cares about when that permanent came under your control, not when it became a creature."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "When a land becomes a creature, that doesn't count as having a creature enter. The permanent was already on the battlefield; it only changed its types. Abilities that trigger whenever a creature enters won't trigger."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN",
+        "WHITE"
+    ]
+}
+
+// Stone Idol Trap
+{
+    "name": "Stone Idol Trap",
+    "manaCost": "{5}{R}",
+    "typeLine": "Instant — Trap",
+    "oracleText": "This spell costs {1} less to cast for each attacking creature.\nCreate a 6/12 colorless Construct artifact creature token with trample. Exile it at the beginning of your next end step.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "CreateToken",
+                    "power": 6,
+                    "toughness": 12,
+                    "colors": [],
+                    "creatureTypes": [
+                        "Construct"
+                    ],
+                    "keywords": [
+                        "TRAMPLE"
+                    ],
+                    "imageUri": "https://cards.scryfall.io/normal/front/0/4/04d6b47f-5c2a-4771-90ee-4aa8c1eda0be.jpg?1783942069",
+                    "artifactToken": true
+                },
+                {
+                    "type": "CreateDelayedTrigger",
+                    "step": "END",
+                    "effect": {
+                        "type": "MoveToZone",
+                        "target": {
+                            "type": "PipelineTarget",
+                            "collectionName": "createdTokens"
+                        },
+                        "destination": "Exile"
+                    },
+                    "fireOnPlayer": {
+                        "type": "PlayerRef",
+                        "player": "You"
+                    }
+                }
+            ]
+        },
+        "staticAbilities": [
+            {
+                "type": "ModifySpellCost",
+                "target": "SelfCast",
+                "modification": {
+                    "type": "ReduceGenericBy",
+                    "source": {
+                        "type": "PermanentsOnBattlefieldMatching",
+                        "filter": "creature attacking"
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "93",
+        "rarity": "RARE",
+        "artist": "Jung Park",
+        "imageUri": "https://cards.scryfall.io/normal/front/4/4/44dee4b3-f3c1-4ef5-8dfa-fa10c860be1e.jpg?1783942047",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "This Trap doesn't work the same way as other Traps. Rather than having an optional alternative cost, Stone Idol Trap has a mandatory cost-reduction ability."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "An \"attacking creature\" is one that has been declared as an attacker this combat, or one that was put onto the battlefield attacking this combat. Unless that creature leaves combat, it continues to be an attacking creature through the end of combat step, even if the player it was attacking has left the game, or the planeswalker it was attacking has left combat."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "If you cast Stone Idol Trap during your opponent's declare attackers step, the Construct token you put onto the battlefield will be able to block that turn."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "The Construct token isn't exiled until the beginning of your end step. If you cast Stone Idol Trap during another player's turn, the token remains on the battlefield after that player's turn ends. During your next turn, it will no longer have \"summoning sickness\" and you'll be able to attack with it. Then, at the beginning of that turn's end step, it'll be exiled."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "The cost-reduction ability doesn't care who controls the attacking creatures. If you like, you may cast Stone Idol Trap during your own combat phase, in which case it will count your attacking creatures. If you do, however, the token you put onto the battlefield will be unable to attack that combat and will be exiled later that turn."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
 // Stoneforge Mystic
 {
     "name": "Stoneforge Mystic",
@@ -6011,6 +8003,95 @@
     },
     "colorIdentityOverride": [
         "WHITE"
+    ]
+}
+
+// Strength of the Tajuru
+{
+    "name": "Strength of the Tajuru",
+    "manaCost": "{X}{G}{G}",
+    "typeLine": "Instant",
+    "oracleText": "Multikicker {1} (You may pay an additional {1} any number of times as you cast this spell.)\nChoose target creature, then choose another target creature for each time this spell was kicked. Put X +1/+1 counters on each of them.",
+    "keywordAbilities": [
+        {
+            "type": "Kicker",
+            "manaCost": "{1}",
+            "multi": true,
+            "displayPrefix": "Multikicker"
+        }
+    ],
+    "script": {
+        "spellEffect": {
+            "type": "ForEach",
+            "space": "IterationSpace.Targets",
+            "body": {
+                "type": "AddDynamicCounters",
+                "counterType": "PLUS_ONE_PLUS_ONE",
+                "amount": "XValue",
+                "target": {
+                    "type": "ContextTarget",
+                    "index": 0
+                }
+            }
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": "creature"
+                },
+                "id": "t0",
+                "dynamicMaxCount": {
+                    "type": "Add",
+                    "left": {
+                        "type": "CastChoice",
+                        "slot": "KICKED"
+                    },
+                    "right": {
+                        "type": "Fixed",
+                        "amount": 1
+                    }
+                },
+                "dynamicMinCount": {
+                    "type": "Add",
+                    "left": {
+                        "type": "CastChoice",
+                        "slot": "KICKED"
+                    },
+                    "right": {
+                        "type": "Fixed",
+                        "amount": 1
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "113",
+        "rarity": "RARE",
+        "artist": "Christopher Moeller",
+        "imageUri": "https://cards.scryfall.io/normal/front/b/6/b6a06885-08e9-4f5a-8752-fa0945ad7701.jpg?1783942043",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "The number of targets you choose for Strength of the Tajuru is one more than the number of times it's kicked. First you declare how many times you're going to kick the spell (at the same time you declare the value of X), then you choose the targets accordingly, then you pay the costs. No player can respond between the time you declare how many times you'll kick the spell and the time you choose the targets."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "As long as any of its targets are legal at the time Strength of the Tajuru resolves, you'll put X +1/+1 counters on each of those legal targets."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "Each target you choose must be different."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "For example, if you want to put four +1/+1 counters on each of three different targets, that means X is 4 and you're kicking the spell twice. You'll pay a mana cost of {4}{G}{G}, plus a kicker cost of {1}, plus another kicker cost of {1}, for a total of {6}{G}{G}."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN"
     ]
 }
 
@@ -6289,6 +8370,125 @@
         ]
     },
     "colorIdentityOverride": []
+}
+
+// Terastodon
+{
+    "name": "Terastodon",
+    "manaCost": "{6}{G}{G}",
+    "typeLine": "Creature — Elephant",
+    "oracleText": "When this creature enters, you may destroy up to three target noncreature permanents. For each permanent put into a graveyard this way, its controller creates a 3/3 green Elephant creature token.",
+    "creatureStats": {
+        "power": 9,
+        "toughness": 9
+    },
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Terastodon:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "to": "Battlefield"
+                },
+                "effect": {
+                    "type": "Gated",
+                    "gate": "Gate.MayDecide",
+                    "then": {
+                        "type": "Composite",
+                        "effects": [
+                            {
+                                "type": "GatherCards",
+                                "source": "ChosenTargets",
+                                "storeAs": "gathered0"
+                            },
+                            {
+                                "type": "CaptureControllers",
+                                "from": "gathered0",
+                                "storeAs": "controllers1"
+                            },
+                            {
+                                "type": "MoveCollection",
+                                "from": "gathered0",
+                                "destination": {
+                                    "type": "ToZone",
+                                    "zone": "Graveyard"
+                                },
+                                "moveType": "Destroy",
+                                "storeMovedAs": "moved2"
+                            },
+                            {
+                                "type": "FilterCollection",
+                                "from": "moved2",
+                                "filter": {
+                                    "statePredicates": [
+                                        {
+                                            "type": "InZone",
+                                            "zone": "Graveyard"
+                                        }
+                                    ]
+                                },
+                                "storeMatching": "matching3"
+                            },
+                            {
+                                "type": "ForEachCapturedController",
+                                "collection": "matching3",
+                                "originalCollection": "gathered0",
+                                "controllerSnapshot": "controllers1",
+                                "countVariable": "count4",
+                                "effects": [
+                                    {
+                                        "type": "CreateToken",
+                                        "count": {
+                                            "type": "VariableReference",
+                                            "variableName": "count4"
+                                        },
+                                        "power": 3,
+                                        "toughness": 3,
+                                        "colors": [
+                                            "GREEN"
+                                        ],
+                                        "creatureTypes": [
+                                            "Elephant"
+                                        ],
+                                        "imageUri": "https://cards.scryfall.io/normal/front/1/c/1c5a05d3-7824-4570-b32d-91fe2dced952.jpg?1783942070",
+                                        "controller": "Controller"
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                },
+                "targetRequirement": {
+                    "type": "TargetObject",
+                    "count": 3,
+                    "minCount": 0,
+                    "filter": {
+                        "baseFilter": "noncreature permanent"
+                    },
+                    "id": "t0"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "115",
+        "rarity": "RARE",
+        "artist": "Lars Grant-West",
+        "imageUri": "https://cards.scryfall.io/normal/front/e/6/e66d2f62-8a4a-4e8d-93e1-5dc802684106.jpg?1783942042",
+        "rulings": [
+            {
+                "date": "2013-07-01",
+                "text": "If a targeted permanent has indestructible or regenerates, its controller won't get an Elephant token for it. Similarly, if the targeted permanent is destroyed but a replacement effect moves it to a different zone instead of its owner's graveyard, its controller won't get an Elephant token for it."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "The targeted permanents may be controlled by different players."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
 }
 
 // Terra Eternal
@@ -6669,6 +8869,125 @@
     ]
 }
 
+// Tuktuk Scrapper
+{
+    "name": "Tuktuk Scrapper",
+    "manaCost": "{3}{R}",
+    "typeLine": "Creature — Goblin Artificer Ally",
+    "oracleText": "Whenever this creature or another Ally you control enters, you may destroy target artifact. If that artifact is put into a graveyard this way, this creature deals damage to that artifact's controller equal to the number of Allies you control.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Tuktuk Scrapper:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "filter": "permanent Ally ctrl:you",
+                    "to": "Battlefield"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "Gated",
+                    "gate": "Gate.MayDecide",
+                    "then": {
+                        "type": "Composite",
+                        "effects": [
+                            {
+                                "type": "GatherCards",
+                                "source": "ChosenTargets",
+                                "storeAs": "gathered0"
+                            },
+                            {
+                                "type": "CaptureControllers",
+                                "from": "gathered0",
+                                "storeAs": "controllers1"
+                            },
+                            {
+                                "type": "MoveCollection",
+                                "from": "gathered0",
+                                "destination": {
+                                    "type": "ToZone",
+                                    "zone": "Graveyard"
+                                },
+                                "moveType": "Destroy",
+                                "storeMovedAs": "moved2"
+                            },
+                            {
+                                "type": "FilterCollection",
+                                "from": "moved2",
+                                "filter": {
+                                    "statePredicates": [
+                                        {
+                                            "type": "InZone",
+                                            "zone": "Graveyard"
+                                        }
+                                    ]
+                                },
+                                "storeMatching": "matching3"
+                            },
+                            {
+                                "type": "StoreNumber",
+                                "name": "allies",
+                                "amount": {
+                                    "type": "AggregateBattlefield",
+                                    "player": "You",
+                                    "filter": "permanent Ally"
+                                }
+                            },
+                            {
+                                "type": "ForEachCapturedController",
+                                "collection": "matching3",
+                                "originalCollection": "gathered0",
+                                "controllerSnapshot": "controllers1",
+                                "countVariable": "count5",
+                                "effects": [
+                                    {
+                                        "type": "DealDamage",
+                                        "amount": {
+                                            "type": "VariableReference",
+                                            "variableName": "allies"
+                                        },
+                                        "target": "Controller"
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                },
+                "targetRequirement": {
+                    "type": "TargetObject",
+                    "filter": {
+                        "baseFilter": "artifact"
+                    },
+                    "id": "t0"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "94",
+        "rarity": "UNCOMMON",
+        "artist": "Matt Cavotta",
+        "imageUri": "https://cards.scryfall.io/normal/front/d/3/d3a84a2a-6384-497a-8ee2-de0fa74fcc80.jpg?1783942047",
+        "rulings": [
+            {
+                "date": "2013-07-01",
+                "text": "If the targeted artifact has indestructible or regenerates (or you choose not to destroy it), Tuktuk Scrapper doesn't deal damage to that artifact's controller. Similarly, if the targeted artifact is destroyed but a replacement effect moves it to a different zone instead of its owner's graveyard, Tuktuk Scrapper doesn't deal damage to that artifact's controller."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "A token permanent that's destroyed is put into its owner's graveyard before it ceases to exist. If a token is destroyed by Tuktuk Scrapper's ability, Tuktuk Scrapper deals damage to that token's controller."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "RED"
+    ]
+}
+
 // Urge to Feed
 {
     "name": "Urge to Feed",
@@ -6802,6 +9121,143 @@
     },
     "colorIdentityOverride": [
         "BLUE"
+    ]
+}
+
+// Vastwood Animist
+{
+    "name": "Vastwood Animist",
+    "manaCost": "{2}{G}",
+    "typeLine": "Creature — Elf Shaman Ally",
+    "oracleText": "{T}: Target land you control becomes an X/X Elemental creature until end of turn, where X is the number of Allies you control. It's still a land.",
+    "creatureStats": {
+        "power": 1,
+        "toughness": 1
+    },
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Vastwood Animist:1",
+                "cost": "CostTap",
+                "effect": {
+                    "type": "BecomeCreature",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "power": {
+                        "type": "AggregateBattlefield",
+                        "player": "You",
+                        "filter": "permanent Ally"
+                    },
+                    "toughness": {
+                        "type": "AggregateBattlefield",
+                        "player": "You",
+                        "filter": "permanent Ally"
+                    },
+                    "creatureTypes": [
+                        "Elemental"
+                    ]
+                },
+                "targetRequirements": [
+                    {
+                        "type": "TargetObject",
+                        "filter": {
+                            "baseFilter": "land ctrl:you"
+                        },
+                        "id": "t0"
+                    }
+                ],
+                "descriptionOverride": "{T}: Target land you control becomes an X/X Elemental creature until end of turn, where X is the number of Allies you control. It's still a land."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "116",
+        "rarity": "UNCOMMON",
+        "artist": "Raymond Swanland",
+        "flavorText": "He calls on the forests for counsel and summons the earth to his cause.",
+        "imageUri": "https://cards.scryfall.io/normal/front/d/5/d5cc40e7-fb31-4540-81a1-d0c0f514c8a8.jpg?1783942042",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "The value of X is determined as Vastwood Animist's activated ability resolves. The power and toughness of the Elemental won't change if the number of Allies you control changes later in the turn."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "If you control no Allies when the ability resolves, the land becomes a 0/0 creature and is put into its owner's graveyard as a state-based action."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
+// Vastwood Zendikon
+{
+    "name": "Vastwood Zendikon",
+    "manaCost": "{4}{G}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant land\nEnchanted land is a 6/4 green Elemental creature. It's still a land.\nWhen enchanted land dies, return that card to its owner's hand.",
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Vastwood Zendikon:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "from": "Battlefield",
+                    "to": "Graveyard"
+                },
+                "binding": "ATTACHED",
+                "effect": {
+                    "type": "MoveToZone",
+                    "target": "TriggeringEntity",
+                    "destination": "Hand"
+                }
+            }
+        ],
+        "staticAbilities": [
+            {
+                "type": "AnimateLandGroup",
+                "filter": {
+                    "baseFilter": "land",
+                    "scope": "AttachedTo"
+                },
+                "power": 6,
+                "toughness": 4,
+                "creatureSubtypes": [
+                    "Elemental"
+                ],
+                "colors": [
+                    "GREEN"
+                ]
+            }
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "land"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "117",
+        "artist": "Rob Alexander",
+        "imageUri": "https://cards.scryfall.io/normal/front/9/b/9bca11e1-3c75-4dba-b4a2-c77595cc3022.jpg?1783942041",
+        "rulings": [
+            {
+                "date": "2010-03-01",
+                "text": "If a Zendikon and the land it's enchanting are destroyed at the same time (due to Akroma's Vengeance, for example), the Zendikon's last ability will still trigger."
+            },
+            {
+                "date": "2010-03-01",
+                "text": "If a Zendikon's last ability triggers, but the land card it refers to leaves the graveyard before it resolves, it will resolve but do nothing."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN"
     ]
 }
 
@@ -7079,6 +9535,76 @@
     },
     "colorIdentityOverride": [
         "BLUE"
+    ]
+}
+
+// Wolfbriar Elemental
+{
+    "name": "Wolfbriar Elemental",
+    "manaCost": "{2}{G}{G}",
+    "typeLine": "Creature — Elemental",
+    "oracleText": "Multikicker {G} (You may pay an additional {G} any number of times as you cast this spell.)\nWhen this creature enters, create a 2/2 green Wolf creature token for each time it was kicked.",
+    "creatureStats": {
+        "power": 4,
+        "toughness": 4
+    },
+    "keywordAbilities": [
+        {
+            "type": "Kicker",
+            "manaCost": "{G}",
+            "multi": true,
+            "displayPrefix": "Multikicker"
+        }
+    ],
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Wolfbriar Elemental:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "to": "Battlefield"
+                },
+                "effect": {
+                    "type": "CreateToken",
+                    "count": {
+                        "type": "CastChoice",
+                        "slot": "KICKED"
+                    },
+                    "power": 2,
+                    "toughness": 2,
+                    "colors": [
+                        "GREEN"
+                    ],
+                    "creatureTypes": [
+                        "Wolf"
+                    ]
+                },
+                "descriptionOverride": "When this creature enters, create a 2/2 green Wolf creature token for each time it was kicked."
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "118",
+        "rarity": "RARE",
+        "artist": "Chippy",
+        "imageUri": "https://cards.scryfall.io/normal/front/3/5/35ffbd5e-113a-4f24-baa1-b65a5082d893.jpg?1783942041",
+        "rulings": [
+            {
+                "date": "2024-11-08",
+                "text": "If you put a permanent with a kicker ability onto the battlefield without casting it, you can't kick it."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "If you copy a kicked spell on the stack, the copy is also kicked. If the copied spell is a permanent spell, the token the copy of that spell becomes when it enters is also kicked."
+            },
+            {
+                "date": "2024-11-08",
+                "text": "If a card or token enters as a copy of a permanent, the new permanent isn't kicked, even if the original was."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "GREEN"
     ]
 }
 

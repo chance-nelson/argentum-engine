@@ -431,10 +431,13 @@ internal class AttackPhaseManager(
         val attackingMembers = state.sharedTurnTeam(attackingPlayer)
         // Creature-specific first attacks span the combined team declaration, even though each
         // player's Raid and opponent history records only their own creatures.
-        val previousAttackersThisTurn = attackingMembers.flatMapTo(mutableSetOf()) { member ->
-            state.getEntity(member)?.get<PlayerAttackersThisTurnComponent>()?.attackerIds.orEmpty()
+        // A creature that attacked, left and came back is a new object attacking for the first time.
+        val previousRecords = attackingMembers.mapNotNull { member ->
+            state.getEntity(member)?.get<PlayerAttackersThisTurnComponent>()
         }
-        val firstTimeAttackers = attackers.keys - previousAttackersThisTurn
+        val firstTimeAttackers = attackers.keys.filterTo(mutableSetOf()) { attacker ->
+            previousRecords.none { it.includes(state, attacker) }
+        }
 
         // Attackers whose declared defender is a *player* (CR 508.1), not a planeswalker or
         // battle. Backs AttackPredicate.DefenderIsPlayer ("attacks an opponent"); the defender
@@ -466,12 +469,15 @@ internal class AttackPhaseManager(
                 if (memberAttackers.isNotEmpty()) {
                     updated = updated.with(PlayerAttackedThisTurnComponent)
                     val previous = container.get<PlayerAttackersThisTurnComponent>()
+                    val battleAttackerIds = attackersAgainstBattle intersect memberAttackers.keys
                     updated = updated.with(
                         PlayerAttackersThisTurnComponent(
                             attackerIds = (previous?.attackerIds ?: emptySet()) + memberAttackers.keys,
-                            battleAttackerIds = (previous?.battleAttackerIds ?: emptySet()) + (attackersAgainstBattle intersect memberAttackers.keys),
+                            battleAttackerIds = (previous?.battleAttackerIds ?: emptySet()) + battleAttackerIds,
                             declaredAs = previous?.declaredAs.orEmpty() +
-                                declaredAttackerSnapshots(state, memberAttackers.keys.toList())
+                                declaredAttackerSnapshots(state, memberAttackers.keys.toList()),
+                            battleAttackers = previous?.battleAttackers.orEmpty() +
+                                battleAttackerIds.mapNotNull(state::objectRef)
                         )
                     )
                     updated = updated.with(
@@ -1280,13 +1286,13 @@ internal class AttackPhaseManager(
     /**
      * Whether [attackerId] is required to attack this combat by a "must attack" static — either the
      * projected one (printed `MustAttack`: Valley Dasher, Grand Melee) or an entity-scoped
-     * `MustAttack` granted at runtime and stored in [GameState.grantedStaticAbilities] (Carnage's
+     * `MustAttack` granted at runtime and stored in `GameState.grantedStaticAbilities` (Carnage's
      * reanimated target: "attacks each combat if able"). Granted statics never reach projection, so
      * they must be consulted here at the point of use, alongside the projected value.
      */
     private fun mustAttackThisCombat(state: GameState, attackerId: EntityId): Boolean {
         if (state.projectedState.mustAttack(attackerId)) return true
-        return state.grantedStaticAbilities.any {
+        return state.projectedState.liveStaticGrants.any {
             it.entityId == attackerId && it.ability is MustAttack &&
                 it.ability.defender != MustAttackDefender.EnchantedCreatureController &&
                 it.ability.filter.scope is Scope.Self
@@ -1301,7 +1307,7 @@ internal class AttackPhaseManager(
      */
     private fun mustAttackAPlayer(state: GameState, attackerId: EntityId): Boolean {
         if (state.projectedState.mustAttackPlayer(attackerId)) return true
-        return state.grantedStaticAbilities.any {
+        return state.projectedState.liveStaticGrants.any {
             it.entityId == attackerId && it.ability is MustAttack &&
                 it.ability.defender == MustAttackDefender.APlayer && it.ability.filter.scope is Scope.Self
         }

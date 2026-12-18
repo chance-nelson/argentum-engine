@@ -1,6 +1,5 @@
 package com.wingedsheep.engine.handlers.actions.spell
 
-import com.wingedsheep.engine.state.components.stack.EntryKeywordGrant
 import com.wingedsheep.engine.state.permissions.oncePerTurnGranterToSpend
 import com.wingedsheep.engine.state.components.battlefield.controlledActiveStaticAbilities
 import com.wingedsheep.engine.state.components.battlefield.liveStaticAbilities
@@ -38,7 +37,9 @@ import com.wingedsheep.engine.state.permissions.activeMayPlayFor
 import com.wingedsheep.engine.state.permissions.hasMayPlayFor
 import com.wingedsheep.engine.state.permissions.mayPlayEntersTappedRiders
 import com.wingedsheep.engine.state.components.player.MayCastCreaturesFromGraveyardWithForageComponent
+import com.wingedsheep.engine.state.components.player.ProwlDamageTypesThisTurnComponent
 import com.wingedsheep.sdk.core.Color
+import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.core.Zone
@@ -187,6 +188,8 @@ class CastZoneResolver(
         // A card exiled face down has no characteristics (CR 406.3a): its own cast permission is
         // gone with them, whatever the hidden card says — mirrors the enumerator gate.
         if (container.has<FaceDownComponent>()) return null
+        // So is a graveyard card's, under "Cards in graveyards lose all abilities" (Yixlid Jailer).
+        if (state.projectedState.hasLostAbilitiesInGraveyard(cardId)) return null
         val cardComponent = container.get<CardComponent>() ?: return null
         val cardDef = cardRegistry.getCard(cardComponent.cardDefinitionId) ?: return null
 
@@ -300,7 +303,7 @@ class CastZoneResolver(
      * cost (evoke, dash, …) is still cast through the grant: retrace is not an alternative cost
      * (CR 702.81a), so the two combine. Kept in step with `CastValidator.castSource`'s route order.
      */
-    private fun castGoesThroughOwnRoute(state: GameState, action: CastSpell, cardComponent: CardComponent): Boolean {
+    fun castGoesThroughOwnRoute(state: GameState, action: CastSpell, cardComponent: CardComponent): Boolean {
         val playerId = action.playerId
         val cardId = action.cardId
         if (action.useAlternativeCost) {
@@ -310,7 +313,7 @@ class CastZoneResolver(
             if (announced(AlternativeCostType.WARP) && hasWarpPermission(state, playerId, cardId)) return true
             if (announced(AlternativeCostType.DISTURB) && disturbCastFace(state, playerId, cardId) != null) return true
             if (announced(AlternativeCostType.SNEAK) && cardComponent.typeLine.isCreature &&
-                SneakWindow.graveyardSneakGrantCost(state, playerId, cardRegistry) != null
+                SneakWindow.graveyardSneakGrantCost(state, playerId, cardRegistry, cardId) != null
             ) return true
         }
         if (hasMayCastSelfFromZonePermission(state, playerId, cardId, action)) return true
@@ -450,7 +453,7 @@ class CastZoneResolver(
         // this card from your graveyard'" (Case of the Uneaten Feast), whose affected set is fixed
         // when the ability resolves (CR 611.2c), so a card that arrives later this turn is not
         // covered. Kept in step with the same split in `CastFromZoneEnumerator.enumerateGraveyardCast`.
-        for (grant in state.grantedStaticAbilities) {
+        for (grant in state.projectedState.liveStaticGrants) {
             val sa = grant.ability
             if (sa !is MayCastFromGraveyard) continue
             val anchor = state.getEntity(grant.entityId) ?: continue
@@ -643,6 +646,7 @@ class CastZoneResolver(
         val graveyardZone = ZoneKey(playerId, Zone.GRAVEYARD)
         if (cardId !in state.getZone(graveyardZone)) return null
         val cardComponent = state.getEntity(cardId)?.get<CardComponent>() ?: return null
+        if (state.projectedState.hasLostAbilitiesInGraveyard(cardId)) return null
         return DisturbCasts.castFace(cardRegistry.getCard(cardComponent.cardDefinitionId))
     }
 
@@ -688,7 +692,9 @@ class CastZoneResolver(
         playerId: EntityId,
         cardId: EntityId
     ): CardDefinition? {
-        val inHand = cardId in state.getZone(ZoneKey(playerId, Zone.HAND))
+        // A hand: the caster's own, or another player's opened by a PlayFromHandOf (Sen Triplets).
+        val inHand = cardId in state.getZone(ZoneKey(playerId, Zone.HAND)) ||
+            com.wingedsheep.engine.legalactions.utils.HandPlayGrants.isInOpenHand(state, playerId, cardId)
         if (!inHand && !isInExileWithPlayPermission(state, playerId, cardId)) return null
         val cardComponent = state.getEntity(cardId)?.get<CardComponent>() ?: return null
         val back = ModalDfcCasts.castFace(cardRegistry.getCard(cardComponent.cardDefinitionId)) ?: return null
@@ -801,7 +807,8 @@ class CastZoneResolver(
         val warp = cardDef.keywordAbilities.filterIsInstance<KeywordAbility.Warp>().firstOrNull()
         if (warp != null) {
             if (cardId in state.getZone(ZoneKey(playerId, Zone.HAND))) return true
-            if (warp.fromGraveyard && cardId in state.getZone(ZoneKey(playerId, Zone.GRAVEYARD))) return true
+            if (warp.fromGraveyard && cardId in state.getZone(ZoneKey(playerId, Zone.GRAVEYARD)) &&
+                !state.projectedState.hasLostAbilitiesInGraveyard(cardId)) return true
         }
         return WarpGrants.hasGrantedWarpInHand(state, cardId, playerId, cardRegistry, predicateEvaluator)
     }
@@ -840,6 +847,41 @@ class CastZoneResolver(
         if (cardDef.keywordAbilities.none { it is KeywordAbility.Surge }) return false
         if (cardId !in state.getZone(ZoneKey(playerId, Zone.HAND))) return false
         return surgeEnabled(state, playerId)
+    }
+
+    /**
+     * Check if a card can be cast for its prowl cost (CR 702.76a): it has a printed Prowl, it is in
+     * its caster's hand, and a player was dealt combat damage this turn by a source that, at the
+     * time it dealt that damage, was under the caster's control and had any of the spell's creature
+     * types. The source's types were recorded as they were when it dealt the damage
+     * ([ProwlDamageTypesThisTurnComponent]), so a source that has since died or changed types still
+     * counts as it was. The spell's types are its own printed ones, plus every creature type for a
+     * changeling card (changeling works in every zone). Hand-only, like [hasSurgePermission].
+     */
+    fun hasProwlPermission(
+        state: GameState,
+        playerId: EntityId,
+        cardId: EntityId
+    ): Boolean {
+        val cardComponent = state.getEntity(cardId)?.get<CardComponent>() ?: return false
+        val cardDef = cardRegistry.getCard(cardComponent.cardDefinitionId) ?: return false
+        if (cardDef.keywordAbilities.none { it is KeywordAbility.Prowl }) return false
+        if (cardId !in state.getZone(ZoneKey(playerId, Zone.HAND))) return false
+        return prowlEnabled(state, playerId, cardId, cardComponent)
+    }
+
+    /**
+     * CR 702.76a's gate: a recorded combat-damage source of [playerId]'s shares a creature type with
+     * the card — its printed types, every type for changeling, and any cross-zone "is every creature
+     * type" grant (Maskwood Nexus) the card has in hand.
+     */
+    fun prowlEnabled(state: GameState, playerId: EntityId, cardId: EntityId, cardComponent: CardComponent): Boolean {
+        val dealt = state.getEntity(playerId)?.get<ProwlDamageTypesThisTurnComponent>()?.creatureTypes
+        if (dealt.isNullOrEmpty()) return false
+        val spellTypes = (com.wingedsheep.engine.mechanics.mana.paymentSubtypesOf(cardComponent) +
+            state.projectedState.crossZoneGrantedSubtypes(state, cardId))
+            .filter { CardType.CREATURE in Subtype.correlatedCardTypes(it) }
+        return spellTypes.any { type -> dealt.any { it.equals(type, ignoreCase = true) } }
     }
 
     /** CR 702.117a's "you or one of your teammates has cast another spell this turn". */
@@ -911,10 +953,16 @@ class CastZoneResolver(
      * condition. Delegates to [FlashTypeGrants], the shared decision
      * `CastPermissionUtils.hasGrantedFlash` also uses, so this authoritative cast-time re-check can
      * never disagree with what enumeration offered. [xValue] is the announced X, read by a
-     * `conditionalFlash` over X (Silver Scrutiny).
+     * `conditionalFlash` over X (Silver Scrutiny). [castFaceDown] asks about casting it face down, [castAs] about
+     * casting another of its faces.
      */
-    fun hasGrantedFlash(state: GameState, spellCardId: EntityId, casterId: EntityId, xValue: Int? = null): Boolean =
+    fun hasGrantedFlash(
+        state: GameState, spellCardId: EntityId, casterId: EntityId, xValue: Int? = null, castFaceDown: Boolean = false,
+        castAs: CardDefinition? = null,
+    ): Boolean =
         FlashTypeGrants.hasGrantedFlash(
+            castFaceDown = castFaceDown,
+            castAs = castAs,
             state = state,
             spellCardId = spellCardId,
             casterId = casterId,
@@ -1036,25 +1084,27 @@ class CastZoneResolver(
     }
 
     /**
-     * The cast-this-way keyword rider of a live [CastSpellTypesFromTopOfLibrary] permission that
-     * covers a top-of-library cast of [cardId] — Thundermane Dragon's "If you cast a creature spell
-     * this way, it gains haste until end of turn" — or null. When several permissions cover the
-     * card the caster chooses which one the cast goes through, and the rider only ever helps, so a
-     * covering rider-bearing permission is the one chosen — unless the engine routes the cast
-     * elsewhere: a card-specific MayPlay, or a play-from-top grant that changes how the spell is paid
-     * (Bolas's Citadel, Gwenom), which the cost path always applies. Its source is recorded so the
-     * grant is attributed to the granting permanent.
+     * The cast-this-way riders of the live top-of-library permissions that cover a cast of [cardId] —
+     * Thundermane Dragon's "If you cast a creature spell this way, it gains haste until end of turn",
+     * Mikey & Don's "that creature enters with an additional +1/+1 counter on it". Read while the
+     * card is still in the library; which of them the spell gets is settled once it is on the stack
+     * (`CastTriggers.applyTopLibraryRider`). When several permissions cover the card the caster
+     * chooses which one the cast goes through, and a rider only ever helps, so a covering
+     * rider-bearing permission is the one chosen — unless the engine routes the cast elsewhere: a
+     * card-specific MayPlay, or a play-from-top grant that changes how the spell is paid (Bolas's
+     * Citadel, Gwenom), which the cost path always applies.
      */
-    fun findTopLibraryCastKeywordRider(
+    internal fun findTopLibraryCastRiders(
         state: GameState,
         playerId: EntityId,
         cardId: EntityId
-    ): EntryKeywordGrant? {
-        if (state.getLibrary(playerId).firstOrNull() != cardId) return null
-        val cardComponent = state.getEntity(cardId)?.get<CardComponent>() ?: return null
-        if (state.hasMayPlayFor(cardId, playerId, conditionEvaluator, cardRegistry)) return null
+    ): List<TopLibraryCastRider> {
+        if (state.getLibrary(playerId).firstOrNull() != cardId) return emptyList()
+        val cardComponent = state.getEntity(cardId)?.get<CardComponent>() ?: return emptyList()
+        if (state.hasMayPlayFor(cardId, playerId, conditionEvaluator, cardRegistry)) return emptyList()
         val alternative = topOfLibraryAlternativeGrant(state, playerId, cardId)
-        if (alternative != null && (alternative.withoutPayingManaCost || alternative.additionalCost != null)) return null
+        if (alternative != null && (alternative.withoutPayingManaCost || alternative.additionalCost != null)) return emptyList()
+        val riders = mutableListOf<TopLibraryCastRider>()
         for (entityId in state.getBattlefield(playerId)) {
             val cardDef = state.getEntity(entityId)?.faceUpCardDefinition(cardRegistry) ?: continue
             for (ability in cardDef.liveStaticAbilities(state, entityId)) {
@@ -1063,13 +1113,17 @@ class CastZoneResolver(
                     if (!conditionEvaluator.evaluate(state, ability.condition, ctx)) continue
                     ability.ability
                 } else ability
-                if (unwrapped !is CastSpellTypesFromTopOfLibrary) continue
-                val keyword = unwrapped.castThisWayKeyword ?: continue
-                if (!matchesCardFilter(cardComponent, unwrapped.filter, state, entityId, state.projectedState.colorSetOf(cardId), subtypes = effectiveSubtypes(state, cardId, cardComponent))) continue
-                return EntryKeywordGrant(keyword.name, unwrapped.castThisWayKeywordDuration, entityId)
+                val (filter, rider) = when (unwrapped) {
+                    is CastSpellTypesFromTopOfLibrary -> unwrapped.filter to unwrapped.castThisWayRider
+                    is PlayLandsAndCastFilteredFromTopOfLibrary -> unwrapped.spellFilter to unwrapped.castThisWayRider
+                    else -> continue
+                }
+                if (filter == null || rider == null) continue
+                if (!matchesCardFilter(cardComponent, filter, state, entityId, state.projectedState.colorSetOf(cardId), subtypes = effectiveSubtypes(state, cardId, cardComponent))) continue
+                riders.add(TopLibraryCastRider(rider, filter, entityId))
             }
         }
-        return null
+        return riders
     }
 
     /**
@@ -1336,7 +1390,8 @@ class CastZoneResolver(
                 is CardPredicate.IsBasicLand -> card.typeLine.isBasicLand
                 is CardPredicate.HasAdventure -> card.hasAdventure
                 is CardPredicate.IsDoubleFaced -> card.isDoubleFaced
-                is CardPredicate.HasNoAbilities -> card.oracleText.isBlank()
+                is CardPredicate.HasNoAbilities ->
+                    !com.wingedsheep.engine.mechanics.AbilityPresence.printsAbility(card.oracleText)
                 // --- Supertypes ---
                 is CardPredicate.IsLegendary -> card.typeLine.isLegendary
                 is CardPredicate.IsSnow -> card.typeLine.isSnow
@@ -1360,7 +1415,8 @@ class CastZoneResolver(
                 is CardPredicate.HasBasicLandType ->
                     card.typeLine.hasSubtype(com.wingedsheep.sdk.core.Subtype(predicate.landType))
                 // --- Name / origin ---
-                is CardPredicate.NameEquals -> card.name == predicate.name
+                is CardPredicate.NameEquals ->
+                    com.wingedsheep.engine.mechanics.ObjectNames.share(card.name, predicate.name)
                 is CardPredicate.OriginallyPrintedInSet ->
                     card.originalSetCode?.equals(predicate.setCode, ignoreCase = true) == true
                 // --- Keywords ---
@@ -1430,7 +1486,11 @@ class CastZoneResolver(
                     if (state == null || source == null || card.name.isBlank()) false else {
                         com.wingedsheep.engine.handlers.effects.linkedexile.LinkedExileLookup
                             .exiledCards(state, source)
-                            .any { state.getEntity(it)?.get<CardComponent>()?.name == card.name }
+                            .any {
+                                com.wingedsheep.engine.mechanics.ObjectNames.share(
+                                    state.getEntity(it)?.get<CardComponent>()?.name, card.name
+                                )
+                            }
                     }
                 }
                 // "creature spells of the chosen type" (Realmwalker). Judged against the granting

@@ -41,6 +41,27 @@ class CardIntentAnalyzerTest : ScenarioTestBase() {
     )
 
     init {
+        test("bouncing a permanent of our own is a save, not removal") {
+            listOf("Vedalken Mastermind", "Tolarian Sentinel").forEach { name ->
+                withClue(name) {
+                    val intent = intentOf(name)
+                    intent.tags shouldNotContain IntentTag.REMOVAL
+                    intent.tags shouldContain IntentTag.PROTECTION
+                }
+            }
+            withClue("a bounce of anyone's creature is still removal") {
+                intentOf("Unsummon").tags shouldContain IntentTag.REMOVAL
+            }
+        }
+
+        test("destroying both creatures of a combat pair removes the partner") {
+            intentOf("Dead-Iron Sledge").tags shouldContain IntentTag.REMOVAL
+        }
+
+        test("creatures can't attack you until your next turn is a shield held by its caster") {
+            intentOf("Chronomantic Escape").tags shouldContain IntentTag.PROTECTION
+        }
+
         test("a control Aura steals its host, and moving it steals the new one") {
             listOf("Control Magic", "Illusory Gains").forEach { name ->
                 withClue(name) { intentOf(name).tags shouldContain IntentTag.REMOVAL }
@@ -112,6 +133,19 @@ class CardIntentAnalyzerTest : ScenarioTestBase() {
             val sarcophagus = cardRegistry.requireCard("Abandoned Sarcophagus")
             CardIntentAnalyzer.analyze(sarcophagus).tags shouldContain IntentTag.RECURSION
             GraveyardSynergy.isPayoff(sarcophagus) shouldBe true
+        }
+
+        test("a turn-long cast-from-graveyard permission we are given reads as recursion") {
+            val chainer = cardRegistry.requireCard("Chainer, Nightmare Adept").script.activatedAbilities.single()
+            CardIntentAnalyzer.analyzeEffect(chainer.effect).tags shouldContain IntentTag.RECURSION
+            intentOf("Bilbo, Thief in the Night").tags shouldContain IntentTag.RECURSION
+        }
+
+        test("an Aura that returns from the graveyard attached to a new host reads as recursion") {
+            val reins = cardRegistry.requireCard("Reins of the Vinesteed").script.triggeredAbilities.single()
+            CardIntentAnalyzer.analyzeEffect(reins.effect).tags shouldContain IntentTag.RECURSION
+            val takk = cardRegistry.requireCard("Takklemaggot").script.triggeredAbilities[1]
+            CardIntentAnalyzer.analyzeEffect(takk.effect).tags shouldContain IntentTag.RECURSION
         }
 
         test("a repeatable tapper reads as a repeatable tapper") {

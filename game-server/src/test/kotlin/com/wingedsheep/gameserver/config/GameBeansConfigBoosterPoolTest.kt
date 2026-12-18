@@ -2,6 +2,7 @@ package com.wingedsheep.gameserver.config
 
 import com.wingedsheep.gameserver.coverage.SetCoverageService
 import com.wingedsheep.mtg.sets.definitions.emn.EldritchMoonSet
+import com.wingedsheep.mtg.sets.definitions.plc.PlanarChaosSet
 import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.limited.DedicatedSlotBooster
@@ -839,6 +840,273 @@ class GameBeansConfigBoosterPoolTest : FunSpec({
         val banned = eligible.filter { it.metadata.rarity == Rarity.COMMON }.take(5).mapTo(hashSetOf()) { it.name }
         repeat(200) {
             val pack = boosterGenerator.generateBooster("AVR", bannedCardNames = banned)
+            withClue("pack ${pack.map { it.name }}") {
+                pack.size shouldBe 14
+                pack.none { it.name in banned } shouldBe true
+                pack.count { it.metadata.rarity == Rarity.COMMON } shouldBe 10
+            }
+        }
+    }
+
+    test("Shards of Alara draft pack is 10 commons, 3 uncommons and one rare or mythic, with its own basics") {
+        // Draft Booster (mtg.wtf/pack/ala): 10 commons, 3 uncommons, a rare or mythic (rares 2/121, mythics 1/121)
+        // and a basic land (supplied at deck building). The foil replacing a common in 9 packs of 40 is cosmetic.
+        val ala = boosterGenerator.availableSets["ALA"].shouldNotBeNull()
+        ala.fullyImplemented shouldBe true
+        ala.boosterStrategy shouldBe StandardBooster(commons = 10, mythicChance = 15.0 / 121)
+        val eligible = ala.cards.filter { it.metadata.inBooster && !it.typeLine.isFreelyAddedBasicLand }
+        // Scryfall `set:ala is:booster -t:basic` (101 / 60 / 53 / 15): every card opens.
+        eligible.groupingBy { it.metadata.rarity }.eachCount() shouldBe mapOf(
+            Rarity.COMMON to 101, Rarity.UNCOMMON to 60, Rarity.RARE to 53, Rarity.MYTHIC to 15,
+        )
+        val eligibleNames = eligible.mapTo(hashSetOf()) { it.name }
+        var mythics = 0
+        val packs = 4000
+        repeat(packs) {
+            val pack = boosterGenerator.generateBooster("ALA")
+            withClue("pack ${pack.map { it.name }}") {
+                pack.size shouldBe 14
+                pack.map { it.name }.toSet().size shouldBe 14
+                pack.all { it.name in eligibleNames } shouldBe true
+                pack.count { it.metadata.rarity == Rarity.COMMON } shouldBe 10
+                pack.count { it.metadata.rarity == Rarity.UNCOMMON } shouldBe 3
+            }
+            mythics += pack.count { it.metadata.rarity == Rarity.MYTHIC }
+        }
+        // 53 rares printed twice and 15 mythics once.
+        (mythics.toDouble() / packs) shouldBe (15.0 / 121 plusOrMinus 0.02)
+        boosterGenerator.getBasicLands("ALA").keys shouldBe setOf("Plains", "Island", "Swamp", "Mountain", "Forest")
+    }
+
+    test("Conflux draft pack is 10 commons, 3 uncommons and one rare or mythic, with Shards of Alara basics") {
+        // Draft Booster (mtg.wtf/pack/con): 10 commons, 3 uncommons, a rare or mythic (rares 2/80, mythics 1/80)
+        // and a Shards of Alara basic (supplied at deck building — Conflux printed none). The foil replacing a
+        // common in 9 packs of 40 is cosmetic.
+        val con = boosterGenerator.availableSets["CON"].shouldNotBeNull()
+        con.fullyImplemented shouldBe true
+        con.boosterStrategy shouldBe StandardBooster(commons = 10, mythicChance = 0.125)
+        val eligible = con.cards.filter { it.metadata.inBooster && !it.typeLine.isFreelyAddedBasicLand }
+        // Scryfall `set:con is:booster` (60 / 40 / 35 / 10): every card opens.
+        eligible.groupingBy { it.metadata.rarity }.eachCount() shouldBe mapOf(
+            Rarity.COMMON to 60, Rarity.UNCOMMON to 40, Rarity.RARE to 35, Rarity.MYTHIC to 10,
+        )
+        val eligibleNames = eligible.mapTo(hashSetOf()) { it.name }
+        var mythics = 0
+        val packs = 4000
+        repeat(packs) {
+            val pack = boosterGenerator.generateBooster("CON")
+            withClue("pack ${pack.map { it.name }}") {
+                pack.size shouldBe 14
+                pack.map { it.name }.toSet().size shouldBe 14
+                pack.all { it.name in eligibleNames } shouldBe true
+                pack.count { it.metadata.rarity == Rarity.COMMON } shouldBe 10
+                pack.count { it.metadata.rarity == Rarity.UNCOMMON } shouldBe 3
+            }
+            mythics += pack.count { it.metadata.rarity == Rarity.MYTHIC }
+        }
+        // 35 rares printed twice and 10 mythics once.
+        (mythics.toDouble() / packs) shouldBe (0.125 plusOrMinus 0.02)
+        boosterGenerator.getBasicLands("CON").keys shouldBe setOf("Plains", "Island", "Swamp", "Mountain", "Forest")
+    }
+
+    test("Alara Reborn draft pack is 10 commons, 3 uncommons and one rare or mythic, with Shards of Alara basics") {
+        // Draft Booster (mtg.wtf/pack/arb): 10 commons, 3 uncommons, a rare or mythic (rares 2/80, mythics 1/80)
+        // and a Shards of Alara basic (supplied at deck building — Alara Reborn printed none). The foil replacing a
+        // common in 9 packs of 40 is cosmetic.
+        val arb = boosterGenerator.availableSets["ARB"].shouldNotBeNull()
+        arb.fullyImplemented shouldBe true
+        arb.boosterStrategy shouldBe StandardBooster(commons = 10, mythicChance = 0.125)
+        val eligible = arb.cards.filter { it.metadata.inBooster && !it.typeLine.isFreelyAddedBasicLand }
+        // Scryfall `set:arb is:booster` (60 / 40 / 35 / 10): every card opens, Terminate and Meddling Mage too.
+        eligible.groupingBy { it.metadata.rarity }.eachCount() shouldBe mapOf(
+            Rarity.COMMON to 60, Rarity.UNCOMMON to 40, Rarity.RARE to 35, Rarity.MYTHIC to 10,
+        )
+        val eligibleNames = eligible.mapTo(hashSetOf()) { it.name }
+        var mythics = 0
+        val packs = 4000
+        repeat(packs) {
+            val pack = boosterGenerator.generateBooster("ARB")
+            withClue("pack ${pack.map { it.name }}") {
+                pack.size shouldBe 14
+                pack.map { it.name }.toSet().size shouldBe 14
+                pack.all { it.name in eligibleNames } shouldBe true
+                pack.count { it.metadata.rarity == Rarity.COMMON } shouldBe 10
+                pack.count { it.metadata.rarity == Rarity.UNCOMMON } shouldBe 3
+            }
+            mythics += pack.count { it.metadata.rarity == Rarity.MYTHIC }
+        }
+        // 35 rares printed twice and 10 mythics once.
+        (mythics.toDouble() / packs) shouldBe (0.125 plusOrMinus 0.02)
+        boosterGenerator.getBasicLands("ARB").keys shouldBe setOf("Plains", "Island", "Swamp", "Mountain", "Forest")
+    }
+
+    test("Shadowmoor draft pack is 11 commons, 3 uncommons and a rare") {
+        // Draft Booster (mtg.wtf/pack/shm): 11 commons, 3 uncommons and a rare — no mythics in 2008, no basic
+        // land slot (basics are supplied at deck building). The foil replacing a common in 9 packs of 40 is cosmetic.
+        val shm = boosterGenerator.availableSets["SHM"].shouldNotBeNull()
+        shm.fullyImplemented shouldBe true
+        shm.boosterStrategy shouldBe StandardBooster(commons = 11, mythicChance = 0.0)
+        val eligible = shm.cards.filter { it.metadata.inBooster && !it.typeLine.isFreelyAddedBasicLand }
+        // Scryfall `set:shm is:booster -t:basic` (121 / 80 / 80): every non-basic card opens.
+        eligible.groupingBy { it.metadata.rarity }.eachCount() shouldBe mapOf(
+            Rarity.COMMON to 121, Rarity.UNCOMMON to 80, Rarity.RARE to 80,
+        )
+        val eligibleNames = eligible.mapTo(hashSetOf()) { it.name }
+        repeat(500) {
+            val pack = boosterGenerator.generateBooster("SHM")
+            withClue("pack ${pack.map { it.name }}") {
+                pack.size shouldBe 15
+                pack.map { it.name }.toSet().size shouldBe 15
+                pack.all { it.name in eligibleNames } shouldBe true
+                pack.count { it.metadata.rarity == Rarity.COMMON } shouldBe 11
+                pack.count { it.metadata.rarity == Rarity.UNCOMMON } shouldBe 3
+                pack.count { it.metadata.rarity == Rarity.RARE } shouldBe 1
+            }
+        }
+        boosterGenerator.getBasicLands("SHM").keys shouldBe setOf("Plains", "Island", "Swamp", "Mountain", "Forest")
+    }
+
+    test("Future Sight draft pack is 11 commons, 3 uncommons and a rare, with Time Spiral basics") {
+        // Draft Booster (mtg.wtf/pack/fut): 11 commons, 3 uncommons and a rare from 60 / 60 / 60 sheets; the
+        // futureshifted cards share those sheets. No mythics in 2007, no basic land slot (Future Sight printed
+        // none; Time Spiral's are supplied at deck building). The foil replacing a common in 9 packs of 40 is
+        // cosmetic.
+        val fut = boosterGenerator.availableSets["FUT"].shouldNotBeNull()
+        fut.fullyImplemented shouldBe true
+        fut.boosterStrategy shouldBe StandardBooster(commons = 11, mythicChance = 0.0)
+        val eligible = fut.cards.filter { it.metadata.inBooster && !it.typeLine.isFreelyAddedBasicLand }
+        // Scryfall `set:fut is:booster -t:basic` (60 / 60 / 60): every card opens.
+        eligible.groupingBy { it.metadata.rarity }.eachCount() shouldBe mapOf(
+            Rarity.COMMON to 60, Rarity.UNCOMMON to 60, Rarity.RARE to 60,
+        )
+        val eligibleNames = eligible.mapTo(hashSetOf()) { it.name }
+        repeat(500) {
+            val pack = boosterGenerator.generateBooster("FUT")
+            withClue("pack ${pack.map { it.name }}") {
+                pack.size shouldBe 15
+                pack.map { it.name }.toSet().size shouldBe 15
+                pack.all { it.name in eligibleNames } shouldBe true
+                pack.count { it.metadata.rarity == Rarity.COMMON } shouldBe 11
+                pack.count { it.metadata.rarity == Rarity.UNCOMMON } shouldBe 3
+                pack.count { it.metadata.rarity == Rarity.RARE } shouldBe 1
+            }
+        }
+        boosterGenerator.getBasicLands("FUT").keys shouldBe setOf("Plains", "Island", "Swamp", "Mountain", "Forest")
+    }
+
+    test("Morningtide draft pack is 11 commons, 3 uncommons and a rare, with Lorwyn basics") {
+        // Draft Booster (mtg.wtf/pack/mor): 11 commons, 3 uncommons and a rare — no mythics in 2008, no basic
+        // land slot (Morningtide printed none; Lorwyn's are supplied at deck building). The foil replacing a
+        // common in 9 packs of 40 is cosmetic.
+        val mor = boosterGenerator.availableSets["MOR"].shouldNotBeNull()
+        mor.fullyImplemented shouldBe true
+        mor.boosterStrategy shouldBe StandardBooster(commons = 11, mythicChance = 0.0)
+        val eligible = mor.cards.filter { it.metadata.inBooster && !it.typeLine.isFreelyAddedBasicLand }
+        // Scryfall `set:mor is:booster -t:basic` (60 / 40 / 50): every card opens.
+        eligible.groupingBy { it.metadata.rarity }.eachCount() shouldBe mapOf(
+            Rarity.COMMON to 60, Rarity.UNCOMMON to 40, Rarity.RARE to 50,
+        )
+        val eligibleNames = eligible.mapTo(hashSetOf()) { it.name }
+        repeat(500) {
+            val pack = boosterGenerator.generateBooster("MOR")
+            withClue("pack ${pack.map { it.name }}") {
+                pack.size shouldBe 15
+                pack.map { it.name }.toSet().size shouldBe 15
+                pack.all { it.name in eligibleNames } shouldBe true
+                pack.count { it.metadata.rarity == Rarity.COMMON } shouldBe 11
+                pack.count { it.metadata.rarity == Rarity.UNCOMMON } shouldBe 3
+                pack.count { it.metadata.rarity == Rarity.RARE } shouldBe 1
+            }
+        }
+        boosterGenerator.getBasicLands("MOR").keys shouldBe setOf("Plains", "Island", "Swamp", "Mountain", "Forest")
+    }
+
+    test("Eventide draft pack is 11 commons, 3 uncommons and a rare, with Shadowmoor basics") {
+        // Draft Booster (mtg.wtf/pack/eve): 11 commons, 3 uncommons and a rare — no mythics in 2008, no basic
+        // land slot (Eventide printed none; Shadowmoor's are supplied at deck building). The foil replacing a
+        // common in 9 packs of 40 is cosmetic.
+        val eve = boosterGenerator.availableSets["EVE"].shouldNotBeNull()
+        eve.fullyImplemented shouldBe true
+        eve.boosterStrategy shouldBe StandardBooster(commons = 11, mythicChance = 0.0)
+        val eligible = eve.cards.filter { it.metadata.inBooster && !it.typeLine.isFreelyAddedBasicLand }
+        // Scryfall `set:eve is:booster` (60 / 60 / 60): every card opens.
+        eligible.groupingBy { it.metadata.rarity }.eachCount() shouldBe mapOf(
+            Rarity.COMMON to 60, Rarity.UNCOMMON to 60, Rarity.RARE to 60,
+        )
+        val eligibleNames = eligible.mapTo(hashSetOf()) { it.name }
+        repeat(500) {
+            val pack = boosterGenerator.generateBooster("EVE")
+            withClue("pack ${pack.map { it.name }}") {
+                pack.size shouldBe 15
+                pack.map { it.name }.toSet().size shouldBe 15
+                pack.all { it.name in eligibleNames } shouldBe true
+                pack.count { it.metadata.rarity == Rarity.COMMON } shouldBe 11
+                pack.count { it.metadata.rarity == Rarity.UNCOMMON } shouldBe 3
+                pack.count { it.metadata.rarity == Rarity.RARE } shouldBe 1
+            }
+        }
+        boosterGenerator.getBasicLands("EVE").keys shouldBe setOf("Plains", "Island", "Swamp", "Mountain", "Forest")
+    }
+
+    test("Tenth Edition draft pack is 10 commons, 3 uncommons and a rare") {
+        // Tenth Edition booster (mtg.wtf/pack/10e): 10 commons, 3 uncommons, a rare and a basic land
+        // (supplied at deck building). No mythics; the foil replacing a common in 1 pack of 7 is cosmetic.
+        val tenE = boosterGenerator.availableSets["10E"].shouldNotBeNull()
+        tenE.fullyImplemented shouldBe true
+        tenE.boosterStrategy shouldBe StandardBooster(commons = 10, mythicChance = 0.0)
+        val eligible = tenE.cards.filter { it.metadata.inBooster && !it.typeLine.isFreelyAddedBasicLand }
+        // Scryfall `set:10e is:booster -t:basic` (121 / 121 / 121): every card opens.
+        eligible.groupingBy { it.metadata.rarity }.eachCount() shouldBe mapOf(
+            Rarity.COMMON to 121, Rarity.UNCOMMON to 121, Rarity.RARE to 121,
+        )
+        val eligibleNames = eligible.mapTo(hashSetOf()) { it.name }
+        repeat(1000) {
+            val pack = boosterGenerator.generateBooster("10E")
+            withClue("pack ${pack.map { it.name }}") {
+                pack.size shouldBe 14
+                pack.map { it.name }.toSet().size shouldBe 14
+                pack.all { it.name in eligibleNames } shouldBe true
+                pack.count { it.metadata.rarity == Rarity.COMMON } shouldBe 10
+                pack.count { it.metadata.rarity == Rarity.UNCOMMON } shouldBe 3
+                pack.count { it.metadata.rarity == Rarity.RARE } shouldBe 1
+            }
+        }
+        boosterGenerator.getBasicLands("10E").keys shouldBe setOf("Plains", "Island", "Swamp", "Mountain", "Forest")
+    }
+
+    test("Magic 2010 draft pack is 10 commons, 3 uncommons and one rare or mythic") {
+        // Draft Booster (mtg.wtf/pack/m10): 10 commons, 3 uncommons, a rare or mythic (rares 2/121, mythics 1/121)
+        // and a basic land (supplied at deck building). The foil replacing a common in 9 packs of 40 is cosmetic.
+        val m10 = boosterGenerator.availableSets["M10"].shouldNotBeNull()
+        m10.fullyImplemented shouldBe true
+        m10.boosterStrategy shouldBe StandardBooster(commons = 10, mythicChance = 15.0 / 121)
+        val eligible = m10.cards.filter { it.metadata.inBooster && !it.typeLine.isFreelyAddedBasicLand }
+        // Scryfall `set:m10 is:booster -t:basic` (101 / 60 / 53 / 15): every card opens.
+        eligible.groupingBy { it.metadata.rarity }.eachCount() shouldBe mapOf(
+            Rarity.COMMON to 101, Rarity.UNCOMMON to 60, Rarity.RARE to 53, Rarity.MYTHIC to 15,
+        )
+        val eligibleNames = eligible.mapTo(hashSetOf()) { it.name }
+        var mythics = 0
+        val packs = 4000
+        repeat(packs) {
+            val pack = boosterGenerator.generateBooster("M10")
+            withClue("pack ${pack.map { it.name }}") {
+                pack.size shouldBe 14
+                pack.map { it.name }.toSet().size shouldBe 14
+                pack.all { it.name in eligibleNames } shouldBe true
+                pack.count { it.metadata.rarity == Rarity.COMMON } shouldBe 10
+                pack.count { it.metadata.rarity == Rarity.UNCOMMON } shouldBe 3
+            }
+            mythics += pack.count { it.metadata.rarity == Rarity.MYTHIC }
+        }
+        // 53 rares printed twice and 15 mythics once.
+        (mythics.toDouble() / packs) shouldBe ((15.0 / 121) plusOrMinus 0.02)
+        boosterGenerator.getBasicLands("M10").keys shouldBe setOf("Plains", "Island", "Swamp", "Mountain", "Forest")
+
+        // A host ban leaves the banned commons' slots to other commons.
+        val banned = eligible.filter { it.metadata.rarity == Rarity.COMMON }.take(5).mapTo(hashSetOf()) { it.name }
+        repeat(200) {
+            val pack = boosterGenerator.generateBooster("M10", bannedCardNames = banned)
             withClue("pack ${pack.map { it.name }}") {
                 pack.size shouldBe 14
                 pack.none { it.name in banned } shouldBe true
@@ -1732,6 +2000,47 @@ class GameBeansConfigBoosterPoolTest : FunSpec({
         (dfcRarities.getOrDefault(Rarity.MYTHIC, 0).toDouble() / packs) shouldBe (0.025 plusOrMinus 0.01)
     }
 
+    test("Planar Chaos draft pack is 8 commons, 2 uncommons and a rare plus 4 colour-shifted cards, with Time Spiral basics") {
+        // Draft Booster (mtg.wtf/pack/plc): 8 commons, 2 uncommons and a rare from the 120 ordinary cards, then
+        // 3 colour-shifted commons and 1 colour-shifted uncommon or rare (that sheet prints each uncommon twice,
+        // each rare once). No mythics in 2007, no basic land slot (Planar Chaos printed none; Time Spiral's are
+        // supplied at deck building). The foil replacing a common in 9 packs of 40 is cosmetic.
+        val plc = boosterGenerator.availableSets["PLC"].shouldNotBeNull()
+        plc.fullyImplemented shouldBe true
+        plc.boosterStrategy.shouldBeInstanceOf<DedicatedSlotBooster>()
+        val eligible = plc.cards.filter { it.metadata.inBooster && !it.typeLine.isBasicLand }
+        // Scryfall `set:plc is:booster -t:basic` (60 / 55 / 50): every card opens.
+        eligible.groupingBy { it.metadata.rarity }.eachCount() shouldBe mapOf(
+            Rarity.COMMON to 60, Rarity.UNCOMMON to 55, Rarity.RARE to 50,
+        )
+        // Scryfall `set:plc frame:colorshifted`: 20 commons, 15 uncommons, 10 rares.
+        val shifted = eligible.filter { it.name in PlanarChaosSet.COLOUR_SHIFTED }
+        shifted.size shouldBe PlanarChaosSet.COLOUR_SHIFTED.size
+        shifted.groupingBy { it.metadata.rarity }.eachCount() shouldBe mapOf(
+            Rarity.COMMON to 20, Rarity.UNCOMMON to 15, Rarity.RARE to 10,
+        )
+        val eligibleNames = eligible.mapTo(hashSetOf()) { it.name }
+        var shiftedRares = 0
+        val packs = 4000
+        repeat(packs) {
+            val pack = boosterGenerator.generateBooster("PLC")
+            val (onSheet, ordinary) = pack.partition { it.name in PlanarChaosSet.COLOUR_SHIFTED }
+            withClue("pack ${pack.map { it.name }}") {
+                pack.size shouldBe 15
+                pack.map { it.name }.toSet().size shouldBe 15
+                pack.all { it.name in eligibleNames } shouldBe true
+                ordinary.count { it.metadata.rarity == Rarity.COMMON } shouldBe 8
+                ordinary.count { it.metadata.rarity == Rarity.UNCOMMON } shouldBe 2
+                ordinary.count { it.metadata.rarity == Rarity.RARE } shouldBe 1
+                onSheet.size shouldBe 4
+                onSheet.count { it.metadata.rarity == Rarity.COMMON } shouldBe 3
+            }
+            shiftedRares += onSheet.count { it.metadata.rarity == Rarity.RARE }
+        }
+        (shiftedRares.toDouble() / packs) shouldBe (0.25 plusOrMinus 0.03)
+        boosterGenerator.getBasicLands("PLC").keys shouldBe setOf("Plains", "Island", "Swamp", "Mountain", "Forest")
+    }
+
     test("Eldritch Moon draft pack opens a double-faced or meld card beside 9 commons, 3 uncommons and a rare") {
         // Draft Booster (collation per mtg.wtf/pack/emn-draft, after lethe.xyz): 8 single-faced commons, 3 uncommons,
         // a single-faced rare or mythic, one double-faced-or-meld common or uncommon (sheet: each common x5, each
@@ -2234,6 +2543,7 @@ class GameBeansConfigBoosterPoolTest : FunSpec({
             "MKM" to 13, "OTJ" to 13, "MH3" to 13, "BLB" to 13, "DSK" to 14, "FDN" to 14, "INR" to 13,
             "DFT" to 14, "TDM" to 14, "FIN" to 14, "EOE" to 13, "SPM" to 14, "TLA" to 14, "ECL" to 13,
             "TMT" to 14, "SOS" to 13, "MSH" to 14, "HOB" to 14, "ZNR" to 14, "STX" to 15,
+            "PLC" to 15, "FUT" to 15,
         )
         for ((code, size) in expected) {
             boosterGenerator.availableSets[code].shouldNotBeNull().fullyImplemented shouldBe true

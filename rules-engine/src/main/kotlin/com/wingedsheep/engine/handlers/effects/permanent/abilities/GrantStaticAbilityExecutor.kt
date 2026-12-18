@@ -10,6 +10,7 @@ import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.scripting.CantBeBlockedBy
+import com.wingedsheep.sdk.scripting.CardsInZonesCantBeTargeted
 import com.wingedsheep.sdk.scripting.LookAtTopOfLibrary
 import com.wingedsheep.sdk.scripting.PlayFromTopWithAlternativeCost
 import com.wingedsheep.sdk.scripting.StaticAbility
@@ -35,7 +36,7 @@ class GrantStaticAbilityExecutor : EffectExecutor<GrantStaticAbilityEffect> {
         effect: GrantStaticAbilityEffect,
         context: EffectContext
     ): EffectResult {
-        val targetId = context.resolveTarget(effect.target)
+        val targetId = context.resolveTarget(effect.target, state)
             ?: return EffectResult.error(state, "No valid target for static ability grant")
 
         state.getEntity(targetId)
@@ -87,12 +88,15 @@ class GrantStaticAbilityExecutor : EffectExecutor<GrantStaticAbilityEffect> {
             // A permanent that gains a static ability has it like a printed one: its layer-system
             // half is projected (see GrantedStaticAbility.layerTimestamp). Point-of-use readers
             // keep consulting the record for the halves that never lower to a continuous effect.
-            layerTimestamp = if (onBattlefield) state.timestamp else null
+            // A graveyard card's grant is dated too, so a later "Cards in graveyards lose all
+            // abilities" takes it (CR 613.7).
+            layerTimestamp = state.timestamp,
+            isAbility = effect.gainsAbility
         )
 
         val newState = state.copy(
             grantedStaticAbilities = state.grantedStaticAbilities + grant
-        )
+        ).tick()
 
         return EffectResult.success(newState, listOf(StaticAbilityGrantedEvent(targetId)))
     }
@@ -120,6 +124,18 @@ class GrantStaticAbilityExecutor : EffectExecutor<GrantStaticAbilityEffect> {
         is PlayFromTopWithAlternativeCost -> {
             val baked = ResolutionFilterBaker.bakePlayer(ability.libraryOwner, context, state)
             if (baked == ability.libraryOwner) ability else ability.copy(libraryOwner = baked)
+        }
+        // Sen Triplets: "that player's hand" is the target opponent, fixed as the grant resolves.
+        is com.wingedsheep.sdk.scripting.PlayFromHandOf -> {
+            val baked = ResolutionFilterBaker.bakePlayer(ability.handOwner, context, state)
+            if (baked == ability.handOwner) ability else ability.copy(handOwner = baked)
+        }
+        // Vines of Vastwood: "spells and abilities your opponents control can't target that
+        // creature this turn" — a lock the caster holds, pinned to the creature the spell targeted.
+        // The spell (and its targets) are gone by the time a later spell picks targets.
+        is CardsInZonesCantBeTargeted -> {
+            val baked = ResolutionFilterBaker.bake(ability.filter, context, state)
+            if (baked == ability.filter) ability else ability.copy(filter = baked)
         }
         else -> ability
     }

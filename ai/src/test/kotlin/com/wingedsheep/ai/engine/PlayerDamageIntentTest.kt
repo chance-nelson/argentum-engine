@@ -35,6 +35,15 @@ class PlayerDamageIntentTest : ScenarioTestBase() {
             self.tags shouldNotContain IntentTag.REMOVAL
         }
 
+        test("damage to the player or planeswalker an attacker is attacking is a clock, not removal") {
+            // Mage Slayer's "it deals damage equal to its power to the player or planeswalker it's attacking".
+            for (name in listOf("Mage Slayer", "Hellrider")) {
+                val intent = CardIntentAnalyzer.analyze(cardRegistry.getCard(name)!!)
+                intent.tags shouldContain IntentTag.DAMAGE_TO_PLAYERS
+                intent.tags shouldNotContain IntentTag.REMOVAL
+            }
+        }
+
         test("a symmetric life loss drains the opponents too, while losing only our own life does not") {
             // Rabid Bloodsucker's "when this creature enters, each player loses 2 life".
             CardIntentAnalyzer.analyze(cardRegistry.getCard("Rabid Bloodsucker")!!).tags shouldContain
@@ -43,6 +52,16 @@ class PlayerDamageIntentTest : ScenarioTestBase() {
                 setOf(IntentTag.DAMAGE_TO_PLAYERS)
             CardIntentAnalyzer.analyzeEffect(Effects.LoseLife(2, EffectTarget.Controller)).tags shouldNotContain
                 IntentTag.DAMAGE_TO_PLAYERS
+        }
+
+        test("each player losing life in a loop over every player drains the opponents too") {
+            // Stronghold Discipline's "each player loses 1 life for each creature they control".
+            CardIntentAnalyzer.analyze(cardRegistry.getCard("Stronghold Discipline")!!).tags shouldContain
+                IntentTag.DAMAGE_TO_PLAYERS
+            // Over only ourselves, the same loss is a price.
+            CardIntentAnalyzer.analyzeEffect(
+                Effects.ForEachPlayer(Player.You, Effects.LoseLife(2, EffectTarget.Controller))
+            ).tags shouldNotContain IntentTag.DAMAGE_TO_PLAYERS
         }
     }
 }

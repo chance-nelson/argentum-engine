@@ -9,11 +9,13 @@ import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.scripting.conditions.Condition
 import com.wingedsheep.sdk.scripting.costs.CostAtom
 import com.wingedsheep.sdk.scripting.effects.Effect
+import com.wingedsheep.sdk.scripting.effects.ManaSpellRider
 import com.wingedsheep.sdk.scripting.effects.ManaSpentAsAnyColor
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.text.TextReplacer
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 import com.wingedsheep.sdk.scripting.util.numberToWord
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlinx.serialization.SerialName
@@ -241,7 +243,7 @@ data class CompositeStaticAbility(
 ) : StaticAbility {
     override val description: String = abilities.joinToString("; ") { it.description }
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
-        val newAbilities = abilities.map { it.applyTextReplacement(replacer) }
+        val newAbilities = abilities.applyTextReplacement(replacer)
         return if (newAbilities != abilities) copy(abilities = newAbilities) else this
     }
 }
@@ -729,13 +731,11 @@ data class PlayFromTopWithAlternativeCost(
  *   through this permission — Falco Spara, Pactweaver's "by removing a counter from a creature you
  *   control in addition to paying their other costs". Not owed when another cost-free permission
  *   (Future Sight, a costless grant) also covers the card. Null for none.
- * @property castThisWayKeyword The cast-this-way rider: a spell cast from the top through this
- *   permission gains this keyword, and the permanent it becomes keeps it for
- *   [castThisWayKeywordDuration] — Thundermane Dragon's "If you cast a creature spell this way, it
- *   gains haste until end of turn". Frozen onto the spell as it is cast, so it holds even if the
- *   granting permanent leaves before the spell resolves; a spell that never resolves carries
- *   nothing. Null for none.
- * @property castThisWayKeywordDuration How long the resulting permanent keeps [castThisWayKeyword].
+ * @property castThisWayRider What a spell cast from the top through this permission gets — Thundermane
+ *   Dragon's "If you cast a creature spell this way, it gains haste until end of turn". The rider's
+ *   own filter is the printed "a creature spell". Frozen onto the spell as it is cast, so it holds
+ *   even if the granting permanent leaves before the spell resolves; a spell that never resolves
+ *   carries nothing. Null for none.
  */
 @SerialName("CastSpellTypesFromTopOfLibrary")
 @Serializable
@@ -748,15 +748,14 @@ data class CastSpellTypesFromTopOfLibrary(
      */
     val maxCastsPerTurn: Int? = null,
     val additionalCost: AdditionalCost? = null,
-    val castThisWayKeyword: Keyword? = null,
-    val castThisWayKeywordDuration: Duration = Duration.EndOfTurn,
+    val castThisWayRider: ManaSpellRider? = null,
 ) : StaticAbility {
     init {
         // The engine grants the rider whenever this permission covers the cast and no other route
         // (a card-specific MayPlay, a payment-changing play-from-top grant) takes it over; a limit
         // or extra cost would need the rider tied to the use that is actually charged.
-        require(castThisWayKeyword == null || (maxCastsPerTurn == null && additionalCost == null)) {
-            "castThisWayKeyword is only supported on unlimited, cost-free top-of-library permissions"
+        require(castThisWayRider == null || (maxCastsPerTurn == null && additionalCost == null)) {
+            "castThisWayRider is only supported on unlimited, cost-free top-of-library permissions"
         }
     }
     override val description: String = buildString {
@@ -769,11 +768,7 @@ data class CastSpellTypesFromTopOfLibrary(
             append(" by ${additionalCost.description.replaceFirstChar { it.lowercase() }} in addition to paying their other costs")
         }
         append(".")
-        if (castThisWayKeyword != null) {
-            append(" If you cast a spell this way, it gains ${castThisWayKeyword.displayName.lowercase()}")
-            castThisWayKeywordDuration.description.takeIf { it.isNotEmpty() }?.let { append(" $it") }
-            append(".")
-        }
+        if (castThisWayRider != null) append(" ${castThisWayRider.castThisWayDescription}.")
     }
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
@@ -885,18 +880,24 @@ data object PlayersRevealTopOfLibrary : StaticAbility {
  *   Defaults to every land; Isu the Abominable narrows it to snow lands ("you may play snow lands and
  *   cast snow spells from the top of your library"). Evaluated against the card in the library, so
  *   only printed characteristics are seen.
+ * @property castThisWayRider What a spell cast from the top through this permission gets — Mikey & Don,
+ *   Party Planners' "If you cast a creature spell this way, that creature enters with an additional
+ *   +1/+1 counter on it". The same axis as [CastSpellTypesFromTopOfLibrary.castThisWayRider]: frozen
+ *   onto the spell as it is cast, and never given to a spell cast from the top by another route.
  */
 @SerialName("PlayLandsAndCastFilteredFromTopOfLibrary")
 @Serializable
 data class PlayLandsAndCastFilteredFromTopOfLibrary(
     val spellFilter: GameObjectFilter?,
-    val landFilter: GameObjectFilter = GameObjectFilter.Land
+    val landFilter: GameObjectFilter = GameObjectFilter.Land,
+    val castThisWayRider: ManaSpellRider? = null,
 ) : StaticAbility {
     override val description: String = buildString {
         append("You may play ")
         append(if (landFilter == GameObjectFilter.Land) "lands" else "${landFilter.description}s")
         if (spellFilter != null) append(" and cast spells matching ${spellFilter.description}")
         append(" from the top of your library.")
+        if (castThisWayRider != null) append(" ${castThisWayRider.castThisWayDescription}.")
     }
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newSpellFilter = spellFilter?.applyTextReplacement(replacer)
@@ -968,6 +969,49 @@ data object PlayersPlayWithHandsRevealed : StaticAbility {
 }
 
 /**
+ * The **holder** plays with their hand revealed (to all players) — "that player plays with their
+ * hand revealed this turn" (Sen Triplets). Visibility-only; it grants no other game effect.
+ *
+ * The self-scoped sibling of [OpponentsPlayWithHandsRevealed] (opens every opponent's hand to its
+ * controller) and [PlayersPlayWithHandsRevealed] (opens every hand to everyone): neither can name
+ * one player's hand, and a resolved effect that reveals a target player's hand for a duration has
+ * nothing else to grant. It is granted onto that player — `Effects.GrantStaticAbility(
+ * PlayWithHandRevealed, target = thatPlayer)` — whose grant then lasts the effect's duration.
+ */
+@SerialName("PlayWithHandRevealed")
+@Serializable
+data object PlayWithHandRevealed : StaticAbility {
+    override val description: String = "You play with your hand revealed."
+}
+
+/**
+ * The holder may play lands and cast spells from [handOwner]'s hand — "You may play lands and
+ * cast spells from that player's hand this turn" (Sen Triplets). The hand sibling of
+ * [PlayFromTopWithAlternativeCost], whose `libraryOwner` names the library it opens the same way.
+ *
+ * Only *where* the card may be played from changes: normal timing and the land-play allowance
+ * still apply (CR 305.2 / 307.1 — the card's ruling: "doesn't allow you to play more than one land
+ * during your turn or change when you may cast spells"), the holder pays every cost and controls
+ * the spell and the permanent it becomes. Abilities of the cards in that hand (cycling, channel)
+ * are not opened to the holder.
+ *
+ * Neither [MayPlayCardsFromExile] (its zones mean the holder's own graveyard/sideboard, or any
+ * exile — a hand is always its owner's) nor [PlayFromTopWithAlternativeCost] (one top card, an
+ * alternative cost) takes another player's whole hand.
+ *
+ * @property handOwner Whose hand opens, read relative to the holder. A granted copy names a target
+ *   player and is pinned to a concrete [EffectTarget.SpecificEntity] when the grant resolves.
+ */
+@SerialName("PlayFromHandOf")
+@Serializable
+data class PlayFromHandOf(
+    val handOwner: EffectTarget,
+) : StaticAbility {
+    override val description: String =
+        "You may play lands and cast spells from ${handOwner.description}'s hand."
+}
+
+/**
  * You may cast this card from specified zones (e.g., graveyard, exile).
  * This is an intrinsic property of the card, checked when the card is in a matching zone.
  * Used for Squee, the Immortal (graveyard + exile).
@@ -1004,6 +1048,8 @@ data object PlayersPlayWithHandsRevealed : StaticAbility {
  * a non-mana half ("and exiling four other cards from your graveyard", Squee, Dubious Monarch) is
  * [additionalCost]. Unlike escape (CR 702.138) the cast confers no "escaped" designation and the
  * card isn't exiled on resolution. Exclusive with [castUsing], whose ability names its own price.
+ * A cast through it is recorded as the `SELF_ZONE` alternative cost, so the printed "If you do, …"
+ * rider reads [com.wingedsheep.sdk.dsl.Conditions.SelfZoneCostWasPaid] (Worldheart Phoenix).
  *
  * [exileCastThisWay] is the instant/sorcery exile rider [MayCastFromGraveyard] carries, scoped to
  * this permission: "If you cast this card this way and it would be put into your graveyard, exile
@@ -1693,7 +1739,8 @@ data class LegendRuleDoesNotApplyTo(
 /**
  * [player] skips every [part] for as long as this static applies — "Skip your draw step."
  * (Colfenor's Plans, Necrodominance; [player] = [Player.You]) and "Players skip their untap
- * steps." (Stasis; [Player.Each]).
+ * steps." (Stasis; [Player.Each]). Hellbent's "Skip your upkeep step if you have no cards in hand."
+ * (Gibbering Descent) is this inside a [ConditionalStaticAbility].
  *
  * A turn-based read rather than a continuous-projection effect: the engine scans the battlefield
  * (and granted statics) as the step begins, resolving [player] from each source's controller, and
@@ -1701,8 +1748,10 @@ data class LegendRuleDoesNotApplyTo(
  * [CompositeStaticAbility] wrappers are unwrapped. Unlike the one-shot and this-turn
  * [com.wingedsheep.sdk.scripting.effects.SkipStepOrPhaseEffect], it is never consumed.
  *
- * Only [com.wingedsheep.sdk.core.TurnPart.UNTAP_STEP] and
- * [com.wingedsheep.sdk.core.TurnPart.DRAW_STEP] have a standing reader.
+ * Only the beginning phase's three steps have a standing reader
+ * ([com.wingedsheep.sdk.core.TurnPart.UNTAP_STEP], [com.wingedsheep.sdk.core.TurnPart.UPKEEP_STEP]
+ * and [com.wingedsheep.sdk.core.TurnPart.DRAW_STEP]). An upkeep skip is read as each upkeep step,
+ * natural or additional, would begin; one already under way goes on (CR 614.10).
  */
 @SerialName("SkipStepOrPhase")
 @Serializable
@@ -1721,8 +1770,11 @@ data class SkipStepOrPhase(
 
     companion object {
         /** The parts the engine reads a standing skip for. */
-        val SUPPORTED: Set<com.wingedsheep.sdk.core.TurnPart> =
-            setOf(com.wingedsheep.sdk.core.TurnPart.UNTAP_STEP, com.wingedsheep.sdk.core.TurnPart.DRAW_STEP)
+        val SUPPORTED: Set<com.wingedsheep.sdk.core.TurnPart> = setOf(
+            com.wingedsheep.sdk.core.TurnPart.UNTAP_STEP,
+            com.wingedsheep.sdk.core.TurnPart.UPKEEP_STEP,
+            com.wingedsheep.sdk.core.TurnPart.DRAW_STEP,
+        )
     }
 }
 
@@ -2558,6 +2610,32 @@ data object FreeFirstEquipEachTurn : StaticAbility {
 @Serializable
 data object FreeCyclingCosts : StaticAbility {
     override val description: String = "You may pay {0} rather than pay cycling costs"
+}
+
+/**
+ * The controller may pay {0} rather than pay the [keyword] cost of a payment that keyword's own
+ * ability asks for — Thick-Skinned Goblin's "You may pay {0} rather than pay the echo cost for
+ * permanents you control". The engine reads it where a [com.wingedsheep.sdk.scripting.effects.PayOrSufferEffect]
+ * whose `keyword` is [keyword] resolves — today only `echo(…)` marks its payment, so another
+ * keyword here has nothing to waive — and offers the payer three answers: the printed cost, {0},
+ * or not paying (Thick-Skinned Goblin ruling, 2006-09-25). Paying {0} *is* paying that cost, so
+ * "when this creature's echo cost is paid" (Shah of Naar Isle) triggers either way.
+ *
+ * "For permanents you control" is the payer's scope, not an extra filter: an upkeep keyword cost
+ * (echo) is only ever paid by the controller of the permanent whose ability asks for it, so the
+ * grant is checked against the payer. Gate it with a [ConditionalStaticAbility] for an "as long as".
+ *
+ * Not [FreeCyclingCosts] — cycling is an activated ability the legal-action enumerator prices
+ * before activation (and it is no [Keyword]); this is a payment asked for while an ability
+ * resolves. Not [FreeFirstEquipEachTurn] — a once-each-turn waiver of an activation cost.
+ */
+@SerialName("FreeKeywordCosts")
+@Serializable
+data class FreeKeywordCosts(val keyword: Keyword) : StaticAbility {
+    override val description: String = when (keyword) {
+        Keyword.ECHO -> "You may pay {0} rather than pay the echo cost for permanents you control"
+        else -> "You may pay {0} rather than pay ${keyword.displayName.lowercase()} costs"
+    }
 }
 
 /**

@@ -1,6 +1,7 @@
 package com.wingedsheep.engine.handlers.actions.ability
 
 import com.wingedsheep.engine.legalactions.utils.CastPermissionUtils
+import com.wingedsheep.engine.mechanics.durations.GrantDurationGate
 import com.wingedsheep.engine.mechanics.mana.IntrinsicManaAbilities
 import com.wingedsheep.engine.mechanics.mana.ManaAbilityLifeCost
 import com.wingedsheep.engine.registry.CardRegistry
@@ -10,6 +11,7 @@ import com.wingedsheep.engine.state.components.battlefield.ClassLevelComponent
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.EmblemOwnedActivatedAbilityComponent
 import com.wingedsheep.sdk.core.Color
+import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.CardDefinition
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.AbilityCost
@@ -122,9 +124,13 @@ internal class ActivatedAbilityResolver(
         val cardDefinitionId = container.get<CardComponent>()?.cardDefinitionId ?: return null
         val cardDef = cardRegistry.getCard(cardDefinitionId)
         val classLevel = container.get<ClassLevelComponent>()?.currentLevel
+        // Yixlid Jailer takes the abilities a card has *in* its graveyard. One that functions
+        // elsewhere is being looked up mid-activation, its source already paid into the graveyard.
+        val lostInGraveyard = state.projectedState.hasLostAbilitiesInGraveyard(sourceId)
+        fun lost(ability: ActivatedAbility) = lostInGraveyard && ability.activateFromZone == Zone.GRAVEYARD
 
         cardDef?.script?.effectiveActivatedAbilities(classLevel)
-            ?.firstOrNull { it.id == abilityId }
+            ?.firstOrNull { it.id == abilityId && !lost(it) }
             ?.let {
                 return ActivatedAbilityLookup.DirectDefinition(
                     it,
@@ -145,11 +151,15 @@ internal class ActivatedAbilityResolver(
             ?.let { return ActivatedAbilityLookup.EmblemOwned(it) }
 
         container.get<CardComponent>()?.copyActivatedAbilities
-            ?.firstOrNull { it.id == abilityId }
+            ?.firstOrNull { it.id == abilityId && !lost(it) }
             ?.let { return ActivatedAbilityLookup.CopyException(it) }
 
         state.grantedActivatedAbilities
-            .firstOrNull { it.entityId == sourceId && it.ability.id == abilityId }
+            .firstOrNull {
+                it.entityId == sourceId && it.ability.id == abilityId &&
+                    !GrantDurationGate.activatedGrantLost(state.projectedState, it) &&
+                    !(lost(it.ability) && state.projectedState.graveyardGrantLost(sourceId, it.timestamp))
+            }
             ?.ability
             ?.let { return ActivatedAbilityLookup.RuntimeGranted(it) }
 

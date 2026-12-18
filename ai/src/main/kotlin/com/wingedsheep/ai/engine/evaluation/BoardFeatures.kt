@@ -1,5 +1,8 @@
 package com.wingedsheep.ai.engine.evaluation
 
+import com.wingedsheep.engine.mechanics.AbsorbInstances
+import com.wingedsheep.engine.mechanics.durations.GrantDurationGate
+import com.wingedsheep.engine.mechanics.layers.containsKeyword
 import com.wingedsheep.engine.mechanics.targeting.UntargetableByRules
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.ai.engine.OpponentAggregate
@@ -36,9 +39,14 @@ import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.CardsInZonesCantBeTargeted
 import com.wingedsheep.sdk.scripting.StaticAbility
 import com.wingedsheep.sdk.scripting.predicates.StatePredicate
+import com.wingedsheep.sdk.scripting.effects.DealDamageEffect
 import com.wingedsheep.sdk.scripting.effects.DrawCardsEffect
+import com.wingedsheep.sdk.scripting.effects.LoseLifeEffect
+import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
+import com.wingedsheep.sdk.scripting.conditions.IsYourTurn
+import com.wingedsheep.sdk.scripting.conditions.PlayerAttackedWithCreaturesThisTurn
 
 // ═════════════════════════════════════════════════════════════════════════════
 // Life Differential
@@ -62,8 +70,16 @@ object LifeDifferential : BoardFeature {
         }
     }
 
-    private fun sideLifeValue(state: GameState, side: List<EntityId>): Double =
-        state.lifePoolsOf(side).sumOf { lifeValue(it) }
+    private fun sideLifeValue(state: GameState, side: List<EntityId>): Double {
+        if (state.delayedTriggers.isEmpty()) return state.lifePoolsOf(side).sumOf { lifeValue(it) }
+        // A waiting step-based burn or drain is life already spent: the step will come. Pricing it
+        // here is what makes paying to stop one (CR 116.2c — Quenchable Fire's {U}) read as worth
+        // the mana, and what credits the caster with the second half of the spell.
+        // One value per pool (CR 810.4): a shared Two-Headed Giant total owes every teammate's debt.
+        return side.groupBy { state.teamLifeOwnerOf(it) }.entries.sumOf { (owner, members) ->
+            lifeValue(state.lifeTotal(owner) - members.sumOf { pendingDelayedLifeLoss(state, it) })
+        }
+    }
 
     /**
      * Public so a consumer that wants to price *anticipated* life loss can charge it at exactly
@@ -386,7 +402,7 @@ object BoardPresence : BoardFeature {
             else Bound(
                 intents, sequenceLandsByUsableMana, creatureValuation, pendingLandDropIsMana, surplusAwareLands,
                 handAtRoot = if (sequenceLandsByUsableMana) root.getZone(playerId, Zone.HAND).toSet() else null,
-                modalLandRoot = if (sequenceLandsByUsableMana && surplusAwareLands) ModalLandRoot.of(root, playerId) else null,
+                modalLandRoot = if (sequenceLandsByUsableMana && surplusAwareLands) ModalLandRoot.of(root, playerId, intents) else null,
                 // Read once at the root, never at the leaf — see [StatRelevance] for why.
                 shownReach = if (creatureValuation.statsReadTheBoard) StatContext.shownReachAt(root, intents) else null,
             )
@@ -501,7 +517,7 @@ object BoardPresence : BoardFeature {
             .filter { handAtRoot == null || it in handAtRoot }
             .mapNotNull { state.getEntity(it)?.get<CardComponent>() }
             .filter { !it.isLand }
-            .map { it.manaValue } +
+            .flatMap { card -> intents.handCasts(card).map { it.manaValue } } +
             // A spell the line played away as its land face still asks the question. Throwing it
             // away did not make the mana idle — it removed what the mana was for, which the hand
             // count already charges. Without this, playing Pinnacle Monk as a seventh land while
@@ -554,10 +570,11 @@ object BoardPresence : BoardFeature {
             } else 0.0
             // [creatureBodyValue] already pays for one exalted instance through the keyword.
             val extraExalted = (exaltedInstances(projected, entityId, container, card) - 1).coerceAtLeast(0)
+            val extraAbsorb = (AbsorbInstances.total(state, projected, entityId) - 1).coerceAtLeast(0)
             val blocksAnyNumber = intents.isEnabled && !container.has<FaceDownComponent>() &&
                 !projected.hasLostAllAbilities(entityId) && intents.blocksAnyNumber(card.name)
             return (creatureValue(state, projected, entityId, container, creatureValuation, context, blocksAnyNumber) + growth + millValue + abilityValue +
-                extraExalted * EXALTED_INSTANCE_VALUE)
+                extraExalted * EXALTED_INSTANCE_VALUE + extraAbsorb * ABSORB_POINT_VALUE)
                 .coerceAtLeast(0.1)
         }
 
@@ -589,6 +606,15 @@ object BoardPresence : BoardFeature {
      * a little under vigilance's 0.8, about provoke's worth.
      */
     internal const val EXALTED_INSTANCE_VALUE = 0.5
+
+    /**
+     * One point of absorb: every hit on the creature, combat and burn alike, is 1 smaller, so it
+     * outlasts a point of toughness (0.4).
+     */
+    internal const val ABSORB_POINT_VALUE = 0.7
+
+    /** The projected spelling of every scoped protection — `PROTECTION_FROM_BLACK`, `PROTECTION_FROM_MANAVALUE_GTE_3`. */
+    internal const val PROTECTION_FROM_PREFIX = "PROTECTION_FROM_"
 
     private fun nonCreatureValue(
         state: GameState,
@@ -1023,10 +1049,14 @@ object BoardPresence : BoardFeature {
         if (Keyword.INGEST.name in keywords) value += 0.3
 
         // ── Survivability ──
+        // Absorb: a point off every hit ([permanentValue] adds the points past the first).
+        if (keywords.containsKeyword(Keyword.ABSORB)) value += ABSORB_POINT_VALUE
         if (Keyword.INDESTRUCTIBLE.name in keywords) value += 3.0
         if (Keyword.HEXPROOF.name in keywords) value += 1.5
         if (Keyword.SHROUD.name in keywords) value += 1.2
-        if (Keyword.PROTECTION.name in keywords) value += 1.0
+        // Protection projects as its scoped `PROTECTION_FROM_<quality>` keyword (white, mana value
+        // 3 or greater, Goblins …), never the bare PROTECTION the client badge shows.
+        if (Keyword.PROTECTION.name in keywords || keywords.any { it.startsWith(PROTECTION_FROM_PREFIX) }) value += 1.0
         // "Can't be the target of non<color> spells or abilities from non<color> sources" (Gaea's
         // Revenge): shroud against every colour but one, colorless included; "… of <color> spells
         // …" (Rebel Informer) shuts out a single colour's removal.
@@ -1190,7 +1220,7 @@ class ModalLandRoot(
     companion object {
         private val NONE = ModalLandRoot(emptyMap(), holdsALand = false, waived = false)
 
-        fun of(root: GameState, playerId: EntityId): ModalLandRoot {
+        fun of(root: GameState, playerId: EntityId, intents: IntentCatalog = IntentCatalog.NONE): ModalLandRoot {
             val hand = root.getZone(playerId, Zone.HAND)
                 .mapNotNull { id -> root.getEntity(id)?.get<CardComponent>()?.let { id to it } }
             // Off the battlefield a modal DFC shows its front face (CR 712.8a), so a double-faced
@@ -1199,7 +1229,7 @@ class ModalLandRoot(
                 .associate { (id, card) -> id to card.manaValue }
             if (fronts.isEmpty()) return NONE
             val holdsALand = hand.any { (_, card) -> card.isLand }
-            val curveTop = hand.filter { (_, card) -> !card.isLand }.maxOfOrNull { it.second.manaValue } ?: 0
+            val curveTop = hand.filter { (_, card) -> !card.isLand }.maxOfOrNull { intents.asCast(it.second).manaValue } ?: 0
             val turnsTaken = root.getEntity(playerId)?.get<PlayerTurnsTakenComponent>()?.count ?: 0
             val projected = root.projectedState
             val landsInPlay = projected.getBattlefieldControlledBy(playerId).count { projected.hasType(it, "LAND") }
@@ -1238,6 +1268,7 @@ object CardAdvantage : BoardFeature {
         surplusAwareLands: Boolean = false,
         modalLandRoot: ModalLandRoot? = null,
         surplusLandsReadTheHand: Boolean = false,
+        intents: IntentCatalog = IntentCatalog.NONE,
     ): Double {
         val sides = state.sidesFor(playerId) ?: return 0.0
         // The earmark model only: the mana model already prices a flood on its own schedule.
@@ -1246,16 +1277,16 @@ object CardAdvantage : BoardFeature {
         val readsHandOf = playerId.takeIf { surplus && surplusLandsReadTheHand }
         val mine = sideHandValue(
             state, projected, sides.mine, topdeckPenalty, landDropIsNotCardLoss, priceLandsInHandAsMana, surplus,
-            readsHandOf,
+            readsHandOf, intents,
         ) - if (surplus && modalLandRoot != null) {
-            modalFaceCharge(state, projected, playerId, topdeckPenalty, modalLandRoot, readsHandOf != null)
+            modalFaceCharge(state, projected, playerId, topdeckPenalty, modalLandRoot, intents.takeIf { readsHandOf != null })
         } else {
             0.0
         }
         return sides.against(OpponentAggregate.FIELD) { opponent ->
             mine - sideHandValue(
                 state, projected, opponent, topdeckPenalty, landDropIsNotCardLoss, priceLandsInHandAsMana,
-                surplus, readsHandOf = null,
+                surplus, readsHandOf = null, intents,
             )
         }
     }
@@ -1273,18 +1304,19 @@ object CardAdvantage : BoardFeature {
         private val surplusAwareLands: Boolean,
         private val modalLandRoot: ModalLandRoot? = null,
         private val surplusLandsReadTheHand: Boolean = false,
+        private val intents: IntentCatalog = IntentCatalog.NONE,
     ) : BoardFeature {
         override fun score(state: GameState, projected: ProjectedState, playerId: EntityId): Double =
             score(
                 state, projected, playerId, topdeckPenalty, landDropIsNotCardLoss, priceLandsInHandAsMana,
-                surplusAwareLands, modalLandRoot, surplusLandsReadTheHand,
+                surplusAwareLands, modalLandRoot, surplusLandsReadTheHand, intents,
             )
 
         override fun rootedAt(root: GameState, playerId: EntityId): BoardFeature =
             if (!surplusAwareLands) this
             else Bound(
                 topdeckPenalty, landDropIsNotCardLoss, priceLandsInHandAsMana, surplusAwareLands,
-                ModalLandRoot.of(root, playerId), surplusLandsReadTheHand,
+                ModalLandRoot.of(root, playerId, intents), surplusLandsReadTheHand, intents,
             )
     }
 
@@ -1312,7 +1344,7 @@ object CardAdvantage : BoardFeature {
         playerId: EntityId,
         topdeckPenalty: Double,
         root: ModalLandRoot,
-        readsHand: Boolean,
+        readsHandWith: IntentCatalog?,
     ): Double {
         val played = root.playedAsLands(projected, playerId).size
         if (played == 0) return 0.0
@@ -1323,7 +1355,7 @@ object CardAdvantage : BoardFeature {
         }
         val held = heldCardCount(
             state, playerId, landDropIsNotCardLoss = true, surplusAwareLands = true,
-            readsHand = readsHand, projected = projected,
+            readsHandWith = readsHandWith, projected = projected,
         )
         return sign * (cardValue(held + played, topdeckPenalty) - cardValue(held, topdeckPenalty))
     }
@@ -1337,11 +1369,12 @@ object CardAdvantage : BoardFeature {
         priceLandsInHandAsMana: Boolean,
         surplusAwareLands: Boolean,
         readsHandOf: EntityId?,
+        intents: IntentCatalog,
     ): Double =
         side.sumOf {
             handValue(
                 state, projected, it, topdeckPenalty, landDropIsNotCardLoss, priceLandsInHandAsMana,
-                surplusAwareLands, readsHand = it == readsHandOf,
+                surplusAwareLands, readsHandWith = intents.takeIf { _ -> it == readsHandOf },
             )
         }
 
@@ -1366,10 +1399,11 @@ object CardAdvantage : BoardFeature {
         landDropIsNotCardLoss: Boolean,
         priceLandsInHandAsMana: Boolean,
         surplusAwareLands: Boolean = false,
-        readsHand: Boolean = false,
+        /** Non-null to read what the hand's cards cost — see [landDropsTheHandNeeds]. */
+        readsHandWith: IntentCatalog? = null,
     ): Double {
         if (!priceLandsInHandAsMana) {
-            val held = heldCardCount(state, playerId, landDropIsNotCardLoss, surplusAwareLands, readsHand, projected)
+            val held = heldCardCount(state, playerId, landDropIsNotCardLoss, surplusAwareLands, readsHandWith, projected)
             return cardValue(held, topdeckPenalty)
         }
         val hand = state.getZone(playerId, Zone.HAND)
@@ -1482,7 +1516,8 @@ object CardAdvantage : BoardFeature {
         playerId: EntityId,
         landDropIsNotCardLoss: Boolean,
         surplusAwareLands: Boolean = false,
-        readsHand: Boolean = false,
+        /** Non-null to read what the hand's cards cost — see [landDropsTheHandNeeds]. */
+        readsHandWith: IntentCatalog? = null,
         projected: ProjectedState? = null,
     ): Double {
         val hand = state.getZone(playerId, Zone.HAND)
@@ -1492,8 +1527,8 @@ object CardAdvantage : BoardFeature {
         val lands = hand.count { state.getEntity(it)?.get<CardComponent>()?.isLand == true }
         val earmarked = if (drops <= 0) 0 else minOf(lands, drops)
         if (!surplusAwareLands) return (held - earmarked).toDouble()
-        val lookahead = if (readsHand && projected != null) {
-            landDropsTheHandNeeds(state, projected, playerId, hand, earmarked)
+        val lookahead = if (readsHandWith != null && projected != null) {
+            landDropsTheHandNeeds(state, projected, playerId, hand, earmarked, readsHandWith)
         } else {
             LOOKAHEAD_LAND_DROPS
         }
@@ -1506,18 +1541,35 @@ object CardAdvantage : BoardFeature {
      * you may play those cards") or a theft ("you may cast it for as long as you control this
      * creature") hands them. Counted as held, beside the hand: a card you can play next turn is a
      * card, wherever it waits. Without this every such spell read as a card spent for nothing.
-     * A permission behind a [MayPlayPermission.condition] is not counted: whether it will be
-     * honored is a question about a later board.
+     * A permission behind a [MayPlayPermission.condition] is not counted unless our own turn opens
+     * it ([opensOnOwnTurn]): whether another gate will be honored is a question about a later board.
      */
     private fun playableFromExile(state: GameState, playerId: EntityId): List<EntityId> {
         if (state.mayPlayPermissions.isEmpty()) return emptyList()
         return state.mayPlayPermissions.asSequence()
-            .filter { it.controllerId == playerId && it.condition == null && outlastsThisTurn(state, it) }
+            .filter { it.controllerId == playerId && opensOnOwnTurn(state, it) && outlastsThisTurn(state, it) }
             .flatMap { it.cardIds }
             .filter { state.logicalZone(it)?.zoneType == Zone.EXILE }
             .distinct()
             .toList()
     }
+
+    /**
+     * Whether nothing but the holder's own turn stands between them and [permission]'s cards: no gate,
+     * "during your turn", or "during any turn you attacked with this creature" (Goblin Researcher)
+     * while that creature is still the object on the battlefield — once it is gone no later turn can
+     * open the window, so losing it costs the card too.
+     */
+    private fun opensOnOwnTurn(state: GameState, permission: MayPlayPermission): Boolean =
+        when (val gate = permission.condition) {
+            null, IsYourTurn -> true
+            is PlayerAttackedWithCreaturesThisTurn ->
+                gate.player == Player.You && gate.atLeast == 1 &&
+                    StatePredicate.IsSource in gate.filter.statePredicates &&
+                    permission.sourceId in state.getBattlefield() &&
+                    permission.sourceObject?.let(state::isCurrentObject) != false
+            else -> false
+        }
 
     /**
      * Whether a play permission is still open after this turn's cleanup — "until the end of your
@@ -1570,9 +1622,10 @@ object CardAdvantage : BoardFeature {
         playerId: EntityId,
         hand: List<EntityId>,
         earmarked: Int,
+        intents: IntentCatalog,
     ): Int {
         val topEnd = hand.maxOfOrNull { id ->
-            state.getEntity(id)?.get<CardComponent>()?.takeIf { !it.isLand }?.manaValue ?: 0
+            state.getEntity(id)?.get<CardComponent>()?.takeIf { !it.isLand }?.let(intents::asCast)?.manaValue ?: 0
         } ?: 0
         val reach = landsInPlay(state, projected, playerId) + earmarked
         return (maxOf(topEnd, DEVELOPED_MANA) - reach).coerceIn(1, LOOKAHEAD_LAND_DROPS)
@@ -2005,8 +2058,8 @@ object Tempo : BoardFeature {
  *
  * Read off the printed abilities of the permanent's definition and off abilities granted to it
  * (a `CreateTokenEffect` token's abilities are grants), so a token with no registered definition
- * still counts when its ability was granted. A permanent that has lost all its abilities, and a
- * land (which [Tempo] already counts), are not sources. Creatures are: an Eldrazi Spawn's 0/1 body
+ * still counts when its ability was granted. A permanent that has lost its mana
+ * ability, and a land (which [Tempo] already counts), are not sources. Creatures are: an Eldrazi Spawn's 0/1 body
  * is priced by [BoardPresence], the mana it banks is priced here.
  *
  * Clue, Food and Blood are not here. They also sacrifice themselves for a resource, but the
@@ -2022,7 +2075,7 @@ class OneShotMana(private val intents: IntentCatalog) : BoardFeature {
     override fun score(state: GameState, projected: ProjectedState, playerId: EntityId): Double {
         val sides = state.sidesFor(playerId) ?: return 0.0
         val granted = state.grantedActivatedAbilities
-            .filter { isOneShotMana(it.ability) }
+            .filter { isOneShotMana(it.ability) && !GrantDurationGate.activatedGrantLost(projected, it) }
             .mapTo(HashSet()) { it.entityId }
         val mine = sideValue(state, projected, sides.mine, playerId, granted)
         return sides.against(OpponentAggregate.FIELD) { opponent ->
@@ -2045,8 +2098,10 @@ class OneShotMana(private val intents: IntentCatalog) : BoardFeature {
     }
 
     private fun isSource(state: GameState, projected: ProjectedState, id: EntityId, granted: Set<EntityId>): Boolean {
-        if (projected.hasType(id, "LAND") || projected.hasLostAllAbilities(id)) return false
+        if (projected.hasType(id, "LAND")) return false
+        // A permanent turned into a Treasure lost its own abilities but has the one it was given.
         if (id in granted) return true
+        if (projected.hasLostAllAbilities(id)) return false
         val card = state.getEntity(id)?.get<CardComponent>() ?: return false
         return printed.getOrPut(card.cardDefinitionId) {
             intents.definition(card.cardDefinitionId)?.script?.activatedAbilities
@@ -2057,7 +2112,11 @@ class OneShotMana(private val intents: IntentCatalog) : BoardFeature {
     private fun gapValue(state: GameState, player: EntityId, lands: Int, sources: Int): Double {
         val hand = state.getZone(player, Zone.HAND).mapNotNull { state.getEntity(it)?.get<CardComponent>() }
         val reach = lands + if (hand.any { it.isLand }) 1 else 0
-        val closes = hand.any { !it.isLand && it.manaValue > reach && it.manaValue <= reach + sources }
+        val closes = hand.any { card ->
+            !card.isLand && intents.handCasts(card).let { casts ->
+                casts.all { it.manaValue > reach } && casts.any { it.manaValue <= reach + sources }
+            }
+        }
         return if (closes) ONE_SHOT_SHARE * marginal(lands) else 0.0
     }
 
@@ -2090,3 +2149,27 @@ class OneShotMana(private val intents: IntentCatalog) : BoardFeature {
         }
     }
 }
+
+/**
+ * Life [playerId] is already owed to a waiting step-based delayed trigger — "it deals an additional
+ * 3 damage to that player at the beginning of your next upkeep" (Quenchable Fire), "that player
+ * loses 1 life at the beginning of their next draw step" (Nafs Asp). Fixed amounts only, aimed at
+ * the player by a baked id or as the player the trigger fires for. An event-based one may never fire,
+ * so it is not counted.
+ */
+internal fun pendingDelayedLifeLoss(state: GameState, playerId: EntityId): Int =
+    state.delayedTriggers.sumOf { delayed ->
+        if (delayed.fireAtStep == null) return@sumOf 0
+        fun aimsAtPlayer(target: EffectTarget): Boolean = when (target) {
+            is EffectTarget.SpecificEntity -> target.entityId == playerId
+            EffectTarget.PlayerRef(Player.TriggeringPlayer) -> delayed.fireOnPlayerId == playerId
+            else -> false
+        }
+        EffectWalker.payoffLeaves(delayed.effect).sumOf { leaf ->
+            when (leaf) {
+                is DealDamageEffect -> if (aimsAtPlayer(leaf.target)) (leaf.amount as? DynamicAmount.Fixed)?.amount ?: 0 else 0
+                is LoseLifeEffect -> if (aimsAtPlayer(leaf.target)) (leaf.amount as? DynamicAmount.Fixed)?.amount ?: 0 else 0
+                else -> 0
+            }
+        }
+    }

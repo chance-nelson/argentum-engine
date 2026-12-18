@@ -1,6 +1,7 @@
 package com.wingedsheep.engine.legalactions.utils
 
 import com.wingedsheep.engine.handlers.SourceTypeTargeting
+import com.wingedsheep.engine.mechanics.targeting.CreatureTypeTargets
 import com.wingedsheep.engine.mechanics.targeting.HexproofFromRules
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PredicateContext
@@ -33,6 +34,7 @@ import com.wingedsheep.sdk.scripting.targets.*
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import com.wingedsheep.sdk.scripting.values.CardNumericProperty
 import com.wingedsheep.sdk.scripting.conditions.ComparisonOperator
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 
 /**
  * Extracted target-finding helpers from LegalActionsCalculator.
@@ -74,7 +76,7 @@ class TargetEnumerationUtils(
             is TargetPlayer -> state.turnOrder.filter { state.hasEntity(it) && !playerHasShroud(state, it) &&
                 !playerHasHexproofAgainst(state, it, playerId) && !playerHasProtectionFrom(state, it, sourceId, playerId) &&
                 PlayerTargetRestriction.isSatisfied(state, requirement.restriction, it, playerId, sourceId, predicateEvaluator = predicateEvaluator) }
-            is TargetOpponent -> state.turnOrder.filter { it != playerId && state.hasEntity(it) && !playerHasShroud(state, it) &&
+            is TargetOpponent -> state.turnOrder.filter { state.isOpponentOf(it, playerId) && state.hasEntity(it) && !playerHasShroud(state, it) &&
                 !playerHasHexproofAgainst(state, it, playerId) && !playerHasProtectionFrom(state, it, sourceId, playerId) &&
                 PlayerTargetRestriction.isSatisfied(state, requirement.restriction, it, playerId, sourceId, predicateEvaluator = predicateEvaluator) }
             is AnyTarget -> {
@@ -109,7 +111,7 @@ class TargetEnumerationUtils(
                 players + planeswalkers
             }
             is TargetOpponentOrPlaneswalker -> {
-                val opponents = state.turnOrder.filter { it != playerId && state.hasEntity(it) && !playerHasShroud(state, it) &&
+                val opponents = state.turnOrder.filter { state.isOpponentOf(it, playerId) && state.hasEntity(it) && !playerHasShroud(state, it) &&
                     !playerHasHexproofAgainst(state, it, playerId) && !playerHasProtectionFrom(state, it, sourceId, playerId) }
                 val planeswalkers = findValidPermanentTargets(state, playerId, TargetFilter.Planeswalker, sourceId, targetingSourceType)
                 opponents + planeswalkers
@@ -133,11 +135,9 @@ class TargetEnumerationUtils(
                     val projected = state.projectedState
                     val context = PredicateContext(controllerId = playerId, sourceId = sourceId)
                     state.getBattlefield().filter { entityId ->
-                        val container = state.getEntity(entityId) ?: return@filter false
-                        val entityController = container.get<ControllerComponent>()?.playerId
+                        if (!state.hasEntity(entityId)) return@filter false
                         if (projected.hasKeyword(entityId, Keyword.HEXPROOF) &&
-                            entityController != playerId &&
-                            !HexproofSuppression.isSuppressedForCaster(state, projected, entityId, playerId, predicateEvaluator = predicateEvaluator)
+                            HexproofSuppression.hexproofStops(state, projected, entityId, playerId, predicateEvaluator)
                         ) return@filter false
                         if (projected.hasKeyword(entityId, Keyword.SHROUD)) return@filter false
                         if (sourceId != null && hasColorProtectionFromSource(state, entityId, sourceId)) return@filter false
@@ -192,14 +192,13 @@ class TargetEnumerationUtils(
         val context = PredicateContext(controllerId = playerId, sourceId = sourceId)
         return battlefield.filter { entityId ->
             if (filter.excludeSelf && entityId == sourceId) return@filter false
-            val entityController = state.getEntity(entityId)?.get<ControllerComponent>()?.playerId
-            if (projected.hasKeyword(entityId, Keyword.HEXPROOF) && entityController != playerId &&
-                !HexproofSuppression.isSuppressedForCaster(state, projected, entityId, playerId, predicateEvaluator = predicateEvaluator)
+            if (projected.hasKeyword(entityId, Keyword.HEXPROOF) &&
+                HexproofSuppression.hexproofStops(state, projected, entityId, playerId, predicateEvaluator)
             ) return@filter false
-            if (entityController != playerId && sourceId != null &&
+            if (sourceId != null &&
                 hasHexproofFromSource(state, entityId, sourceId) &&
                 // CR 702.11e: a hexproof suppressor looks through "hexproof from" as well.
-                !HexproofSuppression.isSuppressedForCaster(state, projected, entityId, playerId, predicateEvaluator = predicateEvaluator)
+                HexproofSuppression.hexproofStops(state, projected, entityId, playerId, predicateEvaluator)
             ) return@filter false
             if (projected.hasKeyword(entityId, Keyword.SHROUD)) return@filter false
             if (sourceId != null && hasColorProtectionFromSource(state, entityId, sourceId)) return@filter false
@@ -275,7 +274,7 @@ class TargetEnumerationUtils(
             Zone.GRAVEYARD -> findValidGraveyardTargets(state, playerId, filter, sourceId)
             Zone.EXILE -> findValidExileTargets(state, playerId, filter, sourceId)
             Zone.ANTE -> findValidOwnerKeyedZoneTargets(state, playerId, filter, sourceId)
-            Zone.STACK -> findValidSpellTargets(state, playerId, filter)
+            Zone.STACK -> findValidSpellTargets(state, playerId, filter, sourceId)
             else -> emptyList()
         }
     }
@@ -320,9 +319,12 @@ class TargetEnumerationUtils(
     fun findValidSpellTargets(
         state: GameState,
         playerId: EntityId,
-        filter: TargetFilter
+        filter: TargetFilter,
+        sourceId: EntityId? = null
     ): List<EntityId> {
-        val context = PredicateContext(controllerId = playerId)
+        // The source rides along so a source-relative filter sees it ("target spell with the chosen
+        // name" — Declaration of Naught), as TargetFinder's authoritative spell-target scan does.
+        val context = PredicateContext(controllerId = playerId, sourceId = sourceId)
         // "Target spell" only matches actual spells — never triggered/activated abilities on the
         // stack. A spell is a card on the stack (CR 112.1); an ability on the stack is an ability,
         // not a spell (CR 113.3b/c, 113.7a). The base filter is `Any` (zone = STACK) and would
@@ -384,7 +386,7 @@ class TargetEnumerationUtils(
         declaredCostTimes: Int = 1,
     ): List<TargetInfo> {
         val text = com.wingedsheep.engine.state.components.identity.TextChanges.forSpell(state, cardId)
-        val effective = if (text == null) targetReqs else targetReqs.map { it.applyTextReplacement(text) }
+        val effective = targetReqs.applyTextReplacement(text)
         return buildTargetInfos(state, playerId, effective, cardId, TargetingSourceType.SPELL,
             declaredCostSlot = declaredCostSlot, declaredCostTimes = declaredCostTimes)
     }
@@ -418,6 +420,9 @@ class TargetEnumerationUtils(
             val validTargets = candidates
                 .let { all -> if (distinctCategories == null) all else all.filter { it in distinctCategories } }
                 .takeIf { satisfiesControllerSpread(state, req, it) }
+                // "… that share no creature types" (Rivals' Duel): no set of the required size
+                // without a shared type leaves no legal choice (CR 601.2c).
+                ?.takeIf { CreatureTypeTargets.noSharedOf(req) == null || CreatureTypeTargets.canChoose(state, it, bounds.min) }
                 // Too few distinct legal objects for the required count leaves no legal choice
                 // (CR 601.2c, 115.3), so the requirement reports none and the action isn't offered.
                 ?.takeIf { it.size >= bounds.min }
@@ -434,7 +439,8 @@ class TargetEnumerationUtils(
             TargetInfo(
                 exclusiveGroups = if ((req as? TargetObject)?.ownerDistribution != null)
                     com.wingedsheep.engine.mechanics.targeting.OwnerTargetDistribution.groups(state, req, validTargets)
-                    else differentValueGroups,
+                    else differentValueGroups
+                        ?: CreatureTypeTargets.noSharedOf(req)?.let { CreatureTypeTargets.exclusiveGroups(state, offered) },
                 selectionGroups = equalityGroups,
                 index = index,
                 description = req.description,

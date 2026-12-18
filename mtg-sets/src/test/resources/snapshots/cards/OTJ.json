@@ -355,7 +355,10 @@
                     },
                     "id": "t0"
                 },
-                "interveningIf": "WasCast",
+                "interveningIf": {
+                    "type": "WasCast",
+                    "caster": "You"
+                },
                 "descriptionOverride": "When Annie Flash enters, if you cast it, return target permanent card with mana value 3 or less from your graveyard to the battlefield tapped."
             },
             {
@@ -502,7 +505,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "creature",
+                                "group": {
+                                    "baseFilter": "creature"
+                                },
                                 "player": "You"
                             },
                             "storeAs": "gathered0"
@@ -551,7 +556,9 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": "creature",
+                                    "group": {
+                                        "baseFilter": "creature"
+                                    },
                                     "player": "You"
                                 },
                                 "storeAs": "gathered0"
@@ -4630,9 +4637,8 @@
                         "amount": 2
                     },
                     "right": {
-                        "type": "Count",
+                        "type": "AggregateBattlefield",
                         "player": "You",
-                        "zone": "Battlefield",
                         "filter": "land Desert"
                     }
                 },
@@ -4647,9 +4653,8 @@
                         "amount": 2
                     },
                     "right": {
-                        "type": "Count",
+                        "type": "AggregateBattlefield",
                         "player": "You",
-                        "zone": "Battlefield",
                         "filter": "land Desert"
                     }
                 },
@@ -6032,7 +6037,9 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": "creature"
+                                    "group": {
+                                        "baseFilter": "creature"
+                                    }
                                 },
                                 "storeAs": "destroyAll_gathered"
                             },
@@ -8334,7 +8341,9 @@
                                         "type": "GatherCards",
                                         "source": {
                                             "type": "BattlefieldMatching",
-                                            "filter": "land",
+                                            "group": {
+                                                "baseFilter": "land"
+                                            },
                                             "player": "You"
                                         },
                                         "storeAs": "gathered0"
@@ -13025,15 +13034,13 @@
                     "scope": "Self"
                 },
                 "powerBonus": {
-                    "type": "Count",
+                    "type": "AggregateBattlefield",
                     "player": "You",
-                    "zone": "Battlefield",
                     "filter": "land Desert"
                 },
                 "toughnessBonus": {
-                    "type": "Count",
+                    "type": "AggregateBattlefield",
                     "player": "You",
-                    "zone": "Battlefield",
                     "filter": "land Desert"
                 }
             }
@@ -13709,7 +13716,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "permanent",
+                        "group": {
+                            "baseFilter": "permanent"
+                        },
                         "player": "You"
                     },
                     "storeAs": "gathered0"
@@ -14703,13 +14712,15 @@
                                     "type": "GatherCards",
                                     "source": {
                                         "type": "BattlefieldMatching",
-                                        "filter": {
-                                            "cardPredicates": [
-                                                "IsCreature"
-                                            ],
-                                            "statePredicates": [
-                                                "CrewedOrSaddledSourceThisTurn"
-                                            ]
+                                        "group": {
+                                            "baseFilter": {
+                                                "cardPredicates": [
+                                                    "IsCreature"
+                                                ],
+                                                "statePredicates": [
+                                                    "CrewedOrSaddledSourceThisTurn"
+                                                ]
+                                            }
                                         }
                                     },
                                     "storeAs": "gathered0"
@@ -15664,7 +15675,7 @@
         "spellEffect": {
             "type": "CreateToken",
             "count": {
-                "type": "Count",
+                "type": "AggregateZone",
                 "player": "You",
                 "zone": "Graveyard",
                 "filter": "creature"
@@ -18388,7 +18399,7 @@
                 "powerBonus": {
                     "type": "Multiply",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
@@ -18397,7 +18408,7 @@
                 "toughnessBonus": {
                     "type": "Multiply",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
@@ -18572,13 +18583,13 @@
                         {
                             "type": "ModifyStats",
                             "powerModifier": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": "You",
                                 "zone": "Graveyard",
                                 "filter": "creature"
                             },
                             "toughnessModifier": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": "You",
                                 "zone": "Graveyard",
                                 "filter": "creature"

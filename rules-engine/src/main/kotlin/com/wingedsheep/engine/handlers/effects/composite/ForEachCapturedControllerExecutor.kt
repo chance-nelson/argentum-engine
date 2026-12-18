@@ -35,11 +35,9 @@ import com.wingedsheep.engine.core.Outcome
  * resumed pass binds exactly what an unpaused one does.
  */
 class ForEachCapturedControllerExecutor(
-    /** The registry's plain entry point, for the effect program each controller's sub-effects run as. */
-    plainExecutor: (GameState, Effect, EffectContext) -> EffectResult
+    /** Runs each controller's sub-effects as an effect program. */
+    private val interpreter: EffectProgramInterpreter
 ) : EffectExecutor<ForEachCapturedControllerEffect> {
-
-    private val interpreter = EffectProgramInterpreter(plainExecutor)
 
     override val effectType: KClass<ForEachCapturedControllerEffect> =
         ForEachCapturedControllerEffect::class
@@ -114,7 +112,7 @@ class ForEachCapturedControllerExecutor(
             val stateForExecution = if (remaining.isNotEmpty()) {
                 val continuation = ForEachContinuation(
                     remainingItems = remaining.map { (id, n) ->
-                        ForEachItem.OfPlayer(id, boundNumbers = mapOf(effect.countVariable to n), keepCollections = true)
+                        ForEachItem.OfPlayer(id, boundNumbers = mapOf(effect.countVariable to n), keptCollections = null)
                     },
                     effect = ForEachEffect(
                         // Resume-only carrier: the items are already enumerated, so the

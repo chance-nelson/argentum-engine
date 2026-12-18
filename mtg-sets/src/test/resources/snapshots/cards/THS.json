@@ -2446,7 +2446,8 @@
                             "scope": "Self"
                         }
                     },
-                    "target": "Self"
+                    "target": "Self",
+                    "gainsAbility": false
                 },
                 "descriptionOverride": "This creature can block an additional creature this turn."
             }
@@ -3483,7 +3484,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "creature pow>=4"
+                                "group": {
+                                    "baseFilter": "creature pow>=4"
+                                }
                             },
                             "storeAs": "destroyAll_gathered"
                         },
@@ -5650,14 +5653,16 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsCreature",
-                                        {
-                                            "type": "NotSubtype",
-                                            "subtype": "Gorgon"
-                                        }
-                                    ]
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsCreature",
+                                            {
+                                                "type": "NotSubtype",
+                                                "subtype": "Gorgon"
+                                            }
+                                        ]
+                                    }
                                 }
                             },
                             "storeAs": "destroyAll_gathered"
@@ -7057,7 +7062,7 @@
                 },
                 "descriptionOverride": "{7}{G}{G}: Monstrosity 5. This ability costs {1} less to activate for each creature card in your graveyard.",
                 "genericCostReduction": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "You",
                     "zone": "Graveyard",
                     "filter": "creature"
@@ -7224,13 +7229,13 @@
                     "scope": "Self"
                 },
                 "powerBonus": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "Each",
                     "zone": "Graveyard",
                     "filter": "creature"
                 },
                 "toughnessBonus": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "Each",
                     "zone": "Graveyard",
                     "filter": "creature"
@@ -7243,13 +7248,13 @@
                     "scope": "AttachedTo"
                 },
                 "powerBonus": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "Each",
                     "zone": "Graveyard",
                     "filter": "creature"
                 },
                 "toughnessBonus": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "Each",
                     "zone": "Graveyard",
                     "filter": "creature"
@@ -7904,7 +7909,7 @@
                             "type": "AddCounters",
                             "counterType": "PLUS_ONE_PLUS_ONE",
                             "count": 1,
-                            "target": "EnchantedCreature"
+                            "target": "TriggeringEntity"
                         },
                         {
                             "type": "Gated",
@@ -8026,7 +8031,7 @@
                             "type": "AddCounters",
                             "counterType": "PLUS_ONE_PLUS_ONE",
                             "count": 1,
-                            "target": "EnchantedCreature"
+                            "target": "TriggeringEntity"
                         },
                         {
                             "type": "Gated",
@@ -8106,7 +8111,7 @@
                             "type": "AddCounters",
                             "counterType": "PLUS_ONE_PLUS_ONE",
                             "count": 1,
-                            "target": "EnchantedCreature"
+                            "target": "TriggeringEntity"
                         },
                         {
                             "type": "Gated",
@@ -8219,7 +8224,7 @@
                             "type": "AddCounters",
                             "counterType": "PLUS_ONE_PLUS_ONE",
                             "count": 1,
-                            "target": "EnchantedCreature"
+                            "target": "TriggeringEntity"
                         },
                         {
                             "type": "Gated",
@@ -11041,7 +11046,7 @@
         "power": {
             "type": "Dynamic",
             "source": {
-                "type": "Count",
+                "type": "AggregateZone",
                 "player": "You",
                 "zone": "Graveyard",
                 "filter": "instant|sorcery"

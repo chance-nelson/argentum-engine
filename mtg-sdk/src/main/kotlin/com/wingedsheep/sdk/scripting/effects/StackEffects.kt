@@ -1,7 +1,6 @@
 package com.wingedsheep.sdk.scripting.effects
 
 import com.wingedsheep.sdk.core.CounterType
-import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.ManaCost
 import com.wingedsheep.sdk.core.Step
@@ -13,6 +12,7 @@ import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
 import com.wingedsheep.sdk.scripting.text.TextReplacer
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 import com.wingedsheep.sdk.scripting.util.numberToWord
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlinx.serialization.SerialName
@@ -464,6 +464,11 @@ data class ExileSpellsOnStackEffect(
  *   effect source's opponents; if false, counter every matching object on the stack
  * @property storeCountAs Optional pipeline variable name to store the countered entity
  *   IDs under (for downstream `VariableReference("<name>_count")` usage)
+ * @property filter Narrows the stack objects countered to those matching it, read at
+ *   resolution — "counter all spells with those names" (Grimoire Thief) is
+ *   `filter = TargetFilter.SpellOnStack.sharingNameWithLinkedExile()`. Same axis as
+ *   [CounterEffect.filter] on the unless-pays `EachOnStack` shape. `null` counters every object
+ *   of the selected kinds.
  */
 @SerialName("CounterAllOnStack")
 @Serializable
@@ -471,7 +476,8 @@ data class CounterAllOnStackEffect(
     val spells: Boolean = true,
     val abilities: Boolean = true,
     val opponentsOnly: Boolean = true,
-    val storeCountAs: String? = null
+    val storeCountAs: String? = null,
+    val filter: TargetFilter? = null
 ) : Effect {
     override val description: String = buildString {
         append("Counter all ")
@@ -480,83 +486,8 @@ data class CounterAllOnStackEffect(
             if (abilities) add("abilities")
         }
         append(parts.joinToString(" and "))
+        if (filter != null) append(" matching ${filter.description}")
         if (opponentsOnly) append(" your opponents control")
-    }
-}
-
-// =============================================================================
-// Stack Effects — Destroy Ability Source
-// =============================================================================
-
-/**
- * Destroys the source permanent of the targeted activated or triggered ability on the
- * stack, if its source is currently a permanent on the battlefield. Reads the targeted
- * stack entity from [com.wingedsheep.engine.handlers.EffectContext.targets] (expects a
- * [com.wingedsheep.engine.state.components.stack.ChosenTarget.Spell]) and inspects its
- * `ActivatedAbilityOnStackComponent` / `TriggeredAbilityOnStackComponent` to find the
- * source. If the targeted stack object is a spell (no ability component), nothing happens.
- *
- * Used by cards like Teferi's Response: "If a permanent's ability is countered this way,
- * destroy that permanent." Compose with [CounterEffect] in a `CompositeEffect` — place this
- * step *before* the counter so the source's component data is still present on the stack
- * entity when this effect runs. The permanent is still on the battlefield at this point
- * (ability sources don't have to be on the battlefield for the ability to resolve), so
- * destruction is straightforward.
- */
-@SerialName("DestroySourceOfTargetedAbility")
-@Serializable
-data object DestroySourceOfTargetedAbilityEffect : Effect {
-    override val description: String =
-        "If a permanent's ability is countered this way, destroy that permanent"
-}
-
-/**
- * The ability-strip sibling of [DestroySourceOfTargetedAbilityEffect]. If the targeted
- * activated or triggered ability on the stack has a source that is currently a permanent on the
- * battlefield, and (when [sourceCardTypes] is non-empty) that permanent's projected card types
- * include at least one of them, the source permanent **loses all abilities** for [duration].
- *
- * Reads the targeted stack entity from [com.wingedsheep.engine.handlers.EffectContext.targets]
- * (expects a [com.wingedsheep.engine.state.components.stack.ChosenTarget.Spell]) and inspects its
- * `ActivatedAbilityOnStackComponent` / `TriggeredAbilityOnStackComponent` to find the source. If
- * the targeted stack object is a spell (no ability component), its source has already left the
- * battlefield, or the source's type doesn't match [sourceCardTypes], nothing happens.
- *
- * Compose with [CounterEffect]`(target = CounterTarget.Ability)` in a `CompositeEffect`, placing
- * this step **before** the counter so the source's ability-on-stack component is still readable
- * (the counter removes the ability from the stack). Used by Tishana's Tidebinder: "If an ability
- * of an artifact, creature, or planeswalker is countered this way, that permanent loses all
- * abilities for as long as this creature remains on the battlefield." — pair
- * `Duration.WhileSourceOnBattlefield` with `sourceCardTypes = {ARTIFACT, CREATURE, PLANESWALKER}`.
- *
- * @property duration How long the source permanent loses its abilities. The floating effect is
- *   keyed to the *effect's* source (e.g. Tishana), so [Duration.WhileSourceOnBattlefield] ends
- *   when that permanent leaves the battlefield.
- * @property sourceCardTypes Which card types the countered ability's source must have for the
- *   strip to apply (any of them). Empty means any permanent qualifies.
- */
-@SerialName("RemoveAbilitiesFromSourceOfTargetedAbility")
-@Serializable
-data class RemoveAbilitiesFromSourceOfTargetedAbilityEffect(
-    val duration: Duration = Duration.EndOfTurn,
-    val sourceCardTypes: Set<CardType> = emptySet()
-) : Effect {
-    override val description: String = buildString {
-        append("If an ability of ")
-        if (sourceCardTypes.isEmpty()) {
-            append("a permanent")
-        } else {
-            val names = sourceCardTypes.map { it.displayName.lowercase() }
-            val list = when (names.size) {
-                1 -> names[0]
-                2 -> "${names[0]} or ${names[1]}"
-                else -> names.dropLast(1).joinToString(", ") + ", or " + names.last()
-            }
-            val article = if (names.first().first() in "aeiou") "an" else "a"
-            append("$article $list")
-        }
-        append(" is countered this way, that permanent loses all abilities ")
-        append(duration.description.ifEmpty { "permanently" })
     }
 }
 
@@ -829,6 +760,23 @@ data class ChangeSpellTargetEffect(
     }
 }
 
+/** How many of a spell's or ability's targets a [ChangeTargetEffect] changes. */
+@Serializable
+enum class ChangedTargets {
+    /**
+     * One target: the only one of a spell or ability "with a single target", or — with a fixed
+     * [ChangeTargetEffect.newTarget] — "a target" of one that may have several (CR 115.7b).
+     */
+    ONE,
+
+    /**
+     * Every target, all to the same new object, or none of them when that object isn't a legal
+     * target for each (CR 115.7a). This is "change the target of target spell that targets only …"
+     * (Muck Drubb, Torchling), where one creature may fill several instances of the word "target".
+     */
+    ALL,
+}
+
 /**
  * Change the target of target spell or ability with a single target.
  * "Change the target of target spell or ability with a single target."
@@ -838,7 +786,7 @@ data class ChangeSpellTargetEffect(
  * both spells and abilities on the stack.
  *
  * The spell or ability must have exactly one target. If it has zero or multiple targets,
- * the effect does nothing.
+ * the effect does nothing — unless [changes] is [ChangedTargets.ALL], which moves every target.
  */
 @SerialName("ChangeTarget")
 @Serializable
@@ -875,10 +823,16 @@ data class ChangeTargetEffect(
      * Mirrors [ChangeTriggeringObjectTargetsEffect.spell], the all-targets sibling.
      */
     val spell: EffectTarget = EffectTarget.ContextTarget(0),
+    /**
+     * Whether one target changes or all of them do. [ChangedTargets.ALL] belongs with a
+     * `targetsOnly(…)` targeting filter, whose spell can name its one object several times.
+     */
+    val changes: ChangedTargets = ChangedTargets.ONE,
 ) : Effect {
     override val description: String = buildString {
         val spellText = if (spell == EffectTarget.ContextTarget(0)) "target spell or ability" else spell.description
-        if (newTarget != null) append("Change a target of $spellText")
+        if (changes == ChangedTargets.ALL) append("Change the target of $spellText")
+        else if (newTarget != null) append("Change a target of $spellText")
         else append("Change the target of $spellText with a single target")
         if (onlyIfCurrentTargetIsController) append(" if that target is you")
         if (newTarget != null) append(" to ${newTarget.description}")
@@ -980,13 +934,9 @@ data class StormCopyEffect(
     override val description: String = "Copy $spellName $copyCount time(s)"
 
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
-        var changed = false
-        val newReqs = spellTargetRequirements.map {
-            val n = it.applyTextReplacement(replacer); if (n !== it) changed = true; n
-        }
+        val newReqs = spellTargetRequirements.applyTextReplacement(replacer)
         val newSpellEffect = spellEffect?.applyTextReplacement(replacer)
-        if (newSpellEffect !== spellEffect) changed = true
-        return if (changed) copy(spellEffect = newSpellEffect, spellTargetRequirements = newReqs) else this
+        return if (newSpellEffect !== spellEffect || newReqs !== spellTargetRequirements) copy(spellEffect = newSpellEffect, spellTargetRequirements = newReqs) else this
     }
 }
 
@@ -1030,6 +980,37 @@ data class GrantKeywordToSpellEffect(
     override val description: String =
         com.wingedsheep.sdk.scripting.util.describeKeywordGrant(target.description, keyword) +
             (duration.description.takeIf { it.isNotEmpty() }?.let { " $it" } ?: "")
+}
+
+/**
+ * "Target spell can't be countered." (Vexing Shusher's `{R/G}` ability.) A one-shot effect on a
+ * spell already on the stack: from now until that stack object leaves the stack, every attempt to
+ * counter it does nothing.
+ *
+ * The protection belongs to the stack object, not the card (CR 400.7): a spell that is returned to
+ * hand, exiled or resolves takes nothing with it, so recasting the same card makes it counterable
+ * again. A copy of the spell is a new object and isn't protected (copiable values don't include
+ * effects that act on the original). A [target] that is no longer a spell on the stack is a no-op.
+ *
+ * Neighbours: [GrantSpellsCantBeCounteredEffect] is player-scoped — every matching spell a player
+ * casts, for a duration — and [GrantNextSpellRiderEffect] with `ManaSpellRider.MakesSpellUncounterable`
+ * waits for the *next* cast. Neither names a spell that is already on the stack, which is the axis
+ * this effect is.
+ *
+ * @property target The spell on the stack (typically [EffectTarget.ContextTarget] over a
+ *   `TargetSpell` requirement, or [EffectTarget.TriggeringEntity] in a cast trigger).
+ */
+@SerialName("MakeSpellUncounterable")
+@Serializable
+data class MakeSpellUncounterableEffect(
+    val target: EffectTarget = EffectTarget.ContextTarget(0),
+) : Effect {
+    override val description: String =
+        when (target) {
+            is EffectTarget.ContextTarget -> "Target spell"
+            EffectTarget.TriggeringEntity -> "That spell"
+            else -> target.description.replaceFirstChar { it.uppercase() }
+        } + " can't be countered"
 }
 
 @SerialName("CopyTargetSpell")

@@ -35,6 +35,7 @@ import { SeatPortrait, useHasSeatPortrait } from './SeatPortrait'
 import { useResponsiveContext } from './board/shared'
 import { Battlefield, CardRow, CommandZone, AnteZone, AnteIndicator, OpponentBoardArea, BoardNamePlate, HandCountBadge, CollapsedBoardTab, COLLAPSED_TAB_WIDTH, CELL_PLATE_BAND, useCellHandMetrics, StackDisplay, ZonePile, ResponsiveContext } from './board'
 import { RenderProfiler } from '@/utils/renderProfiler'
+import { ExiledCounterRows } from './board/ExiledCounterRows'
 import { PooledBattlefieldLayoutContext } from './board/shared'
 import { useBoardGroups } from './board/useBoardGroups'
 import { usePooledBattlefieldLayout } from './board/usePooledBattlefieldLayout'
@@ -1861,9 +1862,15 @@ export function GameBoard({ spectatorMode = false, topOffset = 0 }: GameBoardPro
       })()}
 
       {isMulti && <EliminationNotice topOffset={effectiveTopOffset} />}
-      {/* Below the elimination notice in a pod, so the two never overlap. */}
-      <AutoAnswerNotice topOffset={effectiveTopOffset + (isMulti ? 36 : 0)} />
-      <TriggerOrderNotice topOffset={effectiveTopOffset + (isMulti ? 36 : 0)} />
+      {/* Let notices wrap without guessing the height of the one above. */}
+      <div style={{
+        position: 'fixed', top: effectiveTopOffset + 52 + (isMulti ? 36 : 0), left: 0, right: 0,
+        zIndex: 120, pointerEvents: 'none', display: 'flex', flexDirection: 'column',
+        alignItems: 'center', gap: 8,
+      }}>
+        <AutoAnswerNotice />
+        <TriggerOrderNotice />
+      </div>
 
       {/* Attack-restriction explainer — "attack left/right" (CR 803.1) and similar
           restrictions are invisible on the board itself, so say exactly who can be
@@ -2130,7 +2137,7 @@ export function GameBoard({ spectatorMode = false, topOffset = 0 }: GameBoardPro
         }}>
           {(() => {
             const isPartial = distributeState.allowPartial === true
-            const isPrevention = distributeState.prompt.toLowerCase().includes('prevention')
+            const isPrevention = distributeState.preventsDamage === true || distributeState.prompt.toLowerCase().includes('prevention')
             const isCounters = distributeState.prompt.toLowerCase().includes('counter')
             const noun = isCounters ? 'counters' : isPrevention ? 'prevention' : 'damage'
             const confirmLabel = isCounters ? 'Confirm' : isPrevention ? 'Confirm Prevention' : 'Confirm Damage'
@@ -2205,7 +2212,7 @@ export function GameBoard({ spectatorMode = false, topOffset = 0 }: GameBoardPro
             zIndex: 110,
             display: 'flex',
             flexDirection: 'column',
-            backgroundColor: 'rgba(17, 24, 39, 0.92)',
+            backgroundColor: 'rgba(17, 24, 39, 0.98)',
             border: '1px solid rgba(255, 255, 255, 0.1)',
             borderRadius: 8,
             boxShadow: '0 6px 18px rgba(0, 0, 0, 0.35)',
@@ -2222,6 +2229,8 @@ export function GameBoard({ spectatorMode = false, topOffset = 0 }: GameBoardPro
               }}>
                 {subtext}
               </div>
+
+              <ExiledCounterRows />
 
               <div style={{
                 display: 'flex',

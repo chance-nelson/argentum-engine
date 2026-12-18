@@ -17,18 +17,17 @@ import com.wingedsheep.sdk.scripting.TimingRule
  * {T}: Add {U}.
  * Transmute {1}{U}{U}
  *
- * The [transmute] helper takes the searched mana value from the discarding card's own cost. A land
- * has no cost, so the search is for mana value 0 — exactly the printed criterion (CR 702.53a), with
- * no special case here. Transmute is a sorcery-speed activation from the hand, which the helper
- * wires ([com.wingedsheep.sdk.dsl.mechanics.TransmuteDsl]).
+ * A land has no mana cost, so its mana value is 0 and the shared `transmute` helper compiles the
+ * search to "a card with mana value 0" — which finds lands as well as {0}-cost and X-cost cards.
  */
 val TolariaWest = card("Tolaria West") {
     manaCost = ""
     colorIdentity = "U"
     typeLine = "Land"
-    oracleText = "This land enters tapped.\n{T}: Add {U}.\n" +
-        "Transmute {1}{U}{U} ({1}{U}{U}, Discard this card: Search your library for a card with " +
-        "mana value 0, reveal it, put it into your hand, then shuffle. Transmute only as a sorcery.)"
+    oracleText = "This land enters tapped.\n" +
+        "{T}: Add {U}.\n" +
+        "Transmute {1}{U}{U} ({1}{U}{U}, Discard this card: Search your library for a card with mana value 0, " +
+        "reveal it, put it into your hand, then shuffle. Transmute only as a sorcery.)"
 
     replacementEffect(EntersTapped())
 
@@ -46,5 +45,7 @@ val TolariaWest = card("Tolaria West") {
         collectorNumber = "173"
         artist = "Khang Le"
         imageUri = "https://cards.scryfall.io/normal/front/a/9/a9e80f06-ea05-4151-920f-7ddc88952169.jpg?1783943089"
+        ruling("2021-03-19", "Cards with mana cost {0} (like Pact of Negation) and cards with no mana cost (like Ancestral Vision and Tolaria West itself) have mana value 0.")
+        ruling("2021-03-19", "Cards with mana cost {X}, {X}{X}, or {X}{X}{X} have mana value 0.")
     }
 }

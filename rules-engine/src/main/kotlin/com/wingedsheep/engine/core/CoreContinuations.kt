@@ -330,15 +330,16 @@ sealed interface ForEachItem {
     data class OfTarget(val target: ChosenTarget) : ForEachItem
 
     /**
-     * [boundNumbers] and [keepCollections] carry a captured-controller pass's per-player binding
-     * (`ForEachCapturedControllerEffect`: its count variable, and the outer pipeline collections it
-     * keeps) across a pause — the plain player space binds neither.
+     * [boundNumbers] and [keptCollections] carry a pass's per-player binding across a pause:
+     * a captured-controller pass (`ForEachCapturedControllerEffect`) binds its count variable and
+     * keeps every outer collection (`null`); the plain player space keeps only the collections its
+     * `IterationSpace.Players.readsCollections` names (none by default).
      */
     @Serializable
     data class OfPlayer(
         val playerId: EntityId,
         val boundNumbers: Map<String, Int> = emptyMap(),
-        val keepCollections: Boolean = false
+        val keptCollections: Set<String>? = emptySet()
     ) : ForEachItem
 
     @Serializable
@@ -404,8 +405,9 @@ data class ForEachContinuation(
  * @property collectCollections The effect's body-collection → aggregate map
  *   ([com.wingedsheep.sdk.scripting.effects.RepeatWhileEffect.collectCollections]).
  * @property accumulatedCollections The aggregates folded from every *completed* pass before this
- *   one. It rides the frame rather than [effectContext] for the same reason [bodyCollections] does:
- *   the body must never see it. Published to the frame beneath once the loop stops.
+ *   one. It rides the frame rather than [effectContext], which stays the pre-loop context; each
+ *   pass's body is run with the aggregates laid over it, so it can read what earlier passes
+ *   collected. Published to the frame beneath once the loop stops.
  */
 @Serializable
 data class RepeatWhileContinuation(

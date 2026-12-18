@@ -53,6 +53,7 @@ import com.wingedsheep.sdk.scripting.costs.CostAtom
 import com.wingedsheep.sdk.scripting.costs.manaCostOrNull
 import com.wingedsheep.sdk.scripting.targets.TargetChooser
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 
 /**
  * The authoritative legality check for an [ActivateAbility] (CR 602.5 and the activation
@@ -117,11 +118,11 @@ internal class ActivationValidator(
         val allRequirements = ability.targetRequirements + action.chosenModes.orEmpty().flatMap {
             modal?.modes?.getOrNull(it)?.targetRequirements.orEmpty()
         }
-        val effectiveTargetReqs = allRequirements.map { req -> textReplacement?.let { req.applyTextReplacement(it) } ?: req }
+        val effectiveTargetReqs = allRequirements.applyTextReplacement(textReplacement)
 
         val targetAction = if (modal != null && action.chosenModes != null) {
             val outerCount = action.targets.size - action.modeTargetsOrdered.sumOf { it.size }
-            val outer = ability.targetRequirements.map { req -> textReplacement?.let { req.applyTextReplacement(it) } ?: req }
+            val outer = ability.targetRequirements.applyTextReplacement(textReplacement)
             val boundOuter = targetValidator.bindTargetGroups(state, action.targets.take(outerCount), outer,
                 action.playerId, sourceColors = modalChoices.sourceColors(state, action),
                 sourceSubtypes = modalChoices.sourceSubtypes(state, action), sourceId = action.sourceId,
@@ -165,7 +166,7 @@ internal class ActivationValidator(
     }
 
     /**
-     * `opponentTargetsChosen` is an internal resume marker for "… of an opponent's choice"
+     * `opponentTargetsChosen` (with `opponentTargetChooserId`) is an internal resume marker for "… of an opponent's choice"
      * targets (Cuombajj Witches). Only the engine's resumer sets it, and the resumer re-enters
      * via execute() directly — never through validate() — so any action carrying it here came
      * from a player/client. Reject it: otherwise a client could set it to skip the
@@ -173,14 +174,14 @@ internal class ActivationValidator(
      * [com.wingedsheep.sdk.scripting.targets.TargetChooser].
      */
     private fun rejectClientResumeFlag(action: ActivateAbility): String? =
-        if (action.opponentTargetsChosen) "Internal resume flag cannot be set by a player" else null
+        if (action.opponentTargetsChosen || action.opponentTargetChooserId != null) "Internal resume flag cannot be set by a player" else null
 
     /**
      * Split second (CR 702.61a): while a spell with it is on the stack, only mana abilities may be
      * activated.
      */
     private fun checkSplitSecond(state: GameState, ability: ActivatedAbility): String? =
-        if (!ability.isManaAbility && SplitSecond.isLocked(state, cardRegistry)) SplitSecond.REJECTION else null
+        if (!ability.isManaAbility && SplitSecond.isLocked(state, cardRegistry, predicateEvaluator.conditions)) SplitSecond.REJECTION else null
 
     /**
      * The mana-payment window (CR 605.3a) opens the door for mana abilities only — everything

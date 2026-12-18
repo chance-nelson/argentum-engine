@@ -4,6 +4,7 @@ import com.wingedsheep.engine.state.components.battlefield.chosenOpponent
 import com.wingedsheep.engine.state.components.battlefield.chosenPlayer
 
 import com.wingedsheep.engine.handlers.effects.TargetResolutionUtils
+import com.wingedsheep.engine.handlers.effects.TargetResolutionUtils.toEntityId
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.stack.ChosenTarget
 import com.wingedsheep.engine.state.components.stack.EntitySnapshot
@@ -399,6 +400,12 @@ data class EffectContext(
     /** Zone the spell was cast from (e.g., HAND, GRAVEYARD for flashback) */
     val castFromZone: Zone? = null,
     /**
+     * Who cast the resolving spell, when that isn't the player controlling it now (a "gain control of
+     * target spell" effect): [com.wingedsheep.engine.state.components.stack.SpellOnStackComponent.originalCasterId].
+     * Read it through [spellCastBy].
+     */
+    val originalCasterId: EntityId? = null,
+    /**
      * Each iterated permanent's look-back grants (conditional self-grants, Aura/Equipment-granted
      * triggered abilities), frozen by a group loop ("destroy all creatures" as `ForEachInGroup`) before its first iteration moved
      * anything. The loop is one simultaneous event, and leaves-the-battlefield abilities look back
@@ -434,6 +441,15 @@ data class EffectContext(
      */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val entryAttackDefenders: List<EntityId> = emptyList(),
+    /**
+     * What each token this one instruction creates devours (CR 702.82), in creation order — the
+     * answers to a token's [com.wingedsheep.sdk.scripting.effects.CreateTokenEffect.devour]
+     * question. Filled one answer at a time by
+     * [com.wingedsheep.engine.core.DevourEnteringTokenContinuation] before any token exists; the
+     * picks are sacrificed as their token enters.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val entryDevourPicks: List<List<EntityId>> = emptyList(),
     /** Prepared "as this enters, choose …" answers, stamped on each entrant as it arrives. */
     val entryChoices: Map<EntityId, com.wingedsheep.engine.handlers.effects.EntryChoiceAnswers> = emptyMap(),
     /** Answers belong to this one discard instruction, including explicit declines. */
@@ -471,6 +487,15 @@ data class EffectContext(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val deferGraveyardOrdering: Boolean = false,
     /**
+     * The effect running is part of one event — what a replacement adds to a permanent's entry
+     * ([com.wingedsheep.sdk.scripting.OnEnterRun]) or to another event
+     * ([com.wingedsheep.engine.replacement.ReplacementRiders]). The states between its
+     * instructions are steps of that event, not game states, so no state trigger sees them
+     * (CR 603.8); the state after the event is polled as usual.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val withinReplacedEvent: Boolean = false,
+    /**
      * Where the effect tree now running came from — the label an
      * [com.wingedsheep.engine.core.EffectProgram] started under this context records as its
      * `origin`. A stack resolver sets [com.wingedsheep.engine.core.ProgramOrigin.Resolving] for
@@ -481,6 +506,16 @@ data class EffectContext(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val programOrigin: com.wingedsheep.engine.core.ProgramOrigin? = null,
 ) {
+    /**
+     * Who cast the resolving spell: its first controller, unless another player took it on the stack.
+     * Stable while a per-player iteration rebinds [controllerId]. Meaningless unless [castFromZone] is set.
+     */
+    val spellCastBy: EntityId get() = originalCasterId ?: effectControllerId ?: controllerId
+
+    /** This context with "you" meaning [playerId], one player of an iteration; [effectControllerId] keeps the real one. */
+    fun forIteratedPlayer(playerId: EntityId): EffectContext =
+        copy(controllerId = playerId, effectControllerId = effectControllerId ?: controllerId)
+
     val activatedAbilityId: com.wingedsheep.sdk.scripting.AbilityId?
         get() = activatedAbility?.id
 
@@ -590,6 +625,24 @@ data class EffectContext(
         TargetResolutionUtils.resolveTarget(target, this, state)
 
     /**
+     * CR 608.2b's "referenced, not affected" read: an effect that only *refers* to a target that
+     * became illegal still uses it ("Another target creature blocks it this turn if able" — the
+     * blocker still has to block "it" when "it" gained shroud, Feral Contest's ruling). Resolves
+     * [target] normally first; when that finds nothing and [target] names a declared target
+     * ([EffectTarget.BoundVariable]), falls back to [PipelineState.referenceOnlyTargets] — the
+     * illegal targets that are still the object that was chosen (CR 400.7).
+     *
+     * Identity only: never read characteristics off the returned id — information about an
+     * illegal target can't be determined (CR 608.2b). Executors must use this only for objects
+     * they do not act on; anything the effect changes
+     * (counters, damage, a floating effect applied *to* it) reads [resolveTarget] so an illegal
+     * target stays unaffected.
+     */
+    fun resolveReferencedTarget(target: EffectTarget): EntityId? =
+        resolveTarget(target)
+            ?: (target as? EffectTarget.BoundVariable)?.let { pipeline.referenceOnlyTargets[it.name]?.toEntityId() }
+
+    /**
      * Resolve a symbolic effect target and throw if it cannot be resolved.
      * Use when the caller knows by construction that the target must exist.
      */
@@ -669,6 +722,41 @@ data class EffectContext(
         }
 
         /**
+         * The named targets [buildNamedTargets] drops because they became illegal on resolution
+         * (CR 608.2b) but that are still the same object they were when chosen — no zone change
+         * since (CR 400.7; entity ids survive zone changes here, so the recorded object identity
+         * is what tells a blinked permanent apart). Feeds [PipelineState.referenceOnlyTargets].
+         *
+         * @param recorded the stack object's recorded targets, as chosen
+         * @param aligned the resolution-validated view, parallel to [recorded], null where illegal
+         */
+        fun buildReferenceOnlyTargets(
+            state: GameState,
+            requirements: List<TargetRequirement>,
+            recorded: com.wingedsheep.engine.state.components.stack.TargetsComponent,
+            aligned: List<ChosenTarget?>,
+        ): Map<String, ChosenTarget> {
+            if (aligned.none { it == null }) return emptyMap()
+            val stillSameObject = recorded.targets.mapIndexed { index, chosen ->
+                chosen.takeIf { aligned.getOrNull(index) == null && isSameObject(state, recorded, it) }
+            }
+            return buildNamedTargets(requirements, stillSameObject)
+        }
+
+        private fun isSameObject(
+            state: GameState,
+            recorded: com.wingedsheep.engine.state.components.stack.TargetsComponent,
+            chosen: ChosenTarget,
+        ): Boolean {
+            val id = chosen.toEntityId()
+            if (chosen is ChosenTarget.Player) return id in state.turnOrder
+            if (state.getEntity(id) == null) return false
+            recorded.targetObjectRefs[id]?.let { return state.isCurrentObject(it) }
+            return !com.wingedsheep.engine.state.components.stack.TargetsComponent
+                .isDifferentObject(state, id, recorded.targetEntryStamps)
+        }
+
+        /**
          * The context a spell on the stack is judged in: the spell as its source, its controller as
          * `You`, and every choice locked in as it was cast (CR 601.2) — X, the optional or
          * alternative cost it was cast with, what it sacrificed, revealed, exiled or tapped to pay,
@@ -717,6 +805,7 @@ data class EffectContext(
             exiledCardCount = spell.exiledCardCount,
             additionalCostBlightAmount = spell.additionalCostBlightAmount,
             castFromZone = spell.castFromZone,
+            originalCasterId = spell.originalCasterId,
         )
 
         /**

@@ -22,10 +22,10 @@ class StackExecutors(
         CounterEffectExecutor(amountEvaluator, cardRegistry, counterer),
         ExileTargetSpellExecutor(counterer),
         ExileSpellsOnStackExecutor(counterer),
-        CounterAllOnStackExecutor(counterer),
+        CounterAllOnStackExecutor(counterer, zones.predicateEvaluator),
         WardCounterEffectExecutor(zones, cardRegistry, counterer),
         ChangeSpellTargetExecutor(targetFinder = targetFinder),
-        ChangeTargetExecutor(targetFinder = targetFinder, predicateEvaluator = zones.predicateEvaluator),
+        ChangeTargetExecutor(targetFinder = targetFinder),
         StormCopyEffectExecutor(targetFinder = targetFinder),
         CopyTargetSpellExecutor(dynamicAmountEvaluator = amountEvaluator, targetFinder = targetFinder),
         CopyEachTargetSpellExecutor(targetFinder = targetFinder),
@@ -35,6 +35,7 @@ class StackExecutors(
         CopyNextSpellCastExecutor(),
         CopyEachSpellCastExecutor(),
         GrantNextSpellRiderExecutor(),
+        MakeSpellUncounterableExecutor(),
         GrantNextSpellResolveDestinationExecutor(),
         GrantNextSpellAffinityExecutor(),
         GrantNextSpellKeywordExecutor(),
@@ -48,8 +49,6 @@ class StackExecutors(
         MarkSpellExileOnResolveExecutor(),
         EncodeOnCreatureExecutor(),
         ReturnSpellToOwnersHandExecutor(),
-        ReturnSpellOrPermanentToOwnersHandExecutor(zones, cardRegistry, targetFinder = targetFinder),
-        DestroySourceOfTargetedAbilityExecutor(zones),
-        RemoveAbilitiesFromSourceOfTargetedAbilityExecutor()
+        ReturnSpellOrPermanentToOwnersHandExecutor(zones, cardRegistry, targetFinder = targetFinder)
     )
 }

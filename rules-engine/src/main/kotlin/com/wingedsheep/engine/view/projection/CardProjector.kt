@@ -22,8 +22,6 @@ import com.wingedsheep.engine.state.components.combat.*
 import com.wingedsheep.engine.state.components.identity.*
 import com.wingedsheep.engine.state.components.stack.SpellOnStackComponent
 import com.wingedsheep.engine.state.components.stack.TargetsComponent
-import com.wingedsheep.engine.state.components.stack.ActivatedAbilityOnStackComponent
-import com.wingedsheep.engine.state.components.stack.TriggeredAbilityOnStackComponent
 import com.wingedsheep.engine.state.permissions.hasMayPlayFor
 import com.wingedsheep.engine.view.ClientCard
 import com.wingedsheep.engine.view.ClientBestow
@@ -291,24 +289,29 @@ internal class CardProjector(
             else projectedValues?.power ?: if (frame.isFaceDown) 2 else cardComponent.baseStats?.basePower
         val toughness = if (!showsPowerToughness) null
             else projectedValues?.toughness ?: if (frame.isFaceDown) 2 else cardComponent.baseStats?.baseToughness
+        // Yixlid Jailer: a graveyard card shows none of its printed keywords once it has lost them.
+        val lostInGraveyard = projectedValues == null &&
+            frame.projectedState.hasLostAbilitiesInGraveyard(frame.entityId)
         val rawKeywords = projectedValues?.keywords?.mapNotNull {
             when {
-                // Granted toxic / bushido / rampage / crew / renown float as TOXIC_<N> / BUSHIDO_<N> /
-                // RAMPAGE_<N> / CREW_<N> / RENOWN_<N> (Skrelv's activated ability, Sensei Golden-Tail,
-                // Rapid Fire, Astor, Aragorn); collapse to the bare keyword so the icon-render path picks it up.
+                // Granted toxic / bushido / rampage / crew / renown / absorb float as TOXIC_<N> /
+                // BUSHIDO_<N> / RAMPAGE_<N> / CREW_<N> / RENOWN_<N> / ABSORB_<N> (Skrelv's activated
+                // ability, Sensei Golden-Tail, Rapid Fire, Astor, Aragorn, Lymph Sliver); collapse to the bare keyword so the icon-render path picks it up.
                 it.startsWith("TOXIC_") -> Keyword.TOXIC
                 it.startsWith("BUSHIDO_") -> Keyword.BUSHIDO
                 it.startsWith("RAMPAGE_") -> Keyword.RAMPAGE
                 it.startsWith("CREW_") -> Keyword.CREW
                 it.startsWith("RENOWN_") -> Keyword.RENOWN
+                it.startsWith("ABSORB_") -> Keyword.ABSORB
                 else -> try { Keyword.valueOf(it) } catch (_: Exception) { null }
             }
-        }?.toSet() ?: cardComponent.baseKeywords
-        val abilityFlags = projectedValues?.keywords?.let(::abilityFlagsOf) ?: cardComponent.baseFlags.toSet()
+        }?.toSet() ?: if (lostInGraveyard) emptySet() else cardComponent.baseKeywords
+        val abilityFlags = projectedValues?.keywords?.let(::abilityFlagsOf)
+            ?: if (lostInGraveyard) emptySet() else cardComponent.baseFlags.toSet()
 
         // Extract protection colors from projected keywords (PROTECTION_FROM_*) and card definition
         val projectedProtections = colorsWithPrefix(projectedValues?.keywords, PROTECTION_PREFIX)
-        val staticProtections = frame.cardDef?.keywordAbilities
+        val staticProtections = frame.cardDef?.takeUnless { lostInGraveyard }?.keywordAbilities
             ?.filterIsInstance<KeywordAbility.Protection>()
             ?.mapNotNull { (it.scope as? ProtectionScope.Color)?.color }
             ?: emptyList()
@@ -540,7 +543,7 @@ internal class CardProjector(
         val choices = chosenValues(frame)
         val zoneStatus = zoneStatus(frame)
         val spell = spellOnStackProjector.project(
-            state, entityId, frame.zoneKey, spellOnStack, cardDef, cardComponent,
+            state, entityId, frame.zoneKey, spellOnStack, cardDef, cardComponent, castFace,
             frame.viewingPlayerId, frame.isSpectator
         )
         val faces = facesProjector.project(state, entityId, frame.zoneKey, container, cardComponent, printedDef)
@@ -557,7 +560,11 @@ internal class CardProjector(
             // cast face (Omen/Adventure/split half) on the stack still wins, since it has no
             // battlefield projection entry to overwrite.
             name = castFace?.name ?: frame.projectedValues?.name ?: cardComponent.name,
-            manaCost = (castFace?.manaCost ?: cardComponent.manaCost).toString(),
+            // A split card waiting to be cast shows its halves' costs apart, as printed: only one is
+            // paid at a time. A Room in play shows what its unlocked doors give it.
+            manaCost = castFace?.manaCost?.toString()
+                ?: cardDef?.takeIf { it.isSplit && !onBattlefield && frame.zoneType != Zone.STACK }?.printedManaCost
+                ?: cardComponent.manaCost.toString(),
             manaValue = (castFace?.manaCost ?: cardComponent.manaCost).cmc,
             castCost = handCastCost(frame),
             typeLine = typeLine.text,
@@ -655,7 +662,8 @@ internal class CardProjector(
             castProvenanceLabel = spell.castProvenanceLabel,
             costSacrificeLabel = spell.costSacrificeLabel,
             manaPaidCost = spell.manaPaidCost,
-            giftPromised = spell.giftPromised,
+            giftPromised = spell.giftRecipient != null,
+            giftRecipient = spell.giftRecipient,
             wasBlightPaid = spell.wasBlightPaid,
             chosenX = spell.chosenX,
             chosenCreatureType = choices.creatureType,
@@ -694,10 +702,8 @@ internal class CardProjector(
             } else frame.projectedState.crossZoneGrantedCardTypes(frame.entityId)
                 .filterNot { name -> cardComponent.typeLine.cardTypes.any { it.name == name } }
                 .toSet(),
-            damageDistribution = (spellOnStack?.damageDistribution
-                ?: container.get<TriggeredAbilityOnStackComponent>()?.damageDistribution
-                ?: container.get<ActivatedAbilityOnStackComponent>()?.damageDistribution)?.takeIf { it.isNotEmpty() },
-            damageDistributionUnit = distributionUnit(container, spellOnStack, cardDef),
+            damageDistribution = spellOnStack?.damageDistribution?.takeIf { it.isNotEmpty() },
+            damageDistributionUnit = distributionUnit(spellOnStack, cardDef),
             sagaTotalChapters = cardDef?.finalChapter,
             classLevel = container.get<ClassLevelComponent>()?.currentLevel,
             classMaxLevel = cardDef?.maxClassLevel,
@@ -1034,24 +1040,14 @@ internal class CardProjector(
     }
 
     /**
-     * The unit of the division a stack object announced, when it divides counters rather than damage
-     * ("+1/+1 counter" — Undercity Upheaval, Ajani, Sleeper Agent's −3), so the target arrows don't
-     * label counters as damage. Null for damage, and when nothing was announced.
+     * The unit of the division a spell announced, when it divides something other than damage
+     * ("+1/+1 counter" — Undercity Upheaval), so the target arrows don't label it as damage. Null for
+     * damage, and when nothing was announced. Abilities are projected by [StackItemProjector].
      */
-    private fun distributionUnit(
-        container: ComponentContainer,
-        spellOnStack: SpellOnStackComponent?,
-        cardDef: CardDefinition?
-    ): String? {
-        val announced = spellOnStack?.damageDistribution
-            ?: container.get<TriggeredAbilityOnStackComponent>()?.damageDistribution
-            ?: container.get<ActivatedAbilityOnStackComponent>()?.damageDistribution
-        if (announced.isNullOrEmpty()) return null
-        val division = when {
-            spellOnStack != null -> AnnouncedDivision.ofSpell(cardDef?.script?.spellEffect)
-            else -> (container.get<TriggeredAbilityOnStackComponent>()?.effect
-                ?: container.get<ActivatedAbilityOnStackComponent>()?.effect)?.let(AnnouncedDivision::of)
-        }
-        return division?.let(AnnouncedDivision::counterUnit)
+    private fun distributionUnit(spellOnStack: SpellOnStackComponent?, cardDef: CardDefinition?): String? {
+        if (spellOnStack?.damageDistribution.isNullOrEmpty()) return null
+        val script = cardDef?.script
+        val effect = script?.kickerSpellEffect?.takeIf { spellOnStack?.declaredCostSlot != null } ?: script?.spellEffect
+        return AnnouncedDivision.ofSpell(effect)?.let(AnnouncedDivision::unit)
     }
 }

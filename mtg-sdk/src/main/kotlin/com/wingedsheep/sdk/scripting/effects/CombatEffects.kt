@@ -5,6 +5,7 @@ import com.wingedsheep.sdk.scripting.Duration
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.MustAttackDefender
 import com.wingedsheep.sdk.scripting.conditions.Condition
+import com.wingedsheep.sdk.scripting.events.DamageType
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
 import com.wingedsheep.sdk.scripting.effects.Effect
@@ -233,7 +234,17 @@ data class PreventDamageEffect(
      * reaction), which also honours [scope] and [duration]; any other lowering rejects it rather
      * than prevent damage to the wrong recipients.
      */
-    val toPlayersOnly: Boolean = false
+    val toPlayersOnly: Boolean = false,
+    /**
+     * [amount] is one pool split among **all** of the spell or ability's targets, instead of a
+     * shield on [target] — "prevent the next 5 damage that would be dealt this turn to any number of
+     * targets, divided as you choose" (Angel of Salvation, Remedy, Embolden). The split is announced
+     * with the targets, at least 1 each (CR 601.2d), like [DividedDamageEffect]'s; each target then
+     * carries its own shield for its share, so a target that became illegal takes its share with it.
+     * [target] is ignored. Only a [PreventionDirection.ToTarget] amount shield over
+     * [PreventionSourceFilter.AnySource] divides; [scope] and [gainLifeFromPrevented] ride every share.
+     */
+    val dividedAmongTargets: Boolean = false
 ) : Effect {
     override val description: String = buildString {
         append("Prevent ")
@@ -247,6 +258,7 @@ data class PreventDamageEffect(
             PreventionScope.AllDamage -> append("damage ")
         }
         when {
+            dividedAmongTargets -> append("that would be dealt to any number of targets, divided as you choose,")
             recipientGroup != null -> {
                 append("that would be dealt to ")
                 if (recipientGroupIncludesController) append("you and ")
@@ -434,8 +446,13 @@ data class GrantCantBeBlockedByChosenColorEffect(
  * before attackers are declared, and the requirement is then read once it attacks — the
  * block-declaration validator ignores it while the named creature isn't attacking (CR 509.1c).
  *
+ * [attacker] is only *referenced*, never affected, so when it is a spell target that has become
+ * illegal by resolution the requirement still names it (CR 608.2b; Feral Contest: "the second
+ * targeted creature is still affected by the blocking restriction") — unless it has changed zones
+ * since it was chosen. An illegal [target] (the blocker) gets no requirement.
+ *
  * @property target The creature forced to block
- * @property attacker The attacking creature that must be blocked
+ * @property attacker The attacking creature that must be blocked (read as a reference)
  */
 @SerialName("ForceBlock")
 @Serializable
@@ -997,6 +1014,13 @@ data object SwapBlockingAssignmentsEffect : Effect {
  *   [fromSource] set, an empty [protectedTargets] means **any recipient** — "all damage that would
  *   be dealt this turn by target sorcery spell is dealt to that spell's controller instead"
  *   (Reverberation). Null = damage from every source.
+ * @property sourceFilter Redirect only damage whose source matches this filter **when the damage
+ *   would be dealt** — a class of sources, unlike [fromSource]'s one object. Kjeldoran Royal Guard's
+ *   "all combat damage that would be dealt to you by unblocked creatures this turn" is
+ *   `GameObjectFilter.Creature.unblocked()`: activated before blockers, it still catches the
+ *   creatures that end up unblocked. "You" in the filter is the shield's controller. Null = any source.
+ * @property damageType Redirect only combat ([DamageType.Combat]) or only noncombat damage.
+ *   [DamageType.Any] (the default) redirects both.
  */
 @SerialName("RedirectNextDamage")
 @Serializable
@@ -1018,11 +1042,14 @@ data class RedirectNextDamageEffect(
      */
     val optional: Boolean = false,
     val fromSource: EffectTarget? = null,
-    val duration: Duration = Duration.EndOfTurn
+    val duration: Duration = Duration.EndOfTurn,
+    val sourceFilter: GameObjectFilter? = null,
+    val damageType: DamageType = DamageType.Any
 ) : Effect {
     override val description: String = buildString {
         append(if (scope == RedirectScope.CONTINUOUS) "All " else "The next ")
         if (amount != null) append("$amount ")
+        if (damageType != DamageType.Any) append("${damageType.description} ")
         val recipients = when {
             protectedFilter != null -> (protectedTargets.map { it.description } +
                 protectedFilter.pluralPermanentDescription).joinToString(" and ")
@@ -1033,6 +1060,7 @@ data class RedirectNextDamageEffect(
         if (recipients != null) append(" to $recipients")
         append(if (duration == Duration.EndOfTurn) " this turn" else " ${duration.description}")
         if (fromSource != null) append(" by ${fromSource.description}")
+        if (sourceFilter != null) append(" by ${sourceFilter.pluralPermanentDescription}")
         if (optional) {
             append(" may be dealt to ${redirectTo.description} instead")
         } else {

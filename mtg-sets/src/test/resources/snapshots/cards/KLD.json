@@ -491,8 +491,10 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "creature",
-                                "excludeSelf": true
+                                "group": {
+                                    "baseFilter": "creature",
+                                    "excludeSelf": true
+                                }
                             },
                             "storeAs": "returnAllToHand_gathered"
                         },
@@ -1465,9 +1467,11 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": "permanent",
-                                    "player": "You",
-                                    "excludeSelf": true
+                                    "group": {
+                                        "baseFilter": "permanent",
+                                        "excludeSelf": true
+                                    },
+                                    "player": "You"
                                 },
                                 "storeAs": "gathered0"
                             },
@@ -2308,7 +2312,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "nonland permanent"
+                                "group": {
+                                    "baseFilter": "nonland permanent"
+                                }
                             },
                             "storeAs": "gathered0"
                         },
@@ -3055,7 +3061,7 @@
                             {
                                 "type": "DealDamage",
                                 "amount": {
-                                    "type": "ManaValueSumOfCollection",
+                                    "type": "SumOfCollection",
                                     "collectionName": "milled"
                                 },
                                 "target": {
@@ -3560,16 +3566,24 @@
                         "body": {
                             "type": "ModifyStats",
                             "powerModifier": {
-                                "type": "IfPositive",
-                                "amount": {
+                                "type": "Max",
+                                "left": {
+                                    "type": "Fixed",
+                                    "amount": 0
+                                },
+                                "right": {
                                     "type": "EntityProperty",
                                     "entity": "Self",
                                     "numericProperty": "Power"
                                 }
                             },
                             "toughnessModifier": {
-                                "type": "IfPositive",
-                                "amount": {
+                                "type": "Max",
+                                "left": {
+                                    "type": "Fixed",
+                                    "amount": 0
+                                },
+                                "right": {
                                     "type": "EntityProperty",
                                     "entity": "Self",
                                     "numericProperty": "Power"
@@ -3731,7 +3745,8 @@
                             "target": {
                                 "type": "BoundVariable",
                                 "name": "t0"
-                            }
+                            },
+                            "gainsAbility": false
                         }
                     ]
                 },
@@ -4356,7 +4371,8 @@
                                 "type": "BoundVariable",
                                 "name": "t0"
                             },
-                            "duration": "UntilYourNextTurn"
+                            "duration": "UntilYourNextTurn",
+                            "gainsAbility": false
                         }
                     ]
                 },
@@ -5051,16 +5067,24 @@
                 "effect": {
                     "type": "ModifyStats",
                     "powerModifier": {
-                        "type": "IfPositive",
-                        "amount": {
+                        "type": "Max",
+                        "left": {
+                            "type": "Fixed",
+                            "amount": 0
+                        },
+                        "right": {
                             "type": "EntityProperty",
                             "entity": "Self",
                             "numericProperty": "Power"
                         }
                     },
                     "toughnessModifier": {
-                        "type": "IfPositive",
-                        "amount": {
+                        "type": "Max",
+                        "left": {
+                            "type": "Fixed",
+                            "amount": 0
+                        },
+                        "right": {
                             "type": "EntityProperty",
                             "entity": "Self",
                             "numericProperty": "Power"
@@ -5896,7 +5920,7 @@
                 {
                     "type": "DealDamage",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
@@ -6440,7 +6464,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "creature"
+                                "group": {
+                                    "baseFilter": "creature"
+                                }
                             },
                             "storeAs": "destroyAll_gathered"
                         },
@@ -6667,7 +6693,8 @@
                     "target": {
                         "type": "BoundVariable",
                         "name": "t0"
-                    }
+                    },
+                    "gainsAbility": false
                 },
                 "targetRequirements": [
                     {
@@ -6734,7 +6761,7 @@
                 "interveningIf": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "TriggeringPlayer",
                         "zone": "Hand"
                     },
@@ -13814,7 +13841,7 @@
                     "then": {
                         "type": "DealDamage",
                         "amount": {
-                            "type": "ManaValueSumOfCollection",
+                            "type": "SumOfCollection",
                             "collectionName": "gathered0"
                         },
                         "target": {

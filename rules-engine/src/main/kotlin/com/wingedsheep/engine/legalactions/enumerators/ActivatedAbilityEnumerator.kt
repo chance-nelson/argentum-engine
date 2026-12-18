@@ -1,16 +1,19 @@
 package com.wingedsheep.engine.legalactions.enumerators
 
+import com.wingedsheep.engine.mechanics.cost.VariablePermanentsCost
 import com.wingedsheep.engine.handlers.actions.ability.tapXExcludedSource
 import com.wingedsheep.engine.mechanics.cost.SacrificeCostAssignment
 import com.wingedsheep.engine.handlers.actions.ability.extractVariablePermanentsCost
 import com.wingedsheep.engine.handlers.actions.ability.extractDiscardXCost
 import com.wingedsheep.engine.handlers.actions.ability.targetsFollowCostChoice
+import com.wingedsheep.engine.mechanics.durations.GrantDurationGate
 import com.wingedsheep.engine.state.LifePaymentPurpose
 
 import com.wingedsheep.engine.handlers.effects.AnnouncedDivision
 import com.wingedsheep.engine.handlers.effects.combat.eligibleLeavingAmountSources
 import com.wingedsheep.engine.mechanics.cost.SharedCreatureTypeTapCost
 import com.wingedsheep.engine.mechanics.cost.SameNameDiscardCost
+import com.wingedsheep.engine.mechanics.cost.SharedColorRevealCost
 import com.wingedsheep.engine.handlers.TargetingSourceType
 import com.wingedsheep.engine.handlers.costs.CostAtomAmounts
 import com.wingedsheep.engine.mechanics.cost.PlayerCounterPayment
@@ -47,6 +50,7 @@ import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import com.wingedsheep.sdk.scripting.costs.manaCostOrNull
 import com.wingedsheep.engine.mechanics.cost.ExiledCardManaCostPricing
 import com.wingedsheep.sdk.scripting.effects.*
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 
 /**
  * Enumerates non-mana activated abilities on battlefield permanents.
@@ -117,7 +121,7 @@ class ActivatedAbilityEnumerator(
             val cardDef = context.cardRegistry.getCard(cardComponent.cardDefinitionId)
             // Include granted activated abilities alongside the card's own abilities (both temporary and static)
             val grantedAbilities = state.grantedActivatedAbilities
-                .filter { it.entityId == entityId }
+                .filter { it.entityId == entityId && !GrantDurationGate.activatedGrantLost(projected, it) }
                 .map { it.ability }
             val staticGrants = context.castPermissionUtils.getStaticGrantedAbilitiesWithGranter(entityId, state)
             val staticAbilities = staticGrants.map { it.ability }
@@ -379,6 +383,11 @@ class ActivatedAbilityEnumerator(
                                 state, playerId, atom, if (atom.excludeSelf) entityId else null, sourceId = entityId
                             )
                             if (eligible.size < atom.minCount) continue
+                            // A total-power floor (Mossbridge Troll's "total power 10 or more")
+                            // must be reachable too, or the activation can't be completed.
+                            if (atom.minMeasure > 0 &&
+                                !VariablePermanentsCost.canPay(state, playerId, atom, entityId, predicateEvaluator)
+                            ) continue
                         }
                         is CostAtom.ReturnToHand -> {
                             bounceCost = atom
@@ -457,8 +466,15 @@ class ActivatedAbilityEnumerator(
                         is CostAtom.PutCountersOnSelf -> {
                             if (!state.projectedState.canReceiveCounters(entityId, atom.counterType)) continue
                         }
-                        // Reveal carries no enumeration-time gate here (validated at payment time).
-                        is CostAtom.RevealFromHand,
+                        // CR 118.3 — unpayable with too few matching (for a shared-color reveal,
+                        // same-colored) cards in hand. The choice of cards is raised by
+                        // ActivateAbilityHandler as a pause, so nothing to surface.
+                        is CostAtom.RevealFromHand -> {
+                            if (SharedColorRevealCost.eligible(
+                                    state, atom, context.costUtils.findDiscardTargets(state, playerId, atom.filter)
+                                ).size < atom.count
+                            ) continue
+                        }
                         // PayCost-only (Tourach's Chant); no activated ability pays it, so there is
                         // nothing to enumerate.
                         is CostAtom.PutCountersOnPermanent,
@@ -510,7 +526,7 @@ class ActivatedAbilityEnumerator(
                                 if (needed > 0 && available < needed) continue
                             } else if (needed > 0) {
                                 val available = context.costUtils.buildRemoveCountersPermanents(
-                                    state, playerId, atom.filter, atom.counterType, entityId
+                                    state, playerId, atom, entityId
                                 ).sumOf { it.availableCounters }
                                 if (available < needed) continue
                             }
@@ -629,7 +645,10 @@ class ActivatedAbilityEnumerator(
                                         val eligible = context.costUtils.findVariablePermanentCostTargets(
                                             state, playerId, atom, if (atom.excludeSelf) entityId else null, sourceId = entityId
                                         )
-                                        if (eligible.size < atom.minCount) {
+                                        if (eligible.size < atom.minCount ||
+                                            (atom.minMeasure > 0 &&
+                                                !VariablePermanentsCost.canPay(state, playerId, atom, entityId, predicateEvaluator))
+                                        ) {
                                             costCanBePaid = false
                                             break
                                         }
@@ -745,8 +764,16 @@ class ActivatedAbilityEnumerator(
                                             break
                                         }
                                     }
-                                    // Reveal carries no enumeration-time gate here.
-                                    is CostAtom.RevealFromHand,
+                                    // See the top-level branch: a hand gate, choice via pause.
+                                    is CostAtom.RevealFromHand -> {
+                                        if (SharedColorRevealCost.eligible(
+                                                state, atom, context.costUtils.findDiscardTargets(state, playerId, atom.filter)
+                                            ).size < atom.count
+                                        ) {
+                                            costCanBePaid = false
+                                            break
+                                        }
+                                    }
                                     is CostAtom.PutCountersOnPermanent,
                                     // See the top-level branch: always payable, nothing to select.
                                     is CostAtom.DiscardHand -> {}
@@ -800,7 +827,7 @@ class ActivatedAbilityEnumerator(
                                             else counters?.counters?.values?.sum() ?: 0
                                         } else {
                                             context.costUtils.buildRemoveCountersPermanents(
-                                                state, playerId, atom.filter, atom.counterType, entityId
+                                                state, playerId, atom, entityId
                                             ).sumOf { it.availableCounters }
                                         }
                                         if (needed > 0 && available < needed) {
@@ -1030,7 +1057,7 @@ class ActivatedAbilityEnumerator(
                 }
                 val counterRemovalCreatures = when {
                     removeCountersAtom != null && !removeCountersAtom.self -> context.costUtils.buildRemoveCountersPermanents(
-                        state, playerId, removeCountersAtom.filter, removeCountersAtom.counterType, entityId
+                        state, playerId, removeCountersAtom, entityId
                     )
                     else -> emptyList()
                 }
@@ -1184,11 +1211,7 @@ class ActivatedAbilityEnumerator(
                 }
 
                 // Check for target requirements (apply text-changing effects to filter)
-                val allTargetReqs = if (textReplacement != null) {
-                    ability.targetRequirements.map { it.applyTextReplacement(textReplacement) }
-                } else {
-                    ability.targetRequirements
-                }
+                val allTargetReqs = ability.targetRequirements.applyTextReplacement(textReplacement)
                 // "… of an opponent's choice" requirements (Cuombajj Witches) are picked by an
                 // opponent at announcement, not by the activating player. Gate activation on them
                 // being satisfiable, but surface only the controller-chosen requirements for this
@@ -1198,6 +1221,10 @@ class ActivatedAbilityEnumerator(
                 if (allTargetReqs.any { it.chooser != com.wingedsheep.sdk.scripting.targets.TargetChooser.Controller }) {
                     val allReqInfos = context.targetUtils.buildTargetInfos(state, playerId, allTargetReqs, sourceId = entityId, targetingSourceType = TargetingSourceType.ACTIVATED_ABILITY)
                     if (!context.targetUtils.allRequirementsSatisfied(allReqInfos)) continue
+                    if (allTargetReqs.indices.any {
+                            com.wingedsheep.engine.mechanics.targeting.ControllingOpponentTargets
+                                .nobodyCanChoose(state, allTargetReqs[it], playerId, allReqInfos[it].validTargets)
+                        }) continue
                 }
                 val targetReqs = allTargetReqs.filter { it.chooser == com.wingedsheep.sdk.scripting.targets.TargetChooser.Controller }
                 if (targetReqs.isNotEmpty()) {
@@ -1355,7 +1382,7 @@ class ActivatedAbilityEnumerator(
                             },
                             totalDamageByX = divisionByX,
                             minDamagePerTarget = division?.let(AnnouncedDivision::minPerTarget),
-                            distributionUnit = division?.let(AnnouncedDivision::counterUnit),
+                            distributionUnit = division?.let(AnnouncedDivision::unit),
                             inertReason = abilityInertReason
                         ))
                     }
@@ -1501,11 +1528,7 @@ class ActivatedAbilityEnumerator(
                 if (!context.legality.activationRestrictionsMet(state, playerId, entityId, ability)) continue
 
                 // Check target requirements
-                val targetReqs = if (textReplacement != null) {
-                    ability.targetRequirements.map { it.applyTextReplacement(textReplacement) }
-                } else {
-                    ability.targetRequirements
-                }
+                val targetReqs = ability.targetRequirements.applyTextReplacement(textReplacement)
                 if (targetReqs.isNotEmpty()) {
                     val targetReqInfos = context.targetUtils.buildTargetInfos(state, playerId, targetReqs, sourceId = entityId, targetingSourceType = TargetingSourceType.ACTIVATED_ABILITY)
 

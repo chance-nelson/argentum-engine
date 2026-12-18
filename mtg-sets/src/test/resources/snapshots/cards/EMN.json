@@ -3032,7 +3032,7 @@
                 "interveningIf": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "instant|sorcery"
@@ -5436,7 +5436,7 @@
                     "amount": 2
                 },
                 "right": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "You",
                     "zone": "Graveyard",
                     "filter": "name:Galvanic Bombardment"
@@ -5957,7 +5957,8 @@
                     "target": {
                         "type": "BoundVariable",
                         "name": "t0"
-                    }
+                    },
+                    "gainsAbility": false
                 }
             ]
         },
@@ -6363,7 +6364,7 @@
                                 "condition": {
                                     "type": "Compare",
                                     "left": {
-                                        "type": "Count",
+                                        "type": "AggregateZone",
                                         "player": "You",
                                         "zone": "Graveyard",
                                         "filter": {
@@ -7782,13 +7783,13 @@
                     "scope": "Self"
                 },
                 "powerBonus": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "You",
                     "zone": "Graveyard",
                     "filter": "creature"
                 },
                 "toughnessBonus": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "You",
                     "zone": "Graveyard",
                     "filter": "creature"
@@ -7955,9 +7956,8 @@
                                     "amount": 2
                                 },
                                 "right": {
-                                    "type": "Count",
+                                    "type": "AggregateBattlefield",
                                     "player": "You",
-                                    "zone": "Battlefield",
                                     "filter": "permanent Zombie"
                                 }
                             },
@@ -11449,7 +11449,7 @@
                 "powerBonus": {
                     "type": "Multiply",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard"
                     },
@@ -11748,7 +11748,7 @@
                 "effect": {
                     "type": "GrantKeyword",
                     "keyword": "DOESNT_UNTAP",
-                    "target": "EquippedCreature",
+                    "target": "TriggeringEntity",
                     "duration": "UntilAfterAffectedControllersNextUntap"
                 },
                 "descriptionOverride": "Whenever equipped creature attacks, it doesn't untap during its controller's next untap step."
@@ -12193,7 +12193,7 @@
                 {
                     "type": "DrawCards",
                     "count": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "name:Take Inventory"

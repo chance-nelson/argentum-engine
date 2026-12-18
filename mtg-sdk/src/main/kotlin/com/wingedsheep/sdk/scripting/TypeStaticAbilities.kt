@@ -1,6 +1,6 @@
 package com.wingedsheep.sdk.scripting
 
-import com.wingedsheep.sdk.core.CounterType
+import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.text.TextReplacer
@@ -341,14 +341,31 @@ data class SetColors(
  *
  * @property filter What this ability applies to (typically AttachedCreature for auras;
  *   for enchant-land auras use `GroupFilter.attachedCreature()` — it resolves to whatever
- *   permanent the aura is attached to via `AttachedToComponent`).
+ *   permanent the aura is attached to via `AttachedToComponent`). It is the battlefield half.
+ * @property offBattlefield Extends the grant past the battlefield, exactly as [SetColors]'
+ *   `offBattlefield` does: to the spells that player set controls and the cards they own in every
+ *   other zone, read relative to this permanent's controller — `null` (the default) is
+ *   battlefield-only, [Player.Each] is Painter's Servant's "All cards that aren't on the
+ *   battlefield, spells, and permanents are the chosen color in addition to their other colors".
+ *   [filter]'s card predicates qualify the off-battlefield objects reached. It shares the
+ *   off-battlefield color overlay with [SetColors], folded in layer order, so a later Mycosynth
+ *   Lattice still makes everything colorless.
  */
 @SerialName("GrantChosenColor")
 @Serializable
 data class GrantChosenColor(
-    val filter: GroupFilter = GroupFilter.attachedCreature()
+    val filter: GroupFilter = GroupFilter.attachedCreature(),
+    val offBattlefield: Player? = null
 ) : StaticAbility {
-    override val description: String = "is the chosen color"
+    init {
+        require(offBattlefield == null || offBattlefield == Player.You || offBattlefield == Player.Each || offBattlefield == Player.EachOpponent) {
+            "GrantChosenColor.offBattlefield must be null, You, Each or EachOpponent, was $offBattlefield"
+        }
+    }
+
+    override val description: String =
+        if (offBattlefield == null) "is the chosen color"
+        else "${filter.description} are the chosen color in addition to their other colors"
 }
 
 /**
@@ -372,50 +389,7 @@ data object ChangeAllColorWordsToChosenColor : StaticAbility {
 }
 
 /**
- * Adds a creature type to all creatures that have a specific counter type.
- * Used for Aurification: "Each creature with a gold counter on it is a Wall."
- *
- * @property creatureType The creature type to add
- * @property counterType The counter type that creatures must have
- */
-@SerialName("AddCreatureTypeByCounter")
-@Serializable
-data class AddCreatureTypeByCounter(
-    val creatureType: String,
-    val counterType: CounterType
-) : StaticAbility {
-    override val description: String =
-        "Each creature with a ${counterType.printed} counter on it is a $creatureType in addition to its other creature types"
-    override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
-        val newCreatureType = replacer.replaceCreatureType(creatureType)
-        return if (newCreatureType != creatureType) copy(creatureType = newCreatureType) else this
-    }
-}
-
-/**
- * Adds a basic land type to all lands that have a specific counter type, in addition to their other types.
- * Used for Eluge, the Shoreless Sea: "It's an Island in addition to its other types for as long as it has a flood counter on it."
- *
- * This is a Layer 4 (type-changing) continuous effect that adds a land subtype.
- * Unlike SetEnchantedLandType, this does NOT replace existing land subtypes.
- *
- * @property landType The basic land type to add (e.g., "Island", "Plains")
- * @property counterType The counter type that lands must have
- */
-@SerialName("AddLandTypeByCounter")
-@Serializable
-data class AddLandTypeByCounter(
-    val landType: String,
-    val counterType: CounterType
-) : StaticAbility {
-    override val description: String =
-        "Each land with a ${counterType.printed} counter on it is ${
-            if (landType.first().lowercaseChar() in "aeiou") "an" else "a"
-        } $landType in addition to its other types"
-}
-
-/**
- * Causes the target permanent to lose all abilities.
+ * The affected permanents, or every card in graveyards ([affectedZone]), lose all abilities.
  * Used for Deep Freeze: "Enchanted creature loses all other abilities."
  * Also used for Humility, Overwhelming Splendor, and similar effects.
  *
@@ -427,17 +401,45 @@ data class AddLandTypeByCounter(
  * mana abilities (CR 605.1a — abilities that produce mana, not ones that cost it). A full
  * removal applied alongside it still takes the mana abilities too.
  *
+ * [affectedZone] is the zone the affected objects are in. `Zone.GRAVEYARD` is "Cards in graveyards
+ * lose all abilities" (Yixlid Jailer): the source still functions on the battlefield, and every
+ * card in every graveyard loses its flashback, graveyard-activated and graveyard-triggered
+ * abilities, keywords and characteristic-defining power and toughness. That form reaches *all* such
+ * cards unconditionally, so it takes neither a narrower [filter] nor [exceptManaAbilities].
+ *
  * @property filter What this ability applies to (typically AttachedCreature for auras)
  * @property exceptManaAbilities Whether the affected objects keep their mana abilities
+ * @property affectedZone The zone the affected objects are in: the battlefield or graveyards
  */
 @SerialName("LoseAllAbilities")
 @Serializable
 data class LoseAllAbilities(
     val filter: GroupFilter = GroupFilter.attachedCreature(),
-    val exceptManaAbilities: Boolean = false
+    val exceptManaAbilities: Boolean = false,
+    val affectedZone: Zone = Zone.BATTLEFIELD
 ) : StaticAbility {
-    override val description: String =
-        if (exceptManaAbilities) "loses all abilities except mana abilities" else "loses all abilities"
+    init {
+        require(affectedZone == Zone.BATTLEFIELD || affectedZone == Zone.GRAVEYARD) {
+            "LoseAllAbilities reaches the battlefield or graveyards, not $affectedZone"
+        }
+        require(affectedZone == Zone.BATTLEFIELD || (filter == CARDS_IN_GRAVEYARDS && !exceptManaAbilities)) {
+            "LoseAllAbilities over graveyards reaches every card there: use LoseAllAbilities.cardsInGraveyards()"
+        }
+    }
+
+    override val description: String = when {
+        affectedZone == Zone.GRAVEYARD -> "Cards in graveyards lose all abilities"
+        exceptManaAbilities -> "loses all abilities except mana abilities"
+        else -> "loses all abilities"
+    }
+
+    companion object {
+        private val CARDS_IN_GRAVEYARDS = GroupFilter(GameObjectFilter.Any)
+
+        /** "Cards in graveyards lose all abilities." (Yixlid Jailer) */
+        fun cardsInGraveyards(): LoseAllAbilities =
+            LoseAllAbilities(filter = CARDS_IN_GRAVEYARDS, affectedZone = Zone.GRAVEYARD)
+    }
 }
 
 /**
@@ -483,8 +485,9 @@ data class CantBeTurnedFaceUp(
 
 /**
  * Enchanted land becomes a specific basic land type.
- * Used for auras like Sea's Claim: "Enchanted land is an Island."
- * This replaces all existing land subtypes with the specified type (Rule 305.7).
+ * Used for auras like Sea's Claim / Spreading Seas: "Enchanted land is an Island."
+ * This replaces all existing land subtypes with the specified type and strips the abilities the
+ * land's rules text generates, keeping abilities other effects grant it (Rule 305.7).
  *
  * @property landType The basic land type to set (e.g., "Island", "Plains")
  */
@@ -502,9 +505,9 @@ data class SetEnchantedLandType(
  * Enchanted land becomes the basic land type chosen as the source entered (resolved from the
  * source's `CastChoicesComponent`). Used for auras like Phantasmal Terrain:
  * "As this Aura enters, choose a basic land type. Enchanted land is the chosen type."
- * This replaces all existing land subtypes with the chosen type (Rule 305.7). The
- * chosen-value counterpart to [SetEnchantedLandType], mirroring [GrantChosenColor]'s
- * relationship to [GrantColor]. If the source has no chosen land type, no change is applied.
+ * This replaces all existing land subtypes with the chosen type and strips the land's
+ * rules-text abilities, keeping granted ones (Rule 305.7). The chosen-value counterpart to
+ * [SetEnchantedLandType], mirroring [GrantChosenColor]'s relationship to [GrantColor]. If the source has no chosen land type, no change is applied.
  */
 @SerialName("SetEnchantedLandTypeFromChosen")
 @Serializable
@@ -547,7 +550,8 @@ data class GrantAdditionalTypesToGroup(
 
 /**
  * Sets the basic land type(s) of a *group* of lands, replacing all of their existing land
- * subtypes and stripping the abilities those subtypes / their rules text granted (CR 305.7).
+ * subtypes and stripping the abilities those subtypes / their rules text granted (CR 305.7) —
+ * not abilities other effects grant them.
  * The group counterpart of the single-target [SetEnchantedLandType], and the "set/replace"
  * counterpart of [GrantAdditionalTypesToGroup] (which *adds* types and keeps abilities).
  *
@@ -559,8 +563,9 @@ data class GrantAdditionalTypesToGroup(
  * This lowers to two continuous effects (see `StaticAbilityHandler.convertSetLandTypesForGroup`):
  * - Layer 4 (TYPE): [com.wingedsheep.engine.mechanics.layers.Modification.SetBasicLandTypes] —
  *   removes every old land type (CR 205.3i) and adds [landTypes] (CR 305.7).
- * - Layer 6 (ABILITY): [com.wingedsheep.engine.mechanics.layers.Modification.RemoveAllAbilities] —
- *   removes the lands' printed abilities. The new basic land type's intrinsic mana ability
+ * - Layer 6 (ABILITY): [com.wingedsheep.engine.mechanics.layers.Modification.RemoveAllAbilities]
+ *   with `rulesTextOnly` when [landTypes] is non-empty — removes the lands' printed abilities, not
+ *   granted ones (an empty [landTypes] is a full, timestamped removal; see below). The new basic land type's intrinsic mana ability
  *   (e.g. "{T}: Add {R}" for Mountain) is *not* removed: it is derived from the projected
  *   subtypes by `IntrinsicManaAbilities`, which takes priority over ability suppression.
  *
@@ -602,14 +607,14 @@ data class SetLandTypesForGroup(
  *
  * This generates multiple continuous effects across different layers:
  * - Layer 4 (TYPE): AddType("CREATURE") + AddSubtype for each creature subtype
- * - Layer 5 (COLOR): AddColor for specified colors
+ * - Layer 5 (COLOR): ChangeColor to the specified colors
  * - Layer 7b (POWER_TOUGHNESS, SET_VALUES): SetPowerToughness
  *
  * @property filter Which lands to animate (e.g., Forests you control)
  * @property power Base power to set
  * @property toughness Base toughness to set
  * @property creatureSubtypes Creature subtypes to add (e.g., ["Elf"])
- * @property colors Colors to add to the animated lands
+ * @property colors The animated lands' colors, replacing any they had (CR 105.3); empty leaves them alone
  */
 @SerialName("AnimateLandGroup")
 @Serializable

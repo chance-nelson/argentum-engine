@@ -52,6 +52,7 @@ class LegalActionEnumerator(
         ForetellEnumerator(),
         CompanionEnumerator(),
         IgnoreStaticEffectEnumerator(),
+        StopDelayedTriggerEnumerator(),
         SuspendEnumerator(),
         CastFromZoneEnumerator(predicateEvaluator = predicateEvaluator),
         ManaAbilityEnumerator(predicateEvaluator = predicateEvaluator),
@@ -128,7 +129,7 @@ class LegalActionEnumerator(
         }
         // Split second (CR 702.61): while a spell with it is on the stack, withhold every spell and
         // non-mana activated ability — the same verdict ActionProcessor.validate reaches.
-        val permitted = if (SplitSecond.isLocked(state, cardRegistry)) {
+        val permitted = if (SplitSecond.isLocked(state, cardRegistry, conditionEvaluator)) {
             offers.filterNot { SplitSecond.forbids(it.action, it.isManaAbility) }
         } else {
             offers

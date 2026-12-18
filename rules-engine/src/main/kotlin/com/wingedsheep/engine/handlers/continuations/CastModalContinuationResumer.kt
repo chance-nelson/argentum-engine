@@ -2,6 +2,7 @@ package com.wingedsheep.engine.handlers.continuations
 
 import com.wingedsheep.engine.core.CancelDecisionResponse
 import com.wingedsheep.engine.core.CardsSelectedResponse
+import com.wingedsheep.engine.core.CastGiftRecipientContinuation
 import com.wingedsheep.engine.core.CastModalModeSelectionContinuation
 import com.wingedsheep.engine.core.CastModalTargetSelectionContinuation
 import com.wingedsheep.engine.core.CastSpellAdditionalCostContinuation
@@ -37,10 +38,12 @@ class CastModalContinuationResumer(
     private val castSpellHandler: CastSpellHandler get() = services.castSpellHandler
 
     override fun resumers(): List<ContinuationResumer<*>> = listOf(
+        resumer(CastGiftRecipientContinuation::class, ::resumeGiftRecipient),
         resumer(CastModalModeSelectionContinuation::class, ::resumeCastModalModeSelection),
         resumer(CastModalTargetSelectionContinuation::class, ::resumeCastModalTargetSelection),
         resumer(CastSpellAdditionalCostContinuation::class, ::resumeCastSpellAdditionalCost),
         resumer(com.wingedsheep.engine.core.CastCostChoiceContinuation::class, ::resumeCostChoice),
+        resumer(com.wingedsheep.engine.core.CastCostLegContinuation::class, ::resumeCostLeg),
         resumer(com.wingedsheep.engine.core.CastChooseXContinuation::class, ::resumeChooseX),
         resumer(com.wingedsheep.engine.core.CastDivideDamageContinuation::class, ::resumeDivideDamage)
     )
@@ -83,6 +86,25 @@ class CastModalContinuationResumer(
         }
     }
 
+    private fun resumeGiftRecipient(
+        state: GameState,
+        continuation: CastGiftRecipientContinuation,
+        response: DecisionResponse,
+        checkForMore: CheckForMore,
+    ): ExecutionResult {
+        val action = continuation.baseCastAction
+        val casting = state.withPriority(action.playerId)
+        if (response is CancelDecisionResponse) {
+            return finishCast(checkForMore) { ExecutionResult.success(casting) }
+        }
+        val recipient = (response as? OptionChosenResponse)?.optionIndex
+            ?.let { continuation.opponents.getOrNull(it) }
+            ?: return ExecutionResult.error(state, "Invalid gift recipient")
+        return finishCast(checkForMore) {
+            castSpellHandler.execute(casting, action.copy(giftRecipient = recipient))
+        }
+    }
+
     private fun resumeCostChoice(
         state: GameState,
         continuation: com.wingedsheep.engine.core.CastCostChoiceContinuation,
@@ -99,6 +121,20 @@ class CastModalContinuationResumer(
         return finishCast(checkForMore) { castSpellHandler.execute(state.withPriority(action.playerId), action.copy(
             additionalCostChoices = action.additionalCostChoices + (continuation.slot to index)
         )) }
+    }
+
+    /** The way of paying an either/or additional cost a resolution-time cast announced. */
+    private fun resumeCostLeg(
+        state: GameState,
+        continuation: com.wingedsheep.engine.core.CastCostLegContinuation,
+        response: DecisionResponse,
+        checkForMore: CheckForMore,
+    ): ExecutionResult {
+        val action = continuation.baseCastAction
+        val leg = (response as? OptionChosenResponse)?.optionIndex
+            ?.let { continuation.offeredLegs.getOrNull(it) }
+            ?: return ExecutionResult.error(state, "Invalid additional-cost choice")
+        return finishCast(checkForMore) { castSpellHandler.execute(state.withPriority(action.playerId), action.copy(costLeg = leg)) }
     }
 
     /**

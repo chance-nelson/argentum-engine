@@ -91,6 +91,7 @@ import com.wingedsheep.sdk.scripting.effects.PreventLandPlaysThisTurnEffect
 import com.wingedsheep.sdk.scripting.conditions.CollectionContainsMatch
 import com.wingedsheep.sdk.scripting.effects.CompositeEffect
 import com.wingedsheep.sdk.scripting.effects.EmitBendEventEffect
+import com.wingedsheep.sdk.scripting.effects.ForEachEffect
 import com.wingedsheep.sdk.scripting.effects.ForEachInGroupEffect
 import com.wingedsheep.sdk.scripting.effects.ForEachPlayerEffect
 import com.wingedsheep.sdk.scripting.effects.CopyCardIntoCollectionEffect
@@ -115,16 +116,13 @@ import com.wingedsheep.sdk.scripting.effects.EachPlayerReturnsPermanentToHandEff
 import com.wingedsheep.sdk.scripting.effects.Effect
 import com.wingedsheep.sdk.scripting.effects.CardDestination
 import com.wingedsheep.sdk.scripting.effects.CardSource
-import com.wingedsheep.sdk.scripting.effects.GatherCardsEffect
 import com.wingedsheep.sdk.scripting.effects.GrantMayPlayFromExileEffect
 import com.wingedsheep.sdk.scripting.effects.MayPlayExpiry
-import com.wingedsheep.sdk.scripting.effects.MoveCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.MakePlottedEffect
 import com.wingedsheep.sdk.scripting.effects.GrantPlayWithoutPayingCostEffect
 import com.wingedsheep.sdk.scripting.effects.GrantPlayWithAdditionalCostEffect
 import com.wingedsheep.sdk.scripting.effects.GrantFreeCastTargetFromExileEffect
 import com.wingedsheep.sdk.scripting.effects.FightEffect
-import com.wingedsheep.sdk.scripting.effects.FilterCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.ForceSacrificeEffect
 import com.wingedsheep.sdk.scripting.effects.SacrificeTargetEffect
 import com.wingedsheep.sdk.scripting.effects.ExchangeControlEffect
@@ -137,7 +135,6 @@ import com.wingedsheep.sdk.scripting.effects.PlayerRankDirection
 import com.wingedsheep.sdk.scripting.effects.PlayerRankMetric
 import com.wingedsheep.sdk.scripting.effects.RankTieBreak
 import com.wingedsheep.sdk.scripting.effects.ForagedEffect
-import com.wingedsheep.sdk.scripting.effects.GiftGivenEffect
 import com.wingedsheep.sdk.scripting.effects.GrantSpellKeywordEffect
 import com.wingedsheep.sdk.scripting.effects.GrantFlashToSpellsEffect
 import com.wingedsheep.sdk.scripting.effects.GrantSpellsCantBeCounteredEffect
@@ -181,6 +178,7 @@ import com.wingedsheep.sdk.scripting.effects.DrawUpToEffect
 import com.wingedsheep.sdk.scripting.effects.RemoveFromCombatEffect
 import com.wingedsheep.sdk.scripting.effects.RepeatCondition
 import com.wingedsheep.sdk.scripting.effects.RepeatWhileEffect
+import com.wingedsheep.sdk.scripting.effects.DrawReplacementSpan
 import com.wingedsheep.sdk.scripting.effects.ReplaceNextDrawWithEffect
 import com.wingedsheep.sdk.scripting.effects.ChooseOptionEffect
 import com.wingedsheep.sdk.scripting.effects.NoteCreatureTypeEffect
@@ -217,6 +215,7 @@ import com.wingedsheep.sdk.scripting.effects.CounterTarget
 import com.wingedsheep.sdk.scripting.effects.CounterTargetSource
 import com.wingedsheep.sdk.scripting.effects.ChangeSpellTargetEffect
 import com.wingedsheep.sdk.scripting.effects.ChangeTargetEffect
+import com.wingedsheep.sdk.scripting.effects.ChangedTargets
 import com.wingedsheep.sdk.scripting.effects.ReselectTargetRandomlyEffect
 import com.wingedsheep.sdk.scripting.effects.CopyEachSpellCastEffect
 import com.wingedsheep.sdk.scripting.effects.CopyNextSpellCastEffect
@@ -239,7 +238,9 @@ import com.wingedsheep.sdk.scripting.effects.SkipNextTurnEffect
 import com.wingedsheep.sdk.scripting.effects.ChooseActionEffect
 import com.wingedsheep.sdk.scripting.effects.EffectChoice
 import com.wingedsheep.sdk.scripting.effects.FeasibilityCheck
+import com.wingedsheep.sdk.scripting.effects.TokenTemplateSource
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
+import com.wingedsheep.sdk.scripting.filters.unified.TargetFilter
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
@@ -385,7 +386,7 @@ object Effects {
         amount: DynamicAmount,
         among: CollectionSlot,
         damageSource: EffectTarget,
-        chooser: com.wingedsheep.sdk.scripting.effects.Chooser = com.wingedsheep.sdk.scripting.effects.Chooser.Controller
+        chooser: Chooser = Chooser.Controller
     ): Effect = com.wingedsheep.sdk.scripting.effects.DistributeDamageAmongCollectionEffect(
         amount = amount,
         collectionName = among.key,
@@ -533,13 +534,23 @@ object Effects {
         LoseLifeEffect(amount, target)
 
     /**
+     * Lose life and publish the total life actually lost as pipeline number [storeLostAs], for a
+     * later step's "for each 1 life lost this way" (`DynamicAmount.VariableReference(storeLostAs)`).
+     * Blood Tyrant: `LoseLife(1, PlayerRef(Player.Each), storeLostAs = "lost") then
+     * AddDynamicCounters(PLUS_ONE_PLUS_ONE, DynamicAmounts.storedNumber("lost"), Self)`.
+     */
+    fun LoseLife(amount: Int, target: EffectTarget, storeLostAs: String): Effect =
+        LoseLifeEffect(DynamicAmount.Fixed(amount), target, storeLostAs = storeLostAs)
+
+    /**
      * Lose dynamic life amount. Default target is target opponent.
      */
     fun LoseLife(
         amount: DynamicAmount,
         target: EffectTarget = EffectTarget.PlayerRef(Player.TargetOpponent),
-        origin: LifeLossOrigin = LifeLossOrigin.EFFECT
-    ): Effect = LoseLifeEffect(amount, target, origin)
+        origin: LifeLossOrigin = LifeLossOrigin.EFFECT,
+        storeLostAs: String? = null
+    ): Effect = LoseLifeEffect(amount, target, origin, storeLostAs)
 
     /**
      * Life drain: each player in [from] loses [amount] life, then [to] gains life equal to
@@ -614,7 +625,8 @@ object Effects {
      * is true, the player loses the game at the beginning of that turn's end step (Last Chance,
      * Final Fortune). When [powerUpAbilitiesCantBeActivated] is true, no player may activate a
      * power-up ability during that turn (Kang the Conqueror). When [damageCantBePrevented] is
-     * true, damage can't be prevented during that turn (Alchemist's Gambit). All three riders are
+     * true, damage can't be prevented during that turn (Alchemist's Gambit). When [skipUntapStep] is
+     * true, that turn's untap step is skipped (Savor the Moment). All four riders are
      * scoped to the extra turn this effect creates and apply when it begins, so none applies when
      * `SkipExtraTurns` (Ugin's Nexus, Trouble in Pairs) skips the extra turn as it would begin.
      */
@@ -623,9 +635,10 @@ object Effects {
         loseAtEndStep: Boolean = false,
         powerUpAbilitiesCantBeActivated: Boolean = false,
         damageCantBePrevented: Boolean = false,
+        skipUntapStep: Boolean = false,
     ): Effect =
         com.wingedsheep.sdk.scripting.effects.TakeExtraTurnEffect(
-            loseAtEndStep, target, powerUpAbilitiesCantBeActivated, damageCantBePrevented
+            loseAtEndStep, target, powerUpAbilitiesCantBeActivated, damageCantBePrevented, skipUntapStep
         )
 
     /**
@@ -898,11 +911,7 @@ object Effects {
     fun EachPlayerPutsCardsOnTopOfLibrary(count: Int = 1): Effect =
         HandPatterns.eachPlayerPutsCardsOnTopOfLibrary(count)
 
-    /**
-     * Each opponent exiles N cards from their hand (Mindleech Ghoul). Same
-     * ForEachPlayer(EachOpponent) → Gather → Select → Move pipeline as [EachOpponentDiscards], but
-     * the destination is exile; each opponent chooses their own card(s).
-     */
+    /** Each opponent chooses and exiles [count] cards from their own hand (Mindleech Ghoul). */
     fun EachOpponentExilesFromHand(count: Int = 1): Effect = HandPatterns.eachOpponentExilesFromHand(count)
 
     /**
@@ -971,6 +980,16 @@ object Effects {
         ReplaceNextDrawWithEffect(effect, player)
 
     /**
+     * Until end of turn, replace each draw [player] would make with [effect] instead — every draw,
+     * not just the next one. Plagiarize: "Until end of turn, if target player would draw a card,
+     * instead that player skips that draw and you draw a card" —
+     * `ReplaceDrawsThisTurn(DrawCards(1), player = ContextTarget(0))`. The replacement stays the
+     * caster's, so "you" in [effect] is still the caster.
+     */
+    fun ReplaceDrawsThisTurn(effect: Effect, player: EffectTarget = EffectTarget.Controller): Effect =
+        ReplaceNextDrawWithEffect(effect, player, DrawReplacementSpan.EACH_DRAW_THIS_TURN)
+
+    /**
      * Each player discards a card or loses [lifeLoss] life, their choice (Strongarm Tactics).
      */
     fun EachPlayerDiscardsOrLosesLife(lifeLoss: Int): Effect =
@@ -1006,6 +1025,10 @@ object Effects {
     /** [target] player shuffles their library. */
     fun ShuffleLibrary(target: EffectTarget = EffectTarget.Controller): Effect =
         com.wingedsheep.sdk.scripting.effects.ShuffleLibraryEffect(target)
+
+    /** [target] player reorders their graveyard as they choose (Fossil Find). */
+    fun ReorderGraveyard(target: EffectTarget = EffectTarget.Controller): Effect =
+        com.wingedsheep.sdk.scripting.effects.ReorderGraveyardEffect(target)
 
     // =========================================================================
     // Zone Movement Effects
@@ -1070,7 +1093,8 @@ object Effects {
 
     /**
      * Destroy the creature with the least power among all creatures on the battlefield. On a tie
-     * for least power the controller chooses which one (CR — Drop of Honey).
+     * for least power the controller chooses which one (Drop of Honey, Porphyry Nodes). A creature
+     * with indestructible still sets the minimum but can't be the one chosen.
      */
     fun DestroyLeastPowerCreature(
         noRegenerate: Boolean = false
@@ -1143,26 +1167,19 @@ object Effects {
      * exiled card's *owner* for as long as it stays exiled, paying the fixed [cost] instead of the
      * card's printed mana cost (see [GrantMayPlayFromExileEffect.fixedAlternativeManaCost]).
      */
-    fun Airbend(cost: ManaCost = AIRBEND_COST): Effect = CompositeEffect(listOf(
-        GatherCardsEffect(source = CardSource.ChosenTargets, storeAs = "airbendChosen"),
-        MoveCollectionEffect(
-            from = "airbendChosen",
-            destination = CardDestination.ToZone(Zone.EXILE),
-            storeMovedAs = "airbendExiled"
-        ),
-        GrantMayPlayFromExileEffect(
-            from = "airbendExiled",
-            expiry = MayPlayExpiry.Permanent,
-            ownerControls = true,
-            fixedAlternativeManaCost = cost
-        ),
-        // CR 701.65b: airbending fires "whenever you airbend" only if one or more objects were
-        // actually exiled (an "up to one" airbend that chose nothing exiles nothing → no bend).
-        Effects.If(
-            condition = CollectionContainsMatch("airbendExiled"),
-            then = EmitBendEventEffect(BendType.AIR)
-        )
-    ))
+    fun Airbend(cost: ManaCost = AIRBEND_COST): Effect = airbend(cost) {
+        gather(CardSource.ChosenTargets, name = "airbendChosen")
+    }
+
+    /** Permission and the bend event follow the cards actually exiled, even for an optional target. */
+    private fun airbend(cost: ManaCost, choose: PipelineBuilder.() -> CollectionSlot): Effect =
+        PipelineBuilder.namedPattern {
+            val exiled = moveTracked(choose(), CardDestination.ToZone(Zone.EXILE), name = "airbendExiled")
+            run(GrantMayPlayFromExile(
+                exiled, expiry = MayPlayExpiry.Permanent, ownerControls = true, fixedAlternativeManaCost = cost
+            ))
+            run(If(whenMatches(exiled), EmitBendEventEffect(BendType.AIR)))
+        }
 
     /**
      * Airbend the permanent that fired the trigger — "you may airbend **that creature**" (Monk
@@ -1176,29 +1193,10 @@ object Effects {
      * response is a new object (CR 400.7) the instruction no longer refers to — it airbends nothing,
      * and "whenever you airbend" does not fire.
      */
-    fun AirbendTriggeringPermanent(cost: ManaCost = AIRBEND_COST): Effect = CompositeEffect(listOf(
-        GatherCardsEffect(source = CardSource.Entity(EffectTarget.TriggeringEntity), storeAs = "airbendTriggering"),
-        FilterCollectionEffect(
-            from = "airbendTriggering",
-            filter = GameObjectFilter.Permanent.onBattlefield(),
-            storeMatching = "airbendChosen"
-        ),
-        MoveCollectionEffect(
-            from = "airbendChosen",
-            destination = CardDestination.ToZone(Zone.EXILE),
-            storeMovedAs = "airbendExiled"
-        ),
-        GrantMayPlayFromExileEffect(
-            from = "airbendExiled",
-            expiry = MayPlayExpiry.Permanent,
-            ownerControls = true,
-            fixedAlternativeManaCost = cost
-        ),
-        Effects.If(
-            condition = CollectionContainsMatch("airbendExiled"),
-            then = EmitBendEventEffect(BendType.AIR)
-        )
-    ))
+    fun AirbendTriggeringPermanent(cost: ManaCost = AIRBEND_COST): Effect = airbend(cost) {
+        val triggering = gather(CardSource.Entity(EffectTarget.TriggeringEntity), name = "airbendTriggering")
+        filter(triggering, GameObjectFilter.Permanent.onBattlefield(), name = "airbendChosen")
+    }
 
     /**
      * Airbend every permanent matching [filter] (a group, not a target) — "Airbend all other
@@ -1214,33 +1212,15 @@ object Effects {
         excludeSelf: Boolean = true,
         excludeChosenTargets: Boolean = false,
         cost: ManaCost = AIRBEND_COST
-    ): Effect = CompositeEffect(listOf(
-        GatherCardsEffect(
-            source = CardSource.BattlefieldMatching(
-                filter = filter,
-                player = Player.Each,
-                excludeSelf = excludeSelf,
+    ): Effect = airbend(cost) {
+        gather(
+            CardSource.BattlefieldMatching(
+                filter = filter, player = Player.Each, excludeSelf = excludeSelf,
                 excludeChosenTargets = excludeChosenTargets
             ),
-            storeAs = "airbendChosen"
-        ),
-        MoveCollectionEffect(
-            from = "airbendChosen",
-            destination = CardDestination.ToZone(Zone.EXILE),
-            storeMovedAs = "airbendExiled"
-        ),
-        GrantMayPlayFromExileEffect(
-            from = "airbendExiled",
-            expiry = MayPlayExpiry.Permanent,
-            ownerControls = true,
-            fixedAlternativeManaCost = cost
-        ),
-        // CR 701.65b: fire "whenever you airbend" only if one or more objects were exiled.
-        Effects.If(
-            condition = CollectionContainsMatch("airbendExiled"),
-            then = EmitBendEventEffect(BendType.AIR)
+            name = "airbendChosen"
         )
-    ))
+    }
 
     /**
      * Airbend a *spell on the stack* — the stack-zone sibling of [Airbend] ("airbend … target …
@@ -1785,6 +1765,7 @@ object Effects {
      * across the whole group: `1` for "you may cast **a** spell from among them" (Chandra, Hope's
      * Beacon), `2` for "you may play up to two of those cards" (March of Reckless Joy).
      *
+     * Set [fixedAlternativeManaCost] for a specific recast cost, as in [Airbend].
      * Set [entersTapped] for "each land played this way enters tapped" clauses
      * ([GameObjectFilter.Land], Lightstall Inquisitor) or "if you do, it enters tapped"
      * ([GameObjectFilter.Any], Kaldring, the Rimestaff). Pair with [GrantPlayWithCostIncrease] to also tax
@@ -1817,9 +1798,10 @@ object Effects {
         castSpellTypes: Set<com.wingedsheep.sdk.core.CardType>? = null,
         maxPlays: Int? = null,
         spendAsAnyColor: com.wingedsheep.sdk.scripting.effects.ManaSpentAsAnyColor? = null,
-        withAnyManaColor: Boolean = false
-    ): Effect = GrantMayPlayFromExileEffect(
-        from = from,
+        withAnyManaColor: Boolean = false,
+        fixedAlternativeManaCost: ManaCost? = null
+    ): Effect = GrantMayPlayFromExile(
+        from = CollectionSlot(from),
         expiry = expiry,
         withAnyManaType = withAnyManaType,
         withAnyManaColor = withAnyManaColor,
@@ -1834,7 +1816,8 @@ object Effects {
         castColorRestriction = castColorRestriction,
         castColorCount = castColorCount,
         castSpellTypes = castSpellTypes,
-        maxPlays = maxPlays
+        maxPlays = maxPlays,
+        fixedAlternativeManaCost = fixedAlternativeManaCost
     )
 
     /**
@@ -1844,16 +1827,18 @@ object Effects {
      * whole generic may be paid by tapping untapped artifacts/creatures, each {1} — instead of mana.
      * Models Hama, the Bloodbender: "For as long as you control Hama, you may cast the exiled card
      * during your turn by waterbending {X} rather than paying its mana cost, where X is its mana
-     * value." The permission is granted to the effect's controller (not the card's owner), persists
-     * while the card stays exiled, and is gated by [condition] (e.g. `IsYourTurn AND YouControlSource`
-     * — "during your turn, for as long as you control Hama"), re-checked on every query.
+     * value." The permission is granted to the effect's controller (not the card's owner) and lasts
+     * until [expiry] — by default while the card stays exiled, [MayPlayExpiry.WhileYouControlSource]
+     * for "for as long as you control Hama". [condition] is a gate re-checked on every query
+     * (`IsYourTurn` for "during your turn").
      */
     fun WaterbendCastFromExile(
         from: String,
         condition: com.wingedsheep.sdk.scripting.conditions.Condition? = null,
+        expiry: MayPlayExpiry = MayPlayExpiry.Permanent,
     ): Effect = GrantMayPlayFromExileEffect(
         from = from,
-        expiry = com.wingedsheep.sdk.scripting.effects.MayPlayExpiry.Permanent,
+        expiry = expiry,
         condition = condition,
         fixedAlternativeCostIsManaValue = true,
         waterbend = true,
@@ -2324,12 +2309,16 @@ object Effects {
      * from the holder exactly as the printed form would be. A granted `GrantWard` also gets its ward
      * trigger — "until end of turn, this land becomes a 7/7 blue Giant creature with ward {3}" (Hall
      * of Storm Giants) is `BecomeCreature` + `GrantStaticAbility(GrantWard(cost, Filters.Self), Self)`.
+     *
+     * Pass `gainsAbility = false` when the card states a quality of the permanent rather than saying it
+     * gains an ability ("target creature can't be blocked by Walls this turn", detain — CR 113.12).
      */
     fun GrantStaticAbility(
         ability: com.wingedsheep.sdk.scripting.StaticAbility,
         target: EffectTarget,
-        duration: Duration = Duration.EndOfTurn
-    ): Effect = GrantStaticAbilityEffect(ability, target, duration)
+        duration: Duration = Duration.EndOfTurn,
+        gainsAbility: Boolean = true
+    ): Effect = GrantStaticAbilityEffect(ability, target, duration, gainsAbility)
 
     /**
      * [target] gains a triggered ability until [duration] ends — "until end of turn, target creature
@@ -3542,11 +3531,13 @@ object Effects {
             com.wingedsheep.sdk.scripting.effects.EnteringAttackDefender.JOIN_SOURCE,
         attackedPlayer: EffectTarget? = null,
         triggeredAbilitiesOf: List<CollectionSlot> = emptyList(),
+        devour: com.wingedsheep.sdk.scripting.EntersWithDevour? = null,
     ): CreateTokenEffect = CreateToken(
         DynamicAmount.Fixed(count), power, toughness, colors, creatureTypes, keywords, controller, imageUri,
         name, legendary, tapped, artifactToken, enchantmentToken, staticAbilities, exileAtStep,
         sacrificeAtStep, attacking, triggeredAbilities, activatedAbilities, dynamicPower, dynamicToughness,
         initialCounters, stampCreator, numericKeywords, attackDefender, attackedPlayer, triggeredAbilitiesOf,
+        devour,
     )
 
     /**
@@ -3570,6 +3561,8 @@ object Effects {
      * @param triggeredAbilitiesOf "… and all triggered abilities of the exiled cards" (The Book of
      *   Vile Darkness): the token is created with every triggered ability of the cards in these
      *   collections, as copiable values — see [CreateTokenEffect.triggeredAbilitiesOf].
+     * @param devour "a … token with devour 2" (Dragon Broodmother): each token's controller may
+     *   sacrifice permanents as it enters for counters — see [CreateTokenEffect.devour].
      */
     fun CreateToken(
         count: DynamicAmount,
@@ -3600,6 +3593,7 @@ object Effects {
             com.wingedsheep.sdk.scripting.effects.EnteringAttackDefender.JOIN_SOURCE,
         attackedPlayer: EffectTarget? = null,
         triggeredAbilitiesOf: List<CollectionSlot> = emptyList(),
+        devour: com.wingedsheep.sdk.scripting.EntersWithDevour? = null,
     ): CreateTokenEffect = CreateTokenEffect(
         count = count, power = power, toughness = toughness, colors = colors,
         creatureTypes = creatureTypes, keywords = keywords, name = name, imageUri = imageUri,
@@ -3610,7 +3604,7 @@ object Effects {
         activatedAbilities = activatedAbilities, exileAtStep = exileAtStep,
         sacrificeAtStep = sacrificeAtStep, initialCounters = initialCounters, stampCreator = stampCreator,
         numericKeywords = numericKeywords, attackDefender = attackDefender, attackedPlayer = attackedPlayer,
-        triggeredAbilitiesOf = triggeredAbilitiesOf.map { it.key },
+        triggeredAbilitiesOf = triggeredAbilitiesOf.map { it.key }, devour = devour,
     )
 
     /**
@@ -4362,11 +4356,14 @@ object Effects {
      * context. Atomic effects under [then] (e.g. [GrantHexproofFromChosenColor],
      * [GrantCantBeBlockedByChosenColor]) read the color and apply per-color
      * modifications. Compose with [Composite] for multi-grant cards (e.g. Skrelv).
+     * [chooser] names who picks — `Chooser.ControllerOfTarget` for "of its controller's
+     * choice" (Pale Wayfarer).
      */
     fun ChooseColorThen(
         then: Effect,
-        prompt: String = "Choose a color"
-    ): Effect = ChooseColorThenEffect(then, prompt)
+        prompt: String = "Choose a color",
+        chooser: Chooser = Chooser.Controller
+    ): Effect = ChooseColorThenEffect(then, prompt, chooser = chooser)
 
     /**
      * Choose **one or more** colors — "the color or colors of your choice" — then run [then] with
@@ -4446,8 +4443,7 @@ object Effects {
      * The controller chooses an opponent, stored durably on the source entity under
      * [com.wingedsheep.sdk.scripting.ChoiceSlot.OPPONENT] and read back through
      * [com.wingedsheep.sdk.scripting.references.Player.ChosenOpponent]. Forced (no prompt)
-     * with a single opponent, so 2-player games see no extra decision. Powers the gift
-     * mechanic's "promise AN OPPONENT a gift" recipient choice.
+     * with a single opponent, so 2-player games see no extra decision.
      */
     fun ChooseOpponent(prompt: String = "Choose an opponent"): Effect =
         com.wingedsheep.sdk.scripting.effects.ChooseOpponentForSourceEffect(prompt)
@@ -4909,19 +4905,22 @@ object Effects {
      *
      * @param decisionMaker Who is offered the payment ("…unless that creature's controller pays
      *   {1}"). Defaults to the controller.
+     * @param subject The object the question is about, shown beside the prompt ([GatedEffect.subject]).
      */
     fun MayPay(
         cost: Effect,
         then: Effect,
         otherwise: Effect? = null,
         decisionMaker: EffectTarget? = null,
-        descriptionOverride: String? = null
+        descriptionOverride: String? = null,
+        subject: EffectTarget.SingleEntity? = null
     ): GatedEffect = GatedEffect(
         gate = Gate.MayPay(cost),
         then = then,
         otherwise = otherwise,
         decisionMaker = decisionMaker,
-        descriptionOverride = descriptionOverride
+        descriptionOverride = descriptionOverride,
+        subject = subject
     )
 
     /**
@@ -4931,8 +4930,12 @@ object Effects {
      * "When you do, … target …" passes a `ReflexiveTrigger` as [then], so the reflexive half targets
      * after paying.
      */
-    fun MayPay(cost: ManaCost, then: Effect, otherwise: Effect? = null): GatedEffect =
-        MayPay(PayManaCostEffect(cost), then, otherwise)
+    fun MayPay(
+        cost: ManaCost,
+        then: Effect,
+        otherwise: Effect? = null,
+        subject: EffectTarget.SingleEntity? = null
+    ): GatedEffect = MayPay(PayManaCostEffect(cost), then, otherwise, subject = subject)
 
     /**
      * "You may pay {X}. If you do, [then]." — asks whether to pay, then for X (0 to the most the
@@ -5052,14 +5055,18 @@ object Effects {
 
     /**
      * "[player] may [cost]. If they don't, [suffer]." — a punisher choice made at resolution.
-     * [consequenceDescription] overrides the rendered "if they don't" clause.
+     * [consequenceDescription] overrides the rendered "if they don't" clause; [onPaid] is what
+     * happens when they do. [keyword] marks the cost as that keyword's own (`echo(…)` sets Echo).
      */
     fun PayOrSuffer(
         cost: PayCost,
         suffer: Effect,
         player: EffectTarget = EffectTarget.Controller,
-        consequenceDescription: String? = null
-    ): Effect = com.wingedsheep.sdk.scripting.effects.PayOrSufferEffect(cost, suffer, player, consequenceDescription)
+        consequenceDescription: String? = null,
+        onPaid: Effect? = null,
+        keyword: com.wingedsheep.sdk.core.Keyword? = null
+    ): Effect =
+        com.wingedsheep.sdk.scripting.effects.PayOrSufferEffect(cost, suffer, player, consequenceDescription, onPaid, keyword)
 
     /**
      * A reflexive trigger (CR 603.12): do [action] (optionally — "you may"), and *when you do*,
@@ -5096,7 +5103,7 @@ object Effects {
     ): Effect {
         val body = TargetedEffectBuilder().apply(whenYouDo)
         return com.wingedsheep.sdk.scripting.effects.ReflexiveTriggerEffect(
-            action, optional, body.requireEffect("A reflexive trigger"), body.declaredTargets, hint, descriptionOverride
+            action, optional, body.requireEffect("A reflexive trigger"), body.targetRequirements, hint, descriptionOverride
         )
     }
 
@@ -5119,10 +5126,12 @@ object Effects {
         targetRequirement: TargetRequirement? = null,
         additionalTargetRequirements: List<TargetRequirement> = emptyList(),
         fireOnPlayer: EffectTarget? = null,
-        carryCollections: List<String> = emptyList()
+        carryCollections: List<String> = emptyList(),
+        stopCost: com.wingedsheep.sdk.scripting.effects.DelayedTriggerStopCost? = null
     ): Effect = com.wingedsheep.sdk.scripting.effects.CreateDelayedTriggerEffect(
         step, effect, trigger, watchedTarget, watchedRecipient, expiry, fireOnce, repeatAtEachMatchingStep,
-        timing, stepScope, targetRequirement, additionalTargetRequirements, fireOnPlayer, carryCollections
+        timing, stepScope, targetRequirement, additionalTargetRequirements, fireOnPlayer, carryCollections,
+        stopCost
     )
 
     /**
@@ -5144,7 +5153,7 @@ object Effects {
         body: TargetedEffectBuilder.() -> Unit
     ): Effect {
         val built = TargetedEffectBuilder().apply(body)
-        val requirements = built.declaredTargets
+        val requirements = built.targetRequirements
         return com.wingedsheep.sdk.scripting.effects.CreateDelayedTriggerEffect(
             step, built.requireEffect("A delayed trigger"), trigger, watchedTarget, watchedRecipient, expiry,
             fireOnce, repeatAtEachMatchingStep, timing, stepScope, requirements.firstOrNull(), requirements.drop(1),
@@ -5309,7 +5318,8 @@ object Effects {
         asThoughFlash: Boolean = false,
         maxPlays: Int? = null,
         spendAsAnyColor: com.wingedsheep.sdk.scripting.effects.ManaSpentAsAnyColor? = null,
-        withAnyManaColor: Boolean = false
+        withAnyManaColor: Boolean = false,
+        fixedAlternativeManaCost: ManaCost? = null
     ): Effect = GrantMayPlayFromExileEffect(
         from = from.key,
         expiry = expiry,
@@ -5328,14 +5338,16 @@ object Effects {
         castColorRestriction = castColorRestriction,
         castColorCount = castColorCount,
         castSpellTypes = castSpellTypes,
-        maxPlays = maxPlays
+        maxPlays = maxPlays,
+        fixedAlternativeManaCost = fixedAlternativeManaCost
     )
 
     /** Waterbend-cast the cards in [from] from exile (see the String overload). */
     fun WaterbendCastFromExile(
         from: CollectionSlot,
         condition: com.wingedsheep.sdk.scripting.conditions.Condition? = null,
-    ): Effect = WaterbendCastFromExile(from.key, condition)
+        expiry: MayPlayExpiry = MayPlayExpiry.Permanent,
+    ): Effect = WaterbendCastFromExile(from.key, condition, expiry)
 
     /** The cards in [from] become plotted. */
     fun MakePlotted(from: CollectionSlot, ownerControls: Boolean = false): Effect =
@@ -5555,6 +5567,18 @@ object Effects {
     ): Effect = ForEachInGroupEffect(filter, effect, noRegenerate)
 
     /**
+     * Build the body once with a handle to the current permanent. The engine snapshots the group
+     * at resolution and binds that handle for each member. [EffectTarget.Self] remains the source.
+     * Nested group bodies share [EffectTarget.IterationEntity]. Even an outer parameter refers to
+     * the innermost member there. Combine actions with [Effect.then] to return a single body.
+     */
+    inline fun ForEachInGroup(
+        filter: GroupFilter,
+        noRegenerate: Boolean = false,
+        body: (EffectTarget.IterationEntity) -> Effect
+    ): ForEachEffect = ForEachInGroupEffect(filter, body(EffectTarget.IterationEntity), noRegenerate)
+
+    /**
      * Run [effects] in sequence once for each player matching [players] (Rule: "each player …",
      * "each opponent …"). Each iteration rebinds the resolution context's controller to the
      * current player, so `Player.You` inside [effects] resolves to the player being processed and
@@ -5701,7 +5725,7 @@ object Effects {
      * (Kefka, Dancing Mad). It is written (possibly empty) even when nothing is cast.
      */
     fun CastAnyNumberFromCollectionWithoutPayingCost(from: String, storeCastTo: String? = null): Effect =
-        CastAnyNumberFromCollectionWithoutPayingCostEffect(from = from, storeCastTo = storeCastTo)
+        castSpellsForFree(from, storeCastTo = storeCastTo)
 
     /**
      * "You may **play lands and cast spells** from among [them] without paying their mana costs"
@@ -5730,10 +5754,17 @@ object Effects {
         maxCasts: Int,
         maxTotalManaValue: Int? = null,
         insteadOfGraveyard: AfterResolveDestination? = null,
+    ): Effect = castSpellsForFree(from, maxCasts, maxTotalManaValue, insteadOfGraveyard)
+
+    internal fun castSpellsForFree(
+        from: String,
+        maxCasts: Int? = null,
+        maxTotalManaValue: Int? = null,
+        insteadOfGraveyard: AfterResolveDestination? = null,
+        storeCastTo: String? = null,
     ): Effect {
-        require(maxCasts > 0) {
-            "maxCasts must be positive (was $maxCasts); use " +
-                "CastAnyNumberFromCollectionWithoutPayingCost for the uncapped form"
+        require(maxCasts == null || maxCasts > 0) {
+            "maxCasts must be positive (was $maxCasts)"
         }
         require(maxTotalManaValue == null || maxTotalManaValue >= 0) {
             "maxTotalManaValue must not be negative (was $maxTotalManaValue)"
@@ -5742,6 +5773,7 @@ object Effects {
             from = from,
             maxCasts = maxCasts,
             maxTotalManaValue = maxTotalManaValue,
+            storeCastTo = storeCastTo,
             insteadOfGraveyard = insteadOfGraveyard,
         )
     }
@@ -5750,13 +5782,11 @@ object Effects {
      * Cast any number of the cards stored under [from] **with total mana value [maxTotalManaValue]
      * or less** without paying their mana costs, during this effect's resolution — "you may cast
      * any number of spells with total mana value 6 or less from among the copies without paying
-     * their mana costs" (Uldaros Theorix). Each pick spends its mana value from the budget; only
+     * their mana costs" (Uldaros Theorix). Each cast spends its mana value from the budget; only
      * cards that still fit are offered, and the controller may stop at any point.
      */
-    fun CastWithTotalManaValueFromCollectionWithoutPayingCost(from: String, maxTotalManaValue: Int): Effect {
-        require(maxTotalManaValue >= 0) { "maxTotalManaValue must not be negative (was $maxTotalManaValue)" }
-        return CastAnyNumberFromCollectionWithoutPayingCostEffect(from = from, maxTotalManaValue = maxTotalManaValue)
-    }
+    fun CastWithTotalManaValueFromCollectionWithoutPayingCost(from: String, maxTotalManaValue: Int): Effect =
+        castSpellsForFree(from, maxTotalManaValue = maxTotalManaValue)
 
     /**
      * Cast any number of the cards stored under [from], **paying each one's normal mana cost**,
@@ -5803,10 +5833,11 @@ object Effects {
     /**
      * Counter target spell. If countered, exile it instead of putting it into
      * its owner's graveyard. Optionally grants free cast from exile.
-     * Used by Kheru Spellsnatcher, Spelljack.
+     * Used by Kheru Spellsnatcher, Spelljack. [storeCounteredAs] records the spell countered this
+     * way, as in [CounterSpell] (Delay suspends it).
      */
-    fun CounterSpellToExile(grantFreeCast: Boolean = false): Effect =
-        CounterEffect(counterDestination = CounterDestination.Exile(grantFreeCast))
+    fun CounterSpellToExile(grantFreeCast: Boolean = false, storeCounteredAs: String? = null): Effect =
+        CounterEffect(counterDestination = CounterDestination.Exile(grantFreeCast), storeCounteredAs = storeCounteredAs)
 
     /**
      * Counter target spell. If countered, put it into its owner's hand instead of their
@@ -5979,38 +6010,6 @@ object Effects {
         CounterEffect(target = CounterTarget.SpellOrAbility, filter = filter)
 
     /**
-     * If the spell/ability being countered is an activated or triggered ability whose
-     * source is a permanent on the battlefield, destroy that permanent. Atomic step for
-     * "If a permanent's ability is countered this way, destroy that permanent" — compose
-     * via `CompositeEffect` with [CounterSpellOrAbility] (place this step *before* the
-     * counter so the stack entity's ability component is still readable).
-     */
-    fun DestroySourceOfTargetedAbility(): Effect =
-        com.wingedsheep.sdk.scripting.effects.DestroySourceOfTargetedAbilityEffect
-
-    /**
-     * If the spell/ability being countered is an activated or triggered ability whose source is a
-     * permanent on the battlefield matching [sourceCardTypes] (any type when empty), that permanent
-     * loses all abilities for [duration]. The ability-strip sibling of
-     * [DestroySourceOfTargetedAbility]. Compose with [CounterAbility] in a `Composite`, placing this
-     * step *before* the counter so the stack entity's ability component is still readable.
-     *
-     * Tishana's Tidebinder: "If an ability of an artifact, creature, or planeswalker is countered
-     * this way, that permanent loses all abilities for as long as this creature remains on the
-     * battlefield." →
-     * `RemoveAbilitiesFromSourceOfTargetedAbility(Duration.WhileSourceOnBattlefield("this creature"),
-     * setOf(CardType.ARTIFACT, CardType.CREATURE, CardType.PLANESWALKER))`.
-     */
-    fun RemoveAbilitiesFromSourceOfTargetedAbility(
-        duration: com.wingedsheep.sdk.scripting.Duration = com.wingedsheep.sdk.scripting.Duration.EndOfTurn,
-        sourceCardTypes: Set<com.wingedsheep.sdk.core.CardType> = emptySet()
-    ): Effect =
-        com.wingedsheep.sdk.scripting.effects.RemoveAbilitiesFromSourceOfTargetedAbilityEffect(
-            duration = duration,
-            sourceCardTypes = sourceCardTypes
-        )
-
-    /**
      * Return target spell to its owner's hand.
      *
      * Distinct from a counter — "this spell can't be countered" does not
@@ -6059,15 +6058,21 @@ object Effects {
         excludeSource = excludeSource,
     )
 
-    /** Counter all selected stack-object kinds, optionally regardless of controller. */
+    /**
+     * Counter all selected stack-object kinds, optionally regardless of controller, narrowed by
+     * [filter] when given — "counter all spells with those names" (Grimoire Thief) is
+     * `CounterAllStackObjects(abilities = false, filter = TargetFilter.SpellOnStack.sharingNameWithLinkedExile())`.
+     */
     fun CounterAllStackObjects(
         spells: Boolean = true,
         abilities: Boolean = true,
         opponentsOnly: Boolean = false,
+        filter: TargetFilter? = null,
     ): Effect = CounterAllOnStackEffect(
         spells = spells,
         abilities = abilities,
         opponentsOnly = opponentsOnly,
+        filter = filter,
     )
 
     /**
@@ -6080,14 +6085,17 @@ object Effects {
      * Change the target of target spell or ability with a single target. Pass [to] for "… to this
      * creature" (Hydroelectric Specimen): the target becomes that object if it's a legal target,
      * with no choice of new target. With [to], a spell or ability with several targets has one of
-     * them changed — the controller picks which (Spellskite's "change a target").
+     * them changed — the controller picks which (Spellskite's "change a target"). Pass
+     * [changes] = `ChangedTargets.ALL` beside a `targetsOnly(…)` filter, so a spell that names its
+     * one object several times has every target changed (Muck Drubb, Torchling).
      */
     fun ChangeTarget(
         newTargetMustBePlayer: Boolean = false,
         onlyIfCurrentTargetIsController: Boolean = false,
         to: EffectTarget? = null,
         spell: EffectTarget = EffectTarget.ContextTarget(0),
-    ): Effect = ChangeTargetEffect(newTargetMustBePlayer, onlyIfCurrentTargetIsController, to, spell)
+        changes: ChangedTargets = ChangedTargets.ONE,
+    ): Effect = ChangeTargetEffect(newTargetMustBePlayer, onlyIfCurrentTargetIsController, to, spell, changes)
 
     /**
      * Reselect the target of the triggering spell or ability at random.
@@ -6301,6 +6309,14 @@ object Effects {
         copies: Int = 1,
         spellFilter: GameObjectFilter = GameObjectFilter.InstantOrSorcery
     ): Effect = CopyEachSpellCastEffect(copies, spellFilter)
+
+    /**
+     * "Target spell can't be countered." (Vexing Shusher.) Protects a spell already on the stack
+     * for as long as that stack object stays there; see [MakeSpellUncounterableEffect].
+     */
+    fun MakeSpellUncounterable(
+        target: EffectTarget = EffectTarget.ContextTarget(0)
+    ): Effect = com.wingedsheep.sdk.scripting.effects.MakeSpellUncounterableEffect(target)
 
     /**
      * The next spell matching [spellFilter] you cast this turn can't be countered (one-shot).
@@ -6904,7 +6920,8 @@ object Effects {
     ): Effect = CantCastSpellsFromNonHandZonesEffect(target, duration)
 
     /**
-     * A player can't play lands for the rest of this turn (sets remaining land drops to 0).
+     * A player can't play lands for the rest of this turn — a lock that extra land drops
+     * (Fastbond, Explore) don't get around.
      * Defaults to the controller (Rock Jockey); pass a target for "target player can't
      * play lands this turn" cards like Turf Wound.
      */
@@ -7383,6 +7400,10 @@ object Effects {
      * @param toPlayersOnly Only damage that would be dealt to a player — "would deal combat damage to
      *   one or more players" (Ria Ivor, Bane of Bladehold). Needs `direction = FromTarget` plus
      *   [nextInstanceOnly] or [onPrevented].
+     * @param dividedAmongTargets Split [amount] among every target as the controller chooses, at
+     *   least 1 each, instead of shielding [target] — "prevent the next 5 damage that would be dealt
+     *   this turn to any number of targets, divided as you choose" (Angel of Salvation). Cap the
+     *   requirement's count at the amount.
      */
     fun PreventDamage(
         target: EffectTarget = EffectTarget.Controller,
@@ -7399,6 +7420,7 @@ object Effects {
         gainLifeFromColors: Set<Color> = emptySet(),
         gainLifeFromPrevented: Boolean = false,
         toPlayersOnly: Boolean = false,
+        dividedAmongTargets: Boolean = false,
         duration: Duration = Duration.EndOfTurn
     ): Effect =
         PreventDamageEffect(
@@ -7416,7 +7438,8 @@ object Effects {
             nextInstanceOnly = nextInstanceOnly,
             halvePreventedDamage = halve,
             gainLifeFromPrevented = gainLifeFromPrevented,
-            toPlayersOnly = toPlayersOnly
+            toPlayersOnly = toPlayersOnly,
+            dividedAmongTargets = dividedAmongTargets
         )
 
     /**
@@ -7477,13 +7500,22 @@ object Effects {
             duration = duration
         )
 
-    /** Choose the source during resolution, independently of the ability's targets. */
+    /**
+     * Choose the source during resolution, independently of the ability's targets, and redirect its
+     * damage to [protectedTarget] (and every permanent matching [protectedFilter]) to [redirectTo]:
+     * its next instance (Beacon of Destiny), with [amount] the next [amount] damage it would deal
+     * (Harm's Way), or with [scope] `CONTINUOUS` all of it for the [duration] (Kor Dirge).
+     */
     fun RedirectDamageFromChosenSource(
         protectedTarget: EffectTarget,
         redirectTo: EffectTarget,
-        duration: Duration = Duration.EndOfTurn
+        duration: Duration = Duration.EndOfTurn,
+        amount: Int? = null,
+        protectedFilter: GameObjectFilter? = null,
+        scope: com.wingedsheep.sdk.scripting.effects.RedirectScope =
+            com.wingedsheep.sdk.scripting.effects.RedirectScope.NEXT_INSTANCE,
     ): Effect = com.wingedsheep.sdk.scripting.effects.RedirectDamageFromChosenSourceEffect(
-        protectedTarget, redirectTo, duration
+        protectedTarget, redirectTo, duration, amount, protectedFilter, scope
     )
 
     /**
@@ -7502,9 +7534,12 @@ object Effects {
         protectedFilter: com.wingedsheep.sdk.scripting.GameObjectFilter? = null,
         optional: Boolean = false,
         fromSource: EffectTarget? = null,
-        duration: com.wingedsheep.sdk.scripting.Duration = com.wingedsheep.sdk.scripting.Duration.EndOfTurn
+        duration: com.wingedsheep.sdk.scripting.Duration = com.wingedsheep.sdk.scripting.Duration.EndOfTurn,
+        sourceFilter: com.wingedsheep.sdk.scripting.GameObjectFilter? = null,
+        damageType: com.wingedsheep.sdk.scripting.events.DamageType = com.wingedsheep.sdk.scripting.events.DamageType.Any
     ): Effect = com.wingedsheep.sdk.scripting.effects.RedirectNextDamageEffect(
-        protectedTargets, redirectTo, amount, scope, protectedFilter, optional, fromSource, duration
+        protectedTargets, redirectTo, amount, scope, protectedFilter, optional, fromSource, duration,
+        sourceFilter, damageType
     )
 
     /** All combat damage [target] would deal this turn is dealt to its controller instead (Goblin Psychopath). */
@@ -7648,11 +7683,27 @@ object Effects {
      * [hostFilter] that the controller chooses at resolution (not targeted), restricted to hosts it
      * can legally be attached to — "Attach target Aura attached to a creature to another creature"
      * (Autumn-Tail, Kitsune Sage; Crown of the Ages). No legal host: nothing happens (CR 701.3b).
+     * With [hostZone] the host is a card in that zone instead — "attach this Aura to another instant
+     * card in a graveyard" (Spellweaver Volute).
      */
     fun AttachToChosenHost(
         attachment: EffectTarget,
+        hostFilter: GameObjectFilter = GameObjectFilter.Creature,
+        hostZone: Zone = Zone.BATTLEFIELD
+    ): Effect = com.wingedsheep.sdk.scripting.effects.AttachToChosenHostEffect(
+        attachment, hostFilter, hostZone = hostZone
+    )
+
+    /**
+     * Move every Aura/Equipment in the pipeline collection [from] onto **one** permanent matching
+     * [hostFilter], chosen at resolution — one that all of them could legally be attached to, or
+     * none of them move. "Attach all Auras enchanting target permanent to another permanent with
+     * the same controller" (Glamer Spinners): gather `CardSource.AttachedTo(target, Aura)` first.
+     */
+    fun AttachAllToChosenHost(
+        from: CollectionSlot,
         hostFilter: GameObjectFilter = GameObjectFilter.Creature
-    ): Effect = com.wingedsheep.sdk.scripting.effects.AttachToChosenHostEffect(attachment, hostFilter)
+    ): Effect = com.wingedsheep.sdk.scripting.effects.AttachToChosenHostEffect(hostFilter = hostFilter, from = from.key)
 
     /**
      * "It loses its enchant ability and gains 'enchant [filter] put onto the battlefield with this
@@ -7904,6 +7955,7 @@ object Effects {
         val endure = Effects.May(
             effect = AddDynamicCountersEffect(CounterType.PLUS_ONE_PLUS_ONE, amount, target),
             otherwise = CreateTokenEffect(
+                templateSource = TokenTemplateSource.KEYWORD,
                 count = DynamicAmount.Fixed(1),
                 power = 0,
                 toughness = 0,
@@ -8323,16 +8375,6 @@ object Effects {
     )
 
     // =========================================================================
-    // Gift
-    // =========================================================================
-
-    /**
-     * Signal that a gift was given (Bloomburrow gift mechanic).
-     * Add this to gift modes so that "whenever you give a gift" triggers fire.
-     */
-    fun GiftGiven(): Effect = GiftGivenEffect
-
-    // =========================================================================
     // Forage
     // =========================================================================
 
@@ -8391,13 +8433,28 @@ object Effects {
      */
     fun GrantFlashToNextSpell(
         spellFilter: com.wingedsheep.sdk.scripting.GameObjectFilter = com.wingedsheep.sdk.scripting.GameObjectFilter.Any
+    ): Effect = flashForNext(spellFilter, com.wingedsheep.sdk.scripting.effects.FlashGrantScope.SPELLS_CAST)
+
+    /**
+     * "The next [cardFilter] card you play this turn can be played as though it had flash" (Scout's
+     * Warning) — [GrantFlashToNextSpell] for cards *played*: a matching land (Dryad Arbor) may also be
+     * played at instant speed on your own turn, and playing or casting a matching card spends it.
+     */
+    fun GrantFlashToNextCardPlayed(
+        cardFilter: com.wingedsheep.sdk.scripting.GameObjectFilter = com.wingedsheep.sdk.scripting.GameObjectFilter.Any
+    ): Effect = flashForNext(cardFilter, com.wingedsheep.sdk.scripting.effects.FlashGrantScope.CARDS_PLAYED)
+
+    private fun flashForNext(
+        filter: com.wingedsheep.sdk.scripting.GameObjectFilter,
+        scope: com.wingedsheep.sdk.scripting.effects.FlashGrantScope
     ): Effect = GrantFlashToSpellsEffect(
-        spellFilter = spellFilter,
+        spellFilter = filter,
         duration = com.wingedsheep.sdk.scripting.Duration.NextUse(
-            if (spellFilter == com.wingedsheep.sdk.scripting.GameObjectFilter.Any) "you cast a spell"
-            else spellFilter.description.let { d ->
-                "you cast ${if (d.first().lowercaseChar() in "aeiou") "an" else "a"} $d spell"
+            if (filter == com.wingedsheep.sdk.scripting.GameObjectFilter.Any) "you ${scope.verb} a ${scope.noun}"
+            else filter.description.let { d ->
+                "you ${scope.verb} ${if (d.first().lowercaseChar() in "aeiou") "an" else "a"} $d ${scope.noun}"
             }
-        )
+        ),
+        scope = scope
     )
 }

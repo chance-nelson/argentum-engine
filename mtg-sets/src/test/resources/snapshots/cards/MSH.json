@@ -1145,7 +1145,7 @@
                         "condition": {
                             "type": "Compare",
                             "left": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": "You",
                                 "zone": "Graveyard",
                                 "filter": "creature"
@@ -7151,7 +7151,7 @@
                         "condition": {
                             "type": "Compare",
                             "left": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": "You",
                                 "zone": "Graveyard",
                                 "filter": "creature"
@@ -7241,7 +7241,7 @@
                         "type": "PlayerRef",
                         "player": "EachOpponent"
                     },
-                    "damageSource": "EquippedCreature"
+                    "damageSource": "TriggeringEntity"
                 }
             }
         ],
@@ -8738,15 +8738,13 @@
                             "ARTIFACT"
                         ],
                         "dynamicPower": {
-                            "type": "Count",
+                            "type": "AggregateBattlefield",
                             "player": "You",
-                            "zone": "Battlefield",
                             "filter": "artifact"
                         },
                         "dynamicToughness": {
-                            "type": "Count",
+                            "type": "AggregateBattlefield",
                             "player": "You",
-                            "zone": "Battlefield",
                             "filter": "artifact"
                         }
                     }
@@ -9652,7 +9650,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "creature"
@@ -9906,7 +9904,7 @@
                                         "amount": 1
                                     },
                                     "right": {
-                                        "type": "Count",
+                                        "type": "AggregateZone",
                                         "player": "You",
                                         "zone": "Graveyard",
                                         "filter": "creature"
@@ -11581,7 +11579,7 @@
                             "type": "SetBaseStats",
                             "target": "Self",
                             "power": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": "You",
                                 "zone": "Hand"
                             },
@@ -12060,45 +12058,55 @@
                     "type": "Composite",
                     "effects": [
                         {
-                            "type": "ForEach",
-                            "space": {
-                                "type": "IterationSpace.Players",
-                                "players": "EachOpponent"
-                            },
-                            "body": {
-                                "type": "Composite",
-                                "effects": [
-                                    {
-                                        "type": "GatherCards",
-                                        "source": {
-                                            "type": "FromZone",
-                                            "zone": "Hand"
-                                        },
-                                        "storeAs": "hand"
+                            "type": "Composite",
+                            "effects": [
+                                {
+                                    "type": "ForEach",
+                                    "space": {
+                                        "type": "IterationSpace.Players",
+                                        "players": "EachOpponent"
                                     },
-                                    {
-                                        "type": "SelectFromCollection",
-                                        "from": "hand",
-                                        "selection": {
-                                            "type": "ChooseExactly",
-                                            "count": {
-                                                "type": "Fixed",
-                                                "amount": 1
+                                    "body": {
+                                        "type": "Composite",
+                                        "effects": [
+                                            {
+                                                "type": "GatherCards",
+                                                "source": {
+                                                    "type": "FromZone",
+                                                    "zone": "Hand"
+                                                },
+                                                "storeAs": "gathered1"
+                                            },
+                                            {
+                                                "type": "SelectFromCollection",
+                                                "from": "gathered1",
+                                                "selection": {
+                                                    "type": "ChooseExactly",
+                                                    "count": {
+                                                        "type": "Fixed",
+                                                        "amount": 1
+                                                    }
+                                                },
+                                                "storeSelected": "selected2",
+                                                "prompt": "Choose a card to discard"
                                             }
-                                        },
-                                        "storeSelected": "discarded"
+                                        ]
                                     },
-                                    {
-                                        "type": "MoveCollection",
-                                        "from": "discarded",
-                                        "destination": {
-                                            "type": "ToZone",
-                                            "zone": "Graveyard"
-                                        },
-                                        "moveType": "Discard"
+                                    "collectCollections": {
+                                        "selected2": "collected3"
                                     }
-                                ]
-                            }
+                                },
+                                {
+                                    "type": "MoveCollection",
+                                    "from": "collected3",
+                                    "destination": {
+                                        "type": "ToZone",
+                                        "zone": "Graveyard"
+                                    },
+                                    "moveType": "Discard"
+                                }
+                            ],
+                            "descriptionOverride": "Each opponent discards a card"
                         },
                         {
                             "type": "AddCounters",
@@ -12810,7 +12818,7 @@
                     "condition": {
                         "type": "Compare",
                         "left": {
-                            "type": "Count",
+                            "type": "AggregateZone",
                             "player": "You",
                             "zone": "Graveyard",
                             "filter": "creature"
@@ -14437,7 +14445,7 @@
                     "effects": [
                         {
                             "type": "TapUntap",
-                            "target": "EquippedCreature",
+                            "target": "TriggeringEntity",
                             "tap": false
                         },
                         {
@@ -16936,7 +16944,7 @@
                     "space": "IterationSpace.Targets",
                     "body": {
                         "type": "AttachTargetEquipmentToCreature",
-                        "creatureTarget": "EnchantedCreature"
+                        "creatureTarget": "TriggeringEntity"
                     }
                 },
                 "targetRequirement": {
@@ -17396,17 +17404,19 @@
                                                 "type": "GatherCards",
                                                 "source": {
                                                     "type": "BattlefieldMatching",
-                                                    "filter": {
-                                                        "cardPredicates": [
-                                                            "IsCreature",
-                                                            "ManaValueIsOdd"
-                                                        ],
-                                                        "statePredicates": [
-                                                            {
-                                                                "type": "StateNot",
-                                                                "predicate": "IsSource"
-                                                            }
-                                                        ]
+                                                    "group": {
+                                                        "baseFilter": {
+                                                            "cardPredicates": [
+                                                                "IsCreature",
+                                                                "ManaValueIsOdd"
+                                                            ],
+                                                            "statePredicates": [
+                                                                {
+                                                                    "type": "StateNot",
+                                                                    "predicate": "IsSource"
+                                                                }
+                                                            ]
+                                                        }
                                                     }
                                                 },
                                                 "storeAs": "destroyAll_gathered"
@@ -17432,17 +17442,19 @@
                                                 "type": "GatherCards",
                                                 "source": {
                                                     "type": "BattlefieldMatching",
-                                                    "filter": {
-                                                        "cardPredicates": [
-                                                            "IsCreature",
-                                                            "ManaValueIsEven"
-                                                        ],
-                                                        "statePredicates": [
-                                                            {
-                                                                "type": "StateNot",
-                                                                "predicate": "IsSource"
-                                                            }
-                                                        ]
+                                                    "group": {
+                                                        "baseFilter": {
+                                                            "cardPredicates": [
+                                                                "IsCreature",
+                                                                "ManaValueIsEven"
+                                                            ],
+                                                            "statePredicates": [
+                                                                {
+                                                                    "type": "StateNot",
+                                                                    "predicate": "IsSource"
+                                                                }
+                                                            ]
+                                                        }
                                                     }
                                                 },
                                                 "storeAs": "destroyAll_gathered"
@@ -17699,7 +17711,8 @@
                                 "baseFilter": "creature ctrl:you"
                             }
                         },
-                        "target": "Self"
+                        "target": "Self",
+                        "gainsAbility": false
                     },
                     "descriptionOverride": "You may pay 2 life. If you do, until end of turn, creatures you control with toughness greater than their power assign combat damage equal to their toughness rather than their power."
                 },
@@ -18466,7 +18479,7 @@
                             "amount": 10
                         },
                         "right": {
-                            "type": "Count",
+                            "type": "AggregateZone",
                             "player": "You",
                             "zone": "Hand"
                         }
@@ -18475,7 +18488,7 @@
                 "interveningIf": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
@@ -19958,7 +19971,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "creature"
@@ -21673,7 +21686,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "creature"
+                        "group": {
+                            "baseFilter": "creature"
+                        }
                     },
                     "storeAs": "gathered0"
                 },

@@ -23,6 +23,7 @@ import com.wingedsheep.engine.state.components.stack.EntitySnapshot
 import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.core.Subtype
+import com.wingedsheep.sdk.core.Supertype
 import com.wingedsheep.sdk.core.TypeLine
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.core.Step
@@ -119,6 +120,14 @@ data class TriggerContext(
      * the same combat damage has ceased to exist by then. Null when the event carries no snapshot.
      */
     val damageSourceControllerId: EntityId? = null,
+    /**
+     * The damaged permanent's controller at the instant the triggering damage was dealt (CR 603.10),
+     * read off the event's `targetLastKnown` — the recipient counterpart of [damageSourceControllerId].
+     * "That creature's controller" (Greatbow Doyen) still names a player once the damaged creature
+     * has died to that damage, including a token that has ceased to exist or a stolen creature now
+     * in its owner's graveyard. Null when the recipient is a player or the event carries no snapshot.
+     */
+    val damageRecipientControllerId: EntityId? = null,
     /** Last known power when the triggering entity left the battlefield (for dies/leaves triggers) */
     val lastKnownPower: Int? = null,
     /** Last known toughness when the triggering entity left the battlefield (for dies/leaves triggers) */
@@ -150,6 +159,15 @@ data class TriggerContext(
      * [lastKnownSubtypes]. Null when the trigger's source never left the battlefield.
      */
     val lastKnownCardTypes: Set<String>? = null,
+    /**
+     * Last-known **projected** supertypes (basic, legendary, snow, ...) when the triggering entity
+     * left the battlefield — the supertype sibling of [lastKnownCardTypes], so
+     * [lastKnownTypeLineSnapshot] answers "a basic land" / "a legendary permanent" rather than
+     * reading a departed basic land as nonbasic. Null when it had none or never left.
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val lastKnownSupertypes: Set<String>? = null,
     /**
      * Last-known counter map (kind → count) when the triggering source left
      * the battlefield. Used by triggers that move every counter onto another permanent
@@ -386,9 +404,9 @@ data class TriggerContext(
     val sacrificedPermanents: List<com.wingedsheep.engine.state.components.stack.EntitySnapshot> = emptyList(),
 ) {
     /**
-     * The triggering permanent's last-known type line ([lastKnownCardTypes] + [lastKnownSubtypes],
-     * both projected at departure — CR 603.10) as an [EntitySnapshot] the snapshot filter matcher
-     * can read. It carries nothing else, so a predicate on any other characteristic is unknown
+     * The triggering permanent's last-known type line ([lastKnownSupertypes], [lastKnownCardTypes]
+     * and [lastKnownSubtypes], all projected at departure — CR 603.10) as an [EntitySnapshot] the
+     * snapshot filter matcher can read. It carries nothing else, so a predicate on any other characteristic is unknown
      * there. Null when the trigger's source never left the battlefield.
      */
     fun lastKnownTypeLineSnapshot(): EntitySnapshot? {
@@ -398,7 +416,11 @@ data class TriggerContext(
         return EntitySnapshot(
             entityId = entityId,
             subtypes = subtypes,
+            supertypes = lastKnownSupertypes.orEmpty(),
             typeLine = TypeLine(
+                supertypes = lastKnownSupertypes.orEmpty().mapNotNullTo(mutableSetOf()) { name ->
+                    Supertype.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
+                },
                 cardTypes = cardTypes.mapNotNullTo(mutableSetOf()) { name ->
                     CardType.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
                 },
@@ -438,6 +460,8 @@ data class TriggerContext(
                     lastKnownSubtypes = event.lastKnown?.subtypes?.takeIf { it.isNotEmpty() },
                     lastKnownCardTypes = event.lastKnown?.typeLine?.cardTypes
                         ?.mapTo(mutableSetOf()) { it.name }?.takeIf { it.isNotEmpty() },
+                    lastKnownSupertypes = event.lastKnown?.typeLine?.supertypes
+                        ?.mapTo(mutableSetOf()) { it.name }?.takeIf { it.isNotEmpty() },
                     lastKnownCounters = event.lastKnown?.counters?.takeIf { it.isNotEmpty() },
                     lastKnownDamageDealtByPlayers =
                         event.lastKnown?.damageDealtByPlayers?.takeIf { it.isNotEmpty() },
@@ -452,6 +476,7 @@ data class TriggerContext(
                     damageSourceId = event.sourceId,
                     damageRecipientId = event.targetId,
                     damageSourceControllerId = event.sourceLastKnown?.controllerId,
+                    damageRecipientControllerId = event.targetLastKnown?.controllerId,
                     triggeringPlayerId = event.targetLastKnown?.controllerId,
                     damageAmount = event.amount,
                     excessDamageAmount = event.excessAmount.takeIf { it > 0 },
@@ -586,6 +611,12 @@ data class TriggerContext(
                 // Wardens) can each name what they need.
                 is com.wingedsheep.engine.core.BecameRenownedEvent -> TriggerContext(
                     triggeringEntityId = event.entityId,
+                    triggeringPlayerId = event.controllerId
+                )
+                // A keyword's cost was paid: the permanent is "it", and the player whose ability asked
+                // for the payment the triggering player.
+                is com.wingedsheep.engine.core.KeywordCostPaidEvent -> TriggerContext(
+                    triggeringEntityId = event.permanentId,
                     triggeringPlayerId = event.controllerId
                 )
                 // Fight (CR 701.14): the fighter is "it" and its controller the triggering player.

@@ -131,6 +131,19 @@ sealed interface Duration {
     }
 
     /**
+     * Effect lasts until the affected permanent is turned face down — "until this creature is
+     * turned face down, it becomes a copy of that creature" (Vesuvan Shapeshifter). It ends the
+     * moment the permanent turns face down, before its face-down characteristics (and the morph
+     * cost it can be turned up for) are read, so the permanent is face down as its own card. Only
+     * a copy effect ([com.wingedsheep.sdk.scripting.EntersAsCopy.duration]) honours it.
+     */
+    @SerialName("UntilTurnedFaceDown")
+    @Serializable
+    data object UntilTurnedFaceDown : Duration {
+        override val description = "until it's turned face down"
+    }
+
+    /**
      * Effect lasts until end of combat.
      * Example: Fog effects, combat tricks
      */
@@ -428,6 +441,32 @@ sealed interface Duration {
     }
 
     /**
+     * Effect lasts for as long as each *affected* permanent is enchanted — has at least one Aura
+     * attached to it (CR 611.2b "for as long as that creature is enchanted"; CR 303.4: an Aura
+     * *enchants* the permanent it's attached to). Which Aura, and whose, doesn't matter: swapping
+     * one Aura for another without a gap keeps the effect alive.
+     *
+     * The adjective sibling of [WhileAffectedTapped] and [WhileAffectedHasCounter]; neither takes
+     * this axis (one reads the tapped status, the other a counter), and a general
+     * "while the affected object matches a filter" duration can't be gated mid-projection, where
+     * the filter evaluator would need the projection being built. Attachment is base state, so
+     * `StateProjector` can read it per frame.
+     *
+     * Per-affected and one-way (CR 611.2b): once an affected permanent stops being enchanted the
+     * effect ends for it for good — `EndedDurationExpiryCheck` physically removes it, so a later
+     * Aura does NOT restart the effect. A creature that isn't enchanted when the effect would
+     * begin gets nothing (the duration ended before it began).
+     *
+     * Used by Rootwater Matriarch — "{T}: Gain control of target creature for as long as that
+     * creature is enchanted."
+     */
+    @SerialName("WhileAffectedEnchanted")
+    @Serializable
+    data object WhileAffectedEnchanted : Duration {
+        override val description = "for as long as that creature is enchanted"
+    }
+
+    /**
      * Effect lasts while the source permanent remains tapped AND each affected entity's
      * projected power stays less than or equal to the source's projected power. Gated
      * per-frame by `StateProjector`: the source-tapped half is enforced when the floating
@@ -461,7 +500,8 @@ sealed interface Duration {
      * it ends the moment that object's controller becomes a different player ("for as long
      * as you control it"). Evaluated against the *projected* controller, so it responds to
      * every kind of control-changing effect (one-shot steals, Threaten, and static control
-     * Auras alike). One-way (CR 611.2b): the instant the controller loses the object the effect
+     * Auras alike). A spell on the stack is judged by its current controller, and the effect carries
+     * over to the permanent it becomes (CR 400.7a). One-way (CR 611.2b): the instant the controller loses the object the effect
      * ends for good — `EndedDurationExpiryCheck` removes it, so regaining control does not
      * restart it.
      *
@@ -537,7 +577,7 @@ sealed interface Duration {
      * first graveyard cast it authorizes ("you may cast a creature spell from your graveyard this
      * turn", Chainer, Nightmare Adept) — or, on a `GrantFlashToSpellsEffect`, the next matching
      * spell its holder casts this turn ("the next sorcery spell you cast this turn can be cast as
-     * though it had flash", Quicken).
+     * though it had flash", Quicken) or card they play (Scout's Warning).
      */
     @SerialName("NextUse")
     @Serializable
@@ -567,6 +607,7 @@ object Durations {
         Duration.WhileSourceTapped(source)
 
     val WhileAffectedTapped = Duration.WhileAffectedTapped
+    val WhileAffectedEnchanted = Duration.WhileAffectedEnchanted
 
     fun whileYouControlSource(source: String = "this permanent") =
         Duration.WhileYouControlSource(source)

@@ -650,12 +650,13 @@ sealed interface SerializableModification {
         val amount: Int? = null,
         val scope: RedirectScope = RedirectScope.NEXT_INSTANCE,
         /**
-         * When set the shield protects **every permanent matching this filter** rather than a fixed
-         * list of entities — Blood of the Martyr's "any creature", Ascent of the Worthy's "creatures
-         * you control" ("you" being the shield's controller). Matched against projected state at
-         * damage time, so a permanent that entered after the shield was created is covered and a
-         * player never is. An empty `affectedEntities` otherwise means "anything", players included,
-         * which is not what this wants.
+         * When set the shield also protects **every permanent matching this filter**, in addition to
+         * the listed `affectedEntities` — Blood of the Martyr's "any creature", Ascent of the Worthy's
+         * "creatures you control" ("you" being the shield's controller), Gideon's Sacrifice's and
+         * Harm's Way's "you and/or permanents you control" (the player listed, the permanents
+         * filtered). Matched against projected state at damage time, so a permanent that entered
+         * after the shield was created is covered; a player is covered only when listed. Without a
+         * filter an empty `affectedEntities` means "anything", players included.
          */
         val protectedFilter: com.wingedsheep.sdk.scripting.GameObjectFilter? = null,
         /**
@@ -669,8 +670,24 @@ sealed interface SerializableModification {
         val optional: Boolean = false,
         val chosenSource: com.wingedsheep.engine.handlers.effects.combat.ChosenDamageSource? = null,
         val protectedRef: com.wingedsheep.engine.state.ObjectRef? = null,
-        val redirectToRef: com.wingedsheep.engine.state.ObjectRef? = null
-    ) : SerializableModification
+        val redirectToRef: com.wingedsheep.engine.state.ObjectRef? = null,
+        /**
+         * Only damage whose source matches this filter when the damage would be dealt — Kjeldoran
+         * Royal Guard's "by unblocked creatures". Read from the shield's controller's side.
+         */
+        val sourceFilter: com.wingedsheep.sdk.scripting.GameObjectFilter? = null,
+        /** Only combat or only noncombat damage; [com.wingedsheep.sdk.scripting.events.DamageType.Any] = both. */
+        val damageType: com.wingedsheep.sdk.scripting.events.DamageType = com.wingedsheep.sdk.scripting.events.DamageType.Any
+    ) : SerializableModification {
+        /**
+         * Whether this shield applies only to some damage instances bound for a covered recipient —
+         * one chosen source, a class of sources or one kind of damage — so it can't be judged from
+         * the recipient alone.
+         */
+        val keyedToInstance: Boolean
+            get() = chosenSource != null || sourceFilter != null ||
+                damageType != com.wingedsheep.sdk.scripting.events.DamageType.Any
+    }
 
     /**
      * Unified draw replacement shield: the next time the affected player would draw a card
@@ -856,6 +873,14 @@ sealed interface SerializableModification {
     @Serializable
     data object RemoveAllAbilities : SerializableModification
 
+    /**
+     * The ability half of "target land becomes [basic land type]" (CR 305.7): the land loses the
+     * abilities its rules text generates, but keeps abilities other effects grant it. Lowers to
+     * [Modification.RemoveAllAbilities] with `rulesTextOnly`.
+     */
+    @Serializable
+    data object RemoveRulesTextAbilities : SerializableModification
+
     /** A chosen-source shield leaving a fixed remainder of its next qualifying damage instance. */
     @Serializable
     data class PreventNextDamageLeavingAmount(
@@ -1032,8 +1057,8 @@ fun SerializableModification.toModification(): Modification = when (this) {
     is SerializableModification.CantBeBlockedExceptByColor -> Modification.NoOp
     // CantBeBlockedByColor doesn't map to a layer modification - it's checked by CombatManager directly
     is SerializableModification.CantBeBlockedByColor -> Modification.NoOp
-    // AttackBlockTaxPerCreatureType doesn't map to a layer modification - it's checked by CombatManager directly
-    is SerializableModification.AttackBlockTaxPerCreatureType -> Modification.NoOp
+    // CombatManager reads the tax directly; the layers only record that the creature gained an ability.
+    is SerializableModification.AttackBlockTaxPerCreatureType -> Modification.GrantUnprojectedAbility()
     is SerializableModification.GrantProtectionFromColor -> Modification.GrantProtectionFromColor(color)
     is SerializableModification.GrantProtectionFromCardType -> Modification.GrantProtectionFromCardType(cardType)
     // PreventNextDamage doesn't map to a layer modification - it's checked during damage resolution directly
@@ -1117,4 +1142,5 @@ fun SerializableModification.toModification(): Modification = when (this) {
     // OverrideImage is display-only - it changes no characteristic, read directly by ClientStateTransformer
     is SerializableModification.OverrideImage -> Modification.NoOp
     is SerializableModification.RemoveAllAbilities -> Modification.RemoveAllAbilities()
+    is SerializableModification.RemoveRulesTextAbilities -> Modification.RemoveAllAbilities(rulesTextOnly = true)
 }

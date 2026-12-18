@@ -6,6 +6,8 @@ import com.wingedsheep.sdk.scripting.MustAttackDefender
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.handlers.effects.DamageUtils
+import com.wingedsheep.engine.event.GrantedKeywordAbility
+import com.wingedsheep.engine.mechanics.abilityFor
 import com.wingedsheep.engine.mechanics.combat.CombatDamageUtils
 import com.wingedsheep.engine.mechanics.combat.GoadRules
 import com.wingedsheep.engine.mechanics.combat.rules.DefenderBypass
@@ -27,12 +29,14 @@ import com.wingedsheep.engine.view.Visibility
 import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Subtype
+import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.CantBeBlockedByMoreThan
 import com.wingedsheep.sdk.scripting.Duration
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.predicates.CardPredicate
 import com.wingedsheep.sdk.scripting.events.DamageType
+import com.wingedsheep.sdk.scripting.effects.RedirectScope
 import com.wingedsheep.sdk.scripting.filters.unified.Scope
 
 /**
@@ -61,6 +65,8 @@ internal class CardActiveEffectsProjector(
         projectedState: ProjectedState? = null
     ): List<ClientCardEffect> {
         val effects = mutableListOf<ClientCardEffect>()
+        effects += graveyardAttachmentBadges(state, entityId)
+        effects += graveyardAbilityLossBadges(state, entityId)
         effects += textReplacementBadges(state, entityId)
         effects += outgoingDamageDoublerBadges(state, entityId)
         effects += floatingEffectBadges(state, entityId, projectedState)
@@ -70,7 +76,9 @@ internal class CardActiveEffectsProjector(
         effects += redirectRecipientBadges(state, entityId)
         effects += combatRequirementBadges(state, entityId)
         // Check for triggered ability condition indicators (intervening-if progress)
-        effects += conditionBadges.triggerConditionBadges(state, entityId)
+        if (!state.projectedState.hasLostAbilitiesInGraveyard(entityId)) {
+            effects += conditionBadges.triggerConditionBadges(state, entityId)
+        }
         if (projectedState != null) {
             effects += typeChangeBadges(state, entityId, projectedState)
             effects += colorChangeBadges(state, entityId, projectedState)
@@ -84,6 +92,54 @@ internal class CardActiveEffectsProjector(
         effects += defenderBypassBadges(state, entityId, seenDescriptions)
         effects += tappedBlockBypassBadges(state, entityId)
         return effects
+    }
+
+    /**
+     * An Aura on a card in a graveyard (Spellweaver Volute) has no host on the battlefield to be drawn
+     * on, so each side of the attachment names the other: the Aura says which card it enchants and
+     * whose graveyard that is in, and the card says what enchants it.
+     */
+    private fun graveyardAttachmentBadges(state: GameState, entityId: EntityId): List<ClientCardEffect> {
+        val container = state.getEntity(entityId) ?: return emptyList()
+        fun nameOf(id: EntityId) = state.getEntity(id)?.get<CardComponent>()?.name
+        if (entityId in state.getBattlefield()) {
+            val hostId = container.get<AttachedToComponent>()?.targetId ?: return emptyList()
+            val zone = state.logicalZone(hostId)?.takeIf { it.zoneType == Zone.GRAVEYARD } ?: return emptyList()
+            val host = nameOf(hostId) ?: return emptyList()
+            val owner = state.getEntity(zone.ownerId)?.get<PlayerComponent>()?.name
+            return listOf(
+                ClientCardEffect(
+                    effectId = "enchants_graveyard_card_${hostId.value}",
+                    name = "Enchants $host",
+                    description = "Attached to $host in ${owner?.let { "$it's" } ?: "a"} graveyard"
+                )
+            )
+        }
+        if (state.logicalZone(entityId)?.zoneType != Zone.GRAVEYARD) return emptyList()
+        return container.get<AttachmentsComponent>()?.attachedIds.orEmpty().mapNotNull { auraId ->
+            nameOf(auraId)?.let {
+                ClientCardEffect(
+                    effectId = "enchanted_by_${auraId.value}",
+                    name = "Enchanted",
+                    description = "Enchanted by $it"
+                )
+            }
+        }
+    }
+
+    /** "Cards in graveyards lose all abilities" (Yixlid Jailer), shown on each card that had any to lose. */
+    private fun graveyardAbilityLossBadges(state: GameState, entityId: EntityId): List<ClientCardEffect> {
+        if (!state.projectedState.hasLostAbilitiesInGraveyard(entityId)) return emptyList()
+        val card = state.getEntity(entityId)?.get<CardComponent>() ?: return emptyList()
+        if (!com.wingedsheep.engine.mechanics.AbilityPresence.printsAbility(card.oracleText)) return emptyList()
+        return listOf(
+            ClientCardEffect(
+                effectId = "lost_all_abilities",
+                name = "No Abilities",
+                description = "This card has lost all abilities while it's in a graveyard",
+                icon = "lost-abilities"
+            )
+        )
     }
 
     /**
@@ -289,7 +345,8 @@ internal class CardActiveEffectsProjector(
             .filter { floating ->
                 entityId in floating.effect.affectedEntities &&
                     floating.duration != Duration.Permanent &&
-                    !hasOwnBadge(state, floating.effect.modification)
+                    !hasOwnBadge(state, floating.effect.modification) &&
+                    !grantedKeywordLost(state, floating, entityId)
             }
             .groupBy { publicSourceName(state, it) to durationPhrase(state, it) }
             .map { (key, group) ->
@@ -302,6 +359,18 @@ internal class CardActiveEffectsProjector(
                     icon = "temporary-effect"
                 ).lasting(ending)
             }
+
+    /** A keyword or protection [floating] granted [entityId] that a later "loses all abilities" effect took (CR 613.7). */
+    private fun grantedKeywordLost(state: GameState, floating: ActiveFloatingEffect, entityId: EntityId): Boolean {
+        val projected = state.projectedState
+        val gone = when (val modification = floating.effect.modification) {
+            is SerializableModification.GrantKeyword -> !projected.hasKeyword(entityId, modification.keyword)
+            is SerializableModification.GrantProtectionFromColor,
+            is SerializableModification.GrantProtectionFromCardType -> true
+            else -> false
+        }
+        return gone && projected.abilityGrantLost(entityId, floating.timestamp)
+    }
 
     /**
      * The source's name as every player may read it: a face-down source (a morph that granted the
@@ -577,9 +646,7 @@ internal class CardActiveEffectsProjector(
             ClientCardEffect(
                 effectId = "redirect_next_damage",
                 name = "Redirect $amountText",
-                description = modification.chosenSource?.let {
-                    "The next damage from ${it.name} that would be dealt to this is redirected"
-                } ?: "The next $amountText damage that would be dealt to this is redirected",
+                description = "${redirectedDamage(modification)} that would be dealt to this is redirected",
                 icon = "redirect"
             )
         }
@@ -704,6 +771,18 @@ internal class CardActiveEffectsProjector(
         }
 
     /**
+     * The damage a redirection shield takes: "All combat damage from unblocked creatures" (Kjeldoran
+     * Royal Guard), "The next 2 damage from Lightning Bolt" (Harm's Way).
+     */
+    private fun redirectedDamage(shield: SerializableModification.RedirectNextDamage): String = buildString {
+        append(if (shield.amount == null && shield.scope == RedirectScope.CONTINUOUS) "All " else "The next ")
+        shield.amount?.let { append("$it ") }
+        if (shield.damageType != DamageType.Any) append("${shield.damageType.description} ")
+        append("damage")
+        (shield.chosenSource?.name ?: shield.sourceFilter?.pluralPermanentDescription)?.let { append(" from $it") }
+    }
+
+    /**
      * A class-wide redirection shield ("all damage that would be dealt to creatures you control is
      * dealt to that creature instead", Ascent of the Worthy) protects no listed permanent, so nothing
      * would show it. Badge the permanent that soaks the damage instead, worded as the card words it.
@@ -721,7 +800,7 @@ internal class CardActiveEffectsProjector(
             ClientCardEffect(
                 effectId = "redirect_recipient_${floating.id}",
                 name = "Takes damage",
-                description = "${source}All damage that would be dealt to " +
+                description = "$source${redirectedDamage(mod)} that would be dealt to " +
                     "$you${filter.pluralPermanentDescription} $verb to this instead",
                 icon = "redirect"
             ).lasting(durationPhrase(state, floating))
@@ -897,7 +976,7 @@ internal class CardActiveEffectsProjector(
             ClientCardEffect(
                 effectId = "type_added",
                 name = "+$joined",
-                description = "Also a $joined in addition to its other types",
+                description = "Also ${if (joined.first().lowercaseChar() in "aeiou") "an" else "a"} $joined in addition to its other types",
                 icon = "type-change"
             )
         )
@@ -1064,12 +1143,12 @@ internal class CardActiveEffectsProjector(
         seenDescriptions: MutableSet<String>
     ): List<ClientCardEffect> {
         val effects = mutableListOf<ClientCardEffect>()
-        fun grant(effectId: String, description: String) {
+        fun grant(effectId: String, description: String, name: String = "Granted Ability") {
             if (!seenDescriptions.add(description)) return
             effects.add(
                 ClientCardEffect(
                     effectId = effectId,
-                    name = "Granted Ability",
+                    name = name,
                     description = description,
                     icon = "granted-ability"
                 )
@@ -1093,25 +1172,48 @@ internal class CardActiveEffectsProjector(
         }
         for (granted in state.grantedStateTriggeredAbilities) {
             if (granted.entityId != entityId) continue
+            if (state.projectedState.abilityGrantLost(entityId, granted.timestamp)) continue
             grant("granted_state_trig_${granted.ability.id.value}", granted.ability.description)
         }
         for (granted in state.grantedActivatedAbilities) {
             if (granted.entityId != entityId) continue
+            if (com.wingedsheep.engine.mechanics.durations.GrantDurationGate.activatedGrantLost(state.projectedState, granted)) continue
+            if (state.projectedState.graveyardGrantLost(entityId, granted.timestamp)) continue
             grant("granted_act_${granted.ability.id.value}", granted.ability.description)
         }
         for (granted in state.grantedKeywordAbilities) {
             if (granted.entityId != entityId) continue
-            grant("granted_kw_${granted.ability.keyword?.name ?: "keyword"}", granted.ability.description)
+            if (state.projectedState.abilityGrantLost(entityId, granted.timestamp)) continue
+            if (state.projectedState.graveyardGrantLost(entityId, granted.timestamp)) continue
+            grant("granted_kw_${granted.ability.keyword?.name ?: "keyword"}", grantedKeywordDescription(state, granted))
         }
         // Granted *static* abilities (e.g. Cavern Stomper's "{3}{G}: can't be blocked by creatures
         // with power 2 or less"). These live in their own GameState list — combat reads them directly
         // rather than through the layer system — so they never reach the projected keyword set that
         // feeds `abilityFlags`. Without this badge the grant is invisible after it resolves.
-        for (granted in state.grantedStaticAbilities) {
+        for (granted in state.projectedState.liveStaticGrants) {
             if (granted.entityId != entityId) continue
-            grant("granted_static_${granted.ability.description.hashCode()}", granted.ability.description)
+            // A quality the effect only states (detain) is no ability, so the badge doesn't claim one.
+            grant(
+                "granted_static_${granted.ability.description.hashCode()}",
+                granted.ability.description,
+                name = if (granted.isAbility) "Granted Ability" else "Ongoing Effect",
+            )
         }
         return effects
+    }
+
+    /**
+     * The text of a granted keyword ability. One that costs "its mana cost" has a price per half on a
+     * split card, so both are shown ("Flashback {G} or Flashback {W}"), never the combined cost no
+     * cast pays (CR 709.3a).
+     */
+    private fun grantedKeywordDescription(state: GameState, granted: GrantedKeywordAbility): String {
+        val cardDef = state.getEntity(granted.entityId)?.get<CardComponent>()?.let { cardRegistry.getCard(it.cardDefinitionId) }
+        if (!granted.costIsManaCost || cardDef?.isSplit != true) return granted.ability.description
+        return cardDef.cardFaces
+            .mapNotNull { granted.abilityFor(state, cardDef, castAs = cardDef.copy(manaCost = it.manaCost))?.description }
+            .distinct().joinToString(" or ")
     }
 
     /**

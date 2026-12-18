@@ -115,9 +115,21 @@ data class ZoneChangeEvent(
     val meldedPermanent: com.wingedsheep.engine.state.ObjectRef? = null,
     /** Captured before movement clears the marker; exile-to-hidden-zone logs must stay private. */
     val fromFaceDownExile: Boolean = false,
+    /**
+     * True when this card left a graveyard where it had lost its abilities ("Cards in graveyards
+     * lose all abilities", Yixlid Jailer), so its "when this card is put into your hand from your
+     * graveyard" trigger, which looks back, finds nothing. Kept off [lastKnown], which is about
+     * permanents.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val hadLostGraveyardAbilities: Boolean = false,
 ) : GameEvent {
     /** A meld partner arrives as a card; it is not another permanent leaving (CR 712.21). */
     val isBattlefieldDeparture: Boolean get() = fromZone == Zone.BATTLEFIELD && meldedPermanent == null
+
+    /** Set when the departed permanent was making graveyard cards lose all abilities (Yixlid Jailer). */
+    val removedGraveyardAbilitiesAt: Long?
+        get() = lastKnown?.removedGraveyardAbilitiesAt?.takeIf { isBattlefieldDeparture }
 }
 
 @Serializable
@@ -1693,6 +1705,19 @@ data class StaticEffectIgnoredEvent(
 ) : GameEvent
 
 /**
+ * A player took the CR 116.2c special action: paid [cost] to stop [sourceName]'s delayed triggered
+ * ability before it triggered (Quenchable Fire's {U}). The trigger is gone.
+ */
+@Serializable
+@SerialName("DelayedTriggerStoppedEvent")
+data class DelayedTriggerStoppedEvent(
+    val playerId: EntityId,
+    val sourceId: EntityId,
+    val sourceName: String,
+    val cost: String,
+) : GameEvent
+
+/**
  * A creature became renowned (CR 702.112b) — its renown trigger resolved with the intervening-`if`
  * still holding.
  *
@@ -2193,6 +2218,24 @@ data class TrainedEvent(
     val controllerId: EntityId,
     val counters: Int,
     val sourceName: String
+) : GameEvent
+
+/**
+ * The cost of a permanent's keyword ability was paid — today only echo's upkeep payment. Drives
+ * "when this creature's echo cost is paid"
+ * ([com.wingedsheep.sdk.scripting.EventPattern.KeywordCostPaidEvent], Shah of Naar Isle). Whatever
+ * the payment itself did (mana spent, a card discarded) has already emitted its own events.
+ *
+ * @property permanentId The permanent whose keyword cost was paid (the trigger's subject).
+ * @property keyword The keyword whose cost it was.
+ * @property controllerId The player whose ability asked for the payment.
+ */
+@Serializable
+@SerialName("KeywordCostPaidEvent")
+data class KeywordCostPaidEvent(
+    val permanentId: EntityId,
+    val keyword: com.wingedsheep.sdk.core.Keyword,
+    val controllerId: EntityId
 ) : GameEvent
 
 /**

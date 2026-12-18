@@ -20,6 +20,10 @@ import com.wingedsheep.sdk.scripting.targets.TargetObject
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
 import com.wingedsheep.sdk.scripting.text.TextReplaceable
 import com.wingedsheep.sdk.scripting.text.TextReplacer
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
+import com.wingedsheep.sdk.scripting.util.numberToWord
+import com.wingedsheep.sdk.scripting.util.pluralNounPhrase
+import com.wingedsheep.sdk.scripting.util.quantify
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import com.wingedsheep.sdk.scripting.values.ManaColorSet
 import kotlinx.serialization.EncodeDefault
@@ -275,6 +279,10 @@ data class ActivatedAbility(
             (targetRequirements.size == 1 && modeTargets.isEmpty() && !isManaAbility)) {
             "A TargetChooser.Random target must be a non-mana activated ability's only target requirement"
         }
+        require(targetRequirements.count { it.chooser == TargetChooser.ControllingOpponent } <= 1 &&
+            modeTargets.none { it.chooser == TargetChooser.ControllingOpponent }) {
+            "An ability takes at most one TargetChooser.ControllingOpponent target, and never on a mode"
+        }
     }
 
     /** Backward-compatible secondary constructor for single-target abilities. */
@@ -365,13 +373,8 @@ data class ActivatedAbility(
     override fun applyTextReplacement(replacer: TextReplacer): ActivatedAbility {
         val newCost = cost.applyTextReplacement(replacer)
         val newEffect = effect.applyTextReplacement(replacer)
-        var trChanged = false
-        val newTargetReqs = targetRequirements.map {
-            val n = it.applyTextReplacement(replacer)
-            if (n !== it) trChanged = true
-            n
-        }
-        return if (newCost !== cost || newEffect !== effect || trChanged)
+        val newTargetReqs = targetRequirements.applyTextReplacement(replacer)
+        return if (newCost !== cost || newEffect !== effect || newTargetReqs !== targetRequirements)
             copy(cost = newCost, effect = newEffect, targetRequirements = newTargetReqs) else this
     }
 
@@ -894,13 +897,8 @@ sealed interface AbilityCost : TextReplaceable<AbilityCost> {
         override val description: String = costs.joinToString(", ") { it.description }
 
         override fun applyTextReplacement(replacer: TextReplacer): AbilityCost {
-            var changed = false
-            val newCosts = costs.map {
-                val n = it.applyTextReplacement(replacer)
-                if (n !== it) changed = true
-                n
-            }
-            return if (changed) copy(costs = newCosts) else this
+            val newCosts = costs.applyTextReplacement(replacer)
+            return if (newCosts !== costs) copy(costs = newCosts) else this
         }
     }
 
@@ -1073,39 +1071,47 @@ sealed interface AbilityCost : TextReplaceable<AbilityCost> {
          */
         val slots: List<GameObjectFilter> = emptyList(),
     ) : AbilityCost {
+        /** The keyword spells out counts and omits the article in "Craft with artifact". */
+        internal val materialDescription: String get() = materials(short = true)
+
+        private fun materials(short: Boolean): String {
+            if (slots.isNotEmpty()) {
+                val nouns = slots.map { quantify(1, it.description) }
+                return when (nouns.size) {
+                    1 -> nouns.single()
+                    2 -> nouns.joinToString(" and ")
+                    else -> nouns.dropLast(1).joinToString(", ") + ", and " + nouns.last()
+                }
+            }
+
+            val noun = filter.description
+            if (minCount == 1 && maxCount == 1) return if (short) noun else quantify(1, noun)
+            val minimum = if (short || (maxCount == null && minCount == 1)) numberToWord(minCount) else minCount.toString()
+            val quantity = when (maxCount) {
+                null -> "$minimum or more"
+                minCount -> minimum
+                else -> "$minimum to ${if (short) numberToWord(maxCount) else maxCount}"
+            }
+            return "$quantity ${pluralNounPhrase(noun)}"
+        }
+
         override val description: String = buildString {
             append("Exile this permanent, Exile ")
+            append(materials(short = false))
             if (slots.isNotEmpty()) {
-                // Heterogeneous: "a Dinosaur, a Merfolk, a Pirate, and a Vampire from among ...".
-                slots.forEachIndexed { i, slot ->
-                    if (i > 0) append(if (i == slots.size - 1) ", and " else ", ")
-                    val d = slot.description
-                    append(if (d.firstOrNull()?.lowercaseChar() in listOf('a', 'e', 'i', 'o', 'u')) "an " else "a ")
-                    append(d)
-                }
                 append(" from among permanents you control and/or cards in your graveyard")
             } else {
-                val exactlyOne = maxCount == 1
-                val article = if (filter.description.firstOrNull()?.lowercaseChar() in listOf('a', 'e', 'i', 'o', 'u')) "an" else "a"
-                when {
-                    maxCount == null && minCount == 1 -> append("one or more ")
-                    maxCount == null -> append("$minCount or more ")
-                    exactlyOne -> append("$article ")
-                    else -> append("$minCount ")
-                }
-                append(filter.description)
-                if (!exactlyOne) append("s")
-                append(" you control and/or ")
-                if (exactlyOne) append("$article ")
-                append(filter.description)
-                append(if (exactlyOne) " card from your graveyard" else " cards from your graveyard")
+                append(if (maxCount == 1) " you control or " else " you control and/or ")
+                val noun = filter.description
+                append(if (maxCount == 1) quantify(1, "$noun card") else "$noun cards")
+                append(" from your graveyard")
             }
         }
 
         override fun applyTextReplacement(replacer: TextReplacer): AbilityCost {
             val newFilter = filter.applyTextReplacement(replacer)
-            val newSlots = slots.map { it.applyTextReplacement(replacer) }
-            val slotsChanged = newSlots.zip(slots).any { (new, old) -> new !== old }
+            val newSlots = slots.applyTextReplacement(replacer)
+            val slotsChanged = newSlots !== slots
             return if (newFilter !== filter || slotsChanged) copy(filter = newFilter, slots = newSlots) else this
         }
     }

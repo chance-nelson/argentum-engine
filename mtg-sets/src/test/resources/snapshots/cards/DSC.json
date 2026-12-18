@@ -162,17 +162,19 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": {
-                                        "cardPredicates": [
-                                            "IsCreature"
-                                        ],
-                                        "controllerPredicate": {
-                                            "type": "ControllerNot",
-                                            "predicate": {
-                                                "type": "ControlledByReferencedPlayer",
-                                                "target": {
-                                                    "type": "PlayerRef",
-                                                    "player": "ControllerOfSource"
+                                    "group": {
+                                        "baseFilter": {
+                                            "cardPredicates": [
+                                                "IsCreature"
+                                            ],
+                                            "controllerPredicate": {
+                                                "type": "ControllerNot",
+                                                "predicate": {
+                                                    "type": "ControlledByReferencedPlayer",
+                                                    "target": {
+                                                        "type": "PlayerRef",
+                                                        "player": "ControllerOfSource"
+                                                    }
                                                 }
                                             }
                                         }
@@ -227,7 +229,7 @@
 // Spiked Corridor // Torture Pit
 {
     "name": "Spiked Corridor // Torture Pit",
-    "manaCost": "",
+    "manaCost": "{3}{R}{3}{R}",
     "typeLine": "Enchantment — Room",
     "oracleText": "When you unlock this door, create three 1/1 red Devil creature tokens with \"When this token dies, it deals 1 damage to any target.\"\n//\nIf a source you control would deal noncombat damage to an opponent, it deals that much damage plus 2 instead.",
     "metadata": {
@@ -336,8 +338,7 @@
                 ]
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Suspended Sentence

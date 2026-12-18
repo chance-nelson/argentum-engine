@@ -4,6 +4,7 @@ import com.wingedsheep.engine.mechanics.cost.SacrificeCostLegality
 import com.wingedsheep.engine.state.LifePaymentPurpose
 
 import com.wingedsheep.engine.mechanics.cost.SharedCreatureTypeTapCost
+import com.wingedsheep.engine.mechanics.cost.CounterRemovalPool
 import com.wingedsheep.engine.mechanics.cost.PlayerCounterPayment
 import com.wingedsheep.engine.core.CardsRevealedEvent
 import com.wingedsheep.engine.core.CountersAddedEvent
@@ -123,6 +124,8 @@ internal object SacrificeCostKind : SpellCostKind<CostAtom.Sacrifice> {
 
     override fun selectionCount(cost: CostAtom.Sacrifice) = cost.selectionCount
 
+    override fun draws(cost: CostAtom.Sacrifice): List<Draw> = listOf(mapOf(PaymentChannel.SACRIFICED to cost.count))
+
     override fun present(env: SpellCostEnumeration, cost: CostAtom.Sacrifice, candidates: List<EntityId>) =
         "Sacrifice" to AdditionalCostData(
             description = cost.leadingDescription,
@@ -230,6 +233,9 @@ internal object DiscardCostKind : SpellCostKind<CostAtom.Discard> {
 
     override fun selectionCount(cost: CostAtom.Discard) = cost.selectionCount
 
+    override fun draws(cost: CostAtom.Discard): List<Draw> =
+        if (cost.random) NO_DRAWS else listOf(mapOf(PaymentChannel.DISCARDED to cost.count))
+
     override fun present(env: SpellCostEnumeration, cost: CostAtom.Discard, candidates: List<EntityId>) =
         "Discard" to AdditionalCostData(
             description = cost.leadingDescription,
@@ -326,6 +332,8 @@ internal object ExileFromCostKind : SpellCostKind<CostAtom.ExileFrom> {
         env.costUtils.findExileTargets(env.state, env.playerId, cost, excludeSelfId = env.castCardId)
 
     override fun selectionCount(cost: CostAtom.ExileFrom) = cost.selectionCount
+
+    override fun draws(cost: CostAtom.ExileFrom): List<Draw> = listOf(mapOf(PaymentChannel.EXILED to cost.count))
 
     // Exile costs identify their source zone so the client opens the matching picker instead of
     // assuming every exile payment comes from the graveyard.
@@ -449,6 +457,8 @@ internal object CollectEvidenceCostKind : SpellCostKind<CostAtom.CollectEvidence
 
     override fun selectionCount(cost: CostAtom.CollectEvidence) = cost.selectionCount
 
+    override fun draws(cost: CostAtom.CollectEvidence): List<Draw> = listOf(mapOf(PaymentChannel.EXILED to null))
+
     override fun canPayFrom(env: SpellCostEnumeration, cost: CostAtom.CollectEvidence, candidates: List<EntityId>) =
         CollectEvidenceResolver.canCollect(
             env.state, env.playerId,
@@ -531,6 +541,8 @@ internal object ExileFromGraveyardForTotalCostKind : SpellCostKind<CostAtom.Exil
 
     override fun selectionCount(cost: CostAtom.ExileFromGraveyardForTotal) = cost.selectionCount
 
+    override fun draws(cost: CostAtom.ExileFromGraveyardForTotal): List<Draw> = listOf(mapOf(PaymentChannel.EXILED to null))
+
     override fun canPayFrom(env: SpellCostEnumeration, cost: CostAtom.ExileFromGraveyardForTotal, candidates: List<EntityId>) =
         GraveyardTotalExileResolver
             .canPay(env.state, env.playerId, cost.measure, cost.minTotal, cost.filter, excludeCardId = env.castCardId, predicateEvaluator = env.predicateEvaluator)
@@ -602,6 +614,8 @@ internal object TapPermanentsCostKind : SpellCostKind<CostAtom.TapPermanents> {
         )
 
     override fun selectionCount(cost: CostAtom.TapPermanents) = cost.selectionCount
+
+    override fun draws(cost: CostAtom.TapPermanents): List<Draw> = listOf(mapOf(PaymentChannel.TAPPED to cost.count))
 
     override fun present(env: SpellCostEnumeration, cost: CostAtom.TapPermanents, candidates: List<EntityId>) =
         "Tap" to AdditionalCostData(
@@ -679,6 +693,8 @@ internal object ReturnToHandCostKind : SpellCostKind<CostAtom.ReturnToHand> {
         env.costUtils.findAbilityBounceTargets(env.state, env.playerId, cost.filter, cost.youControl)
 
     override fun selectionCount(cost: CostAtom.ReturnToHand) = cost.selectionCount
+
+    override fun draws(cost: CostAtom.ReturnToHand): List<Draw> = listOf(mapOf(PaymentChannel.BOUNCED to cost.count))
 
     override fun present(env: SpellCostEnumeration, cost: CostAtom.ReturnToHand, candidates: List<EntityId>) =
         "Return to hand" to AdditionalCostData(
@@ -931,12 +947,16 @@ internal object VariablePermanentsCostKind : SpellCostKind<CostAtom.VariablePerm
  * the caster picks which to publish and nothing moves.
  */
 internal object RevealFromHandCostKind : SpellCostKind<CostAtom.RevealFromHand> {
+    // A shared-color reveal (Illuminated Folio) is wired for activated-ability costs only; no
+    // printed spell asks for it, so it is unpayable here rather than paid without the constraint.
     override fun canPay(state: GameState, payerId: EntityId, cost: CostAtom.RevealFromHand, costHandler: CostHandler) =
-        costHandler.findMatchingCardsUnified(state, state.getZone(ZoneKey(payerId, Zone.HAND)), cost.filter, payerId)
-            .size >= cost.count
+        !cost.sharedColor &&
+            costHandler.findMatchingCardsUnified(state, state.getZone(ZoneKey(payerId, Zone.HAND)), cost.filter, payerId)
+                .size >= cost.count
 
     // The spell itself is on its way to the stack, so it is excluded from its own candidate pool.
     override fun enumerate(env: SpellCostEnumeration, cost: CostAtom.RevealFromHand, offer: SpellCostOffer): Boolean {
+        if (cost.sharedColor) return false
         val validReveals = candidates(env, cost)
         offer.revealTargets = validReveals
         offer.revealCount = cost.count
@@ -1020,17 +1040,6 @@ internal object RemoveCountersCostKind : SpellCostKind<CostAtom.RemoveCounters> 
 
     private fun isX(cost: CostAtom.RemoveCounters) = cost.count is DynamicAmount.XValue && !cost.self
 
-    /** Counters this cost may take: matching counters on the matching permanents [payerId] controls. */
-    private fun available(state: GameState, payerId: EntityId, cost: CostAtom.RemoveCounters, predicateEvaluator: PredicateEvaluator): Int {
-        val projected = state.projectedState
-        val ctx = PredicateContext(controllerId = payerId)
-        return projected.getBattlefieldControlledBy(payerId).sumOf { entityId ->
-            if (!predicateEvaluator.matches(state, projected, entityId, cost.filter, ctx)) return@sumOf 0
-            val counters = state.getEntity(entityId)?.get<CountersComponent>() ?: return@sumOf 0
-            if (cost.counterType != null) counters.getCount(cost.counterType!!) else counters.counters.values.sum()
-        }
-    }
-
     /**
      * The X ceiling the "remove X counters" costs among [costs] put on the cast's announcement, or
      * null when none of them reads X. Each such cost alone can take every matching counter.
@@ -1038,12 +1047,12 @@ internal object RemoveCountersCostKind : SpellCostKind<CostAtom.RemoveCounters> 
     fun maxX(state: GameState, payerId: EntityId, costs: List<AdditionalCost>, predicateEvaluator: PredicateEvaluator): Int? =
         SpellCosts.flattenComposites(costs)
             .mapNotNull { ((it as? AdditionalCost.Atom)?.atom as? CostAtom.RemoveCounters)?.takeIf(::isX) }
-            .minOfOrNull { available(state, payerId, it, predicateEvaluator) }
+            .minOfOrNull { CounterRemovalPool.available(state, payerId, it, sourceId = null, predicateEvaluator) }
 
     override fun canPay(state: GameState, payerId: EntityId, cost: CostAtom.RemoveCounters, costHandler: CostHandler): Boolean {
         val needed = fixedCount(cost)
         if (needed <= 0) return true
-        return available(state, payerId, cost, costHandler.predicateEvaluator) >= needed
+        return CounterRemovalPool.available(state, payerId, cost, sourceId = null, costHandler.predicateEvaluator) >= needed
     }
 
     // The pool is counters, not objects, so affordability sums what the matching permanents carry
@@ -1062,25 +1071,18 @@ internal object RemoveCountersCostKind : SpellCostKind<CostAtom.RemoveCounters> 
         )
 
     private fun counterPool(env: SpellCostEnumeration, cost: CostAtom.RemoveCounters) =
-        env.costUtils.buildRemoveCountersPermanents(env.state, env.playerId, cost.filter, cost.counterType)
+        env.costUtils.buildRemoveCountersPermanents(env.state, env.playerId, cost)
 
     override fun validate(check: SpellCostCheck, cost: CostAtom.RemoveCounters): String? {
         val state = check.state
-        val projected = state.projectedState
+        val pool = CounterRemovalPool.members(state, check.playerId, cost, sourceId = null, check.predicateEvaluator)
         val removals = check.payment?.distributedCounterRemovals ?: emptyList()
         val total = removals.sumOf { it.count }
         if (isX(cost)) {
             val x = check.action.xValue ?: 0
-            if (total != x) {
-                return "You must remove exactly $x counters from among ${cost.filter.description}s you control to cast this spell"
-            }
+            if (total != x) return "To cast this spell you must ${cost.description} (X is $x, you chose $total)"
         }
-        val needed = fixedCount(cost)
-        if (total < needed) {
-            val phrase = if (needed == 1) "1 counter from a" else "$needed counters from among"
-            val plural = if (needed == 1) "" else "s"
-            return "You must remove $phrase ${cost.filter.description}$plural you control to cast this spell"
-        }
+        if (total < fixedCount(cost)) return "To cast this spell you must ${cost.description}"
         val demanded = mutableMapOf<Pair<EntityId, CounterType>, Int>()
         for (removal in removals) {
             if (removal.count <= 0) {
@@ -1090,16 +1092,9 @@ internal object RemoveCountersCostKind : SpellCostKind<CostAtom.RemoveCounters> 
                 ?: return "Counter removal target not found: ${removal.entityId}"
             permContainer.get<CardComponent>()
                 ?: return "Counter removal target is not a card: ${removal.entityId}"
-            if (projected.getController(removal.entityId) != check.playerId) {
-                return "You can only remove counters from permanents you control"
-            }
-            if (removal.entityId !in state.getBattlefield()) {
-                return "Counter removal target is not on the battlefield"
-            }
-            val ctx = PredicateContext(controllerId = check.playerId)
-            if (!check.predicateEvaluator.matches(state, projected, removal.entityId, cost.filter, ctx)) {
-                val permName = state.getEntity(removal.entityId)?.get<CardComponent>()?.name ?: "Permanent"
-                return "$permName doesn't match the required filter: ${cost.filter.description}"
+            if (removal.entityId !in pool) {
+                val name = state.getEntity(removal.entityId)?.get<CardComponent>()?.name ?: "That object"
+                return "$name can't supply counters for this cost: ${cost.description}"
             }
             val key = removal.entityId to CounterType.of(removal.counterType)
             demanded[key] = (demanded[key] ?: 0) + removal.count

@@ -12,6 +12,12 @@ LOOP_PR_PROTOCOL="PR LIFECYCLE — every PR is reviewed BEFORE it is opened, so 
   \`just rebless-cards\` run. Use \`just test-class\` only to debug a failure, never to pre-check what the gate runs
   anyway. Never run \`just build\` or \`just test\`: loop-gate runs the tests your diff can
   break and CI runs the full suite on the PR — running the full suite twice is the waste this rule exists to stop.
+- SET COMPLETION — before gating any unit that adds cards or \`Printing\` rows, run \`just card-status --set <CODE>\` for
+  every set the diff touches. A set that now reads 100% is finished IN THIS SAME PR, per docs/finishing-a-set.md:
+  drop \`override val incomplete = true\` (else SetCoverageServiceTest fails), and unless the set is
+  \`sealedSupported = false\`, add its Set guide profile (else SetGuideProfileCoverageTest fails), archetypes, verified
+  booster collation and AI ratings; announce it in What's new. Run that doc's extra gates and say in the PR body
+  that the PR finishes the set.
 - NO E2E — never write, edit or run Playwright E2E specs (\`e2e-scenarios/tests/\`, any \`just e2e*\` recipe): they take
   too long. A new or changed player-visible flow (including an engine/server change shown by existing UI) gets a
   MANUAL UI CHECK before review instead; card-only batches that reuse established UI skip it. Start this worktree's
@@ -64,7 +70,8 @@ LOOP_PR_PROTOCOL="PR LIFECYCLE — every PR is reviewed BEFORE it is opened, so 
      bookkeeping below. Then DON'T stop: \`git fetch\` and carry on in this same session with the build step the
      updated state calls for, so the next PR is already open by the time you finish.
   e. CI still pending or running -> nothing to do; answer WAITING_CI. Never start the next unit while a PR of
-     ours is open."
+     ours is open. A check with a conclusion and a completedAt is finished even when its state still reads
+     IN_PROGRESS (a GitHub glitch) — don't wait on it."
 
 # Our open PRs by branch prefix, oldest first.
 loop_open_prs() {
@@ -72,10 +79,15 @@ loop_open_prs() {
     --jq "[.[] | select(.headRefName | startswith(\"$1\")) | .number] | sort | .[]" 2>/dev/null
 }
 
+# Buckets of PR $1's checks, space-separated. GitHub sometimes leaves a finished job's status at
+# in_progress after it has concluded (completed_at and a conclusion set), which `gh pr checks` reports
+# as pending forever; a check that carries a completion time counts as finished, whatever its bucket.
+LOOP_CHECK_BUCKETS='[.[] | if .bucket == "pending" and ((.completedAt // "") | . != "" and (startswith("0001") | not)) then "pass" else .bucket end] | join(" ")'
+
 # True while PR $1's CI is still running, or hasn't registered yet.
 loop_ci_pending() {
   local buckets
-  buckets=$(gh pr checks "$1" --json bucket --jq '[.[].bucket] | join(" ")' 2>/dev/null)
+  buckets=$(gh pr checks "$1" --json bucket,completedAt --jq "$LOOP_CHECK_BUCKETS" 2>/dev/null)
   [ -z "$buckets" ] || [[ " $buckets " == *" pending "* ]]
 }
 

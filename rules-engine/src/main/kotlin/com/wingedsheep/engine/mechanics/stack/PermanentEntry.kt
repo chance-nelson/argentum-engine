@@ -76,11 +76,14 @@ internal class PermanentEntry(
         // A resolving permanent spell enters under its controller's control (CR 608.3a) unless it
         // says otherwise:
         // "enters under the control of an opponent of your choice" was answered as it resolved,
-        // and the answer rides the stack object's as-enters choices.
+        // and the answer rides the stack object's as-enters choices; "if a creature would enter
+        // under an opponent's control, it enters under your control instead" (Gather Specimens)
+        // was settled as it started to resolve, before those choices were asked.
         val controllerId = com.wingedsheep.engine.handlers.effects.ChosenEntryController.of(
             cardDef,
             state.getEntity(spellId)?.get<com.wingedsheep.engine.state.components.battlefield.CastChoicesComponent>()?.chosen,
-        ) ?: spellComponent.casterId
+        ) ?: state.getEntity(spellId)?.get<EntryControllerComponent>()?.playerId
+            ?: spellComponent.casterId
         // A cast-this-way entry rider frozen on this spell at cast time (The Tomb of Aclazotz,
         // Kaldring, the Rimestaff).
         // Captured before the `updateEntity` block below strips it; applied on entry further down.
@@ -272,6 +275,7 @@ internal class PermanentEntry(
             // stack was frozen into entryKeywordGrants and is granted to the permanent instead.
             .without<com.wingedsheep.engine.state.components.stack.SpellGrantedKeywordsComponent>()
             .without<com.wingedsheep.engine.state.components.stack.CastThisWayEntryRiderComponent>()
+            .without<EntryControllerComponent>()
             // The crew/saddle record outlives the permanent as last-known information; a recast
             // card is a new object nothing has crewed (CR 400.7).
             .without<CrewSaddleContributorsComponent>()
@@ -293,7 +297,7 @@ internal class PermanentEntry(
             FaceDownTurnUp.castMode(castDef)?.let { updated = updated.with(FaceDownModeComponent(it)) }
             // Illusionary Mask's rider belongs to "the creature that spell becomes as it resolves".
             if (spellComponent.turnsFaceUpInstead) {
-                updated = com.wingedsheep.engine.mechanics.FaceUpInstead.stamp(updated, staticAbilityHandler)
+                updated = com.wingedsheep.engine.mechanics.FaceUpInstead.stamp(updated, staticAbilityHandler, cardRegistry)
             }
         }
 
@@ -347,7 +351,11 @@ internal class PermanentEntry(
     ): ComponentContainer {
         var updated = container
         if (spellComponent.castFromZone != null) {
-            updated = updated.with(com.wingedsheep.engine.state.components.battlefield.WasCastComponent)
+            updated = updated.with(
+                com.wingedsheep.engine.state.components.battlefield.WasCastComponent(
+                    castBy = spellComponent.castBy
+                )
+            )
         }
         // Track if this permanent was cast from hand (for cards like Phage the Untouchable)
         if (spellComponent.castFromZone == Zone.HAND) {
@@ -360,8 +368,7 @@ internal class PermanentEntry(
             updated = updated.with(com.wingedsheep.engine.state.components.battlefield.CastFromGraveyardComponent)
         }
 
-        // Track if this permanent was cast from a library (e.g. "cast from the top of your
-        // library" permissions — Mikey & Don's +1/+1 rider on creatures cast this way).
+        // Track if this permanent was cast from a library ("if you cast it from your library").
         if (spellComponent.castFromZone == Zone.LIBRARY) {
             updated = updated.with(com.wingedsheep.engine.state.components.battlefield.CastFromLibraryComponent)
         }
@@ -456,6 +463,23 @@ internal class PermanentEntry(
         if (spellComponent.alternativeCost == com.wingedsheep.engine.core.AlternativeCostType.SURGE) {
             bag = bag.withChoice(
                 com.wingedsheep.sdk.scripting.ChoiceSlot.SURGE_CAST,
+                com.wingedsheep.engine.state.components.battlefield.ChoiceValue.Flag
+            )
+        }
+        // Prowl (CR 702.76a): the same durable mark for Conditions.ProwlCostWasPaid (Latchkey
+        // Faerie's "when this creature enters, if its prowl cost was paid").
+        if (spellComponent.alternativeCost == com.wingedsheep.engine.core.AlternativeCostType.PROWL) {
+            bag = bag.withChoice(
+                com.wingedsheep.sdk.scripting.ChoiceSlot.PROWL_CAST,
+                com.wingedsheep.engine.state.components.battlefield.ChoiceValue.Flag
+            )
+        }
+        // A card's own priced cast-from-zone permission (Worldheart Phoenix's "by paying
+        // {W}{U}{B}{R}{G} rather than paying its mana cost"): durably mark the permanent so
+        // Conditions.SelfZoneCostWasPaid reads it for the permanent's whole life.
+        if (spellComponent.alternativeCost == com.wingedsheep.engine.core.AlternativeCostType.SELF_ZONE) {
+            bag = bag.withChoice(
+                com.wingedsheep.sdk.scripting.ChoiceSlot.SELF_ZONE_COST_PAID,
                 com.wingedsheep.engine.state.components.battlefield.ChoiceValue.Flag
             )
         }
@@ -585,30 +609,21 @@ internal class PermanentEntry(
         spellComponent: SpellOnStackComponent,
         cardDef: com.wingedsheep.sdk.model.CardDefinition?
     ): ComponentContainer {
-        var updated = container
-        // For split-layout cards (CR 709), attach a RoomComponent recording every face's
-        // unlock data and the door-state designation set. The cast face enters unlocked
-        // (709.5d); other halves are locked. Cards put on the battlefield by an effect
-        // other than casting (reanimation, Replenish, etc.) reach this code with
-        // `spellComponent.faceIndex == null` and enter with both halves locked.
-        if (cardDef != null && cardDef.layout == com.wingedsheep.sdk.model.CardLayout.SPLIT && cardDef.cardFaces.isNotEmpty()) {
-            val roomFaces = cardDef.cardFaces.map { face ->
-                com.wingedsheep.engine.state.components.identity.RoomFace(
-                    id = com.wingedsheep.engine.state.components.identity.RoomFaceId(face.name),
-                    name = face.name,
-                    manaCost = face.manaCost,
-                )
-            }
-            val unlockedFaceId = spellComponent.faceIndex
-                ?.let { roomFaces.getOrNull(it)?.id }
-            updated = updated.with(
-                com.wingedsheep.engine.state.components.identity.RoomComponent(
-                    faces = roomFaces,
-                    unlocked = unlockedFaceId?.let { setOf(it) } ?: emptySet(),
-                )
-            )
+        // For Rooms, attach a RoomComponent recording every face's unlock data and the door-state
+        // designation set. The cast face enters unlocked (CR 709.5d); other halves are locked. The
+        // half's stack-only characteristics (CR 709.3b) end here: the ability bake that follows
+        // gives the permanent the cost and colors of its unlocked halves.
+        if (cardDef == null || !cardDef.isRoom) {
+            return container.without<com.wingedsheep.engine.state.components.identity.RoomComponent>()
         }
-        return updated
+        val original = container.get<com.wingedsheep.engine.mechanics.SplitSpellCharacteristicsComponent>()?.original
+        val card = if (original != null) {
+            container.with(original).without<com.wingedsheep.engine.mechanics.SplitSpellCharacteristicsComponent>()
+        } else {
+            // A copy of the spell records no original; only its text was narrowed to the cast half.
+            container.get<CardComponent>()?.let { container.with(it.copy(oracleText = cardDef.oracleText)) } ?: container
+        }
+        return card.with(com.wingedsheep.engine.mechanics.RoomCharacteristics.enteringDoors(cardDef, spellComponent.faceIndex))
     }
 
     private fun withCastRecord(

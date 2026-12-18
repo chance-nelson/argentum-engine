@@ -1,47 +1,57 @@
 package com.wingedsheep.ai.engine.knowledge
 
-import com.wingedsheep.sdk.scripting.predicates.StatePredicate
-import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
 import com.wingedsheep.engine.handlers.effects.composite.asConditional
 import com.wingedsheep.engine.handlers.effects.composite.asMayDecide
-import com.wingedsheep.sdk.scripting.GameObjectFilter
-import com.wingedsheep.sdk.scripting.conditions.EntityMatches
-import com.wingedsheep.sdk.model.CardScript
 import com.wingedsheep.sdk.core.Step
 import com.wingedsheep.sdk.core.Zone
+import com.wingedsheep.sdk.model.CardScript
+import com.wingedsheep.sdk.scripting.CantBlock
 import com.wingedsheep.sdk.scripting.EventPattern
+import com.wingedsheep.sdk.scripting.GameObjectFilter
+import com.wingedsheep.sdk.scripting.OnEnterRun
 import com.wingedsheep.sdk.scripting.SagaChapterAbility
-import com.wingedsheep.sdk.scripting.TriggeredAbility
 import com.wingedsheep.sdk.scripting.TriggerBinding
-import com.wingedsheep.sdk.scripting.events.DamageType
-import com.wingedsheep.sdk.scripting.events.Recipient
-import com.wingedsheep.sdk.scripting.effects.CreateDelayedTriggerEffect
-import com.wingedsheep.sdk.scripting.effects.CreateTokenBatchEffect
-import com.wingedsheep.sdk.scripting.effects.ChooseActionEffect
+import com.wingedsheep.sdk.scripting.TriggeredAbility
+import com.wingedsheep.sdk.scripting.conditions.EntityMatches
+import com.wingedsheep.sdk.scripting.effects.MoveType
+import com.wingedsheep.sdk.scripting.effects.CardDestination
+import com.wingedsheep.sdk.scripting.effects.CantAttackEffect
+import com.wingedsheep.sdk.scripting.effects.CantBlockEffect
 import com.wingedsheep.sdk.scripting.effects.CardSource
-import com.wingedsheep.sdk.scripting.effects.CompositeEffect
-import com.wingedsheep.sdk.scripting.effects.FilterCollectionEffect
-import com.wingedsheep.sdk.scripting.effects.FlipCoinEffect
-import com.wingedsheep.sdk.scripting.effects.GatherCardsEffect
-import com.wingedsheep.sdk.scripting.effects.MoveCollectionEffect
-import com.wingedsheep.sdk.scripting.effects.SelectFromCollectionEffect
-import com.wingedsheep.sdk.scripting.effects.ConditionalOnCollectionEffect
+import com.wingedsheep.sdk.scripting.effects.ChooseActionEffect
 import com.wingedsheep.sdk.scripting.effects.ChooseColorThenEffect
 import com.wingedsheep.sdk.scripting.effects.ChooseNumberThenEffect
+import com.wingedsheep.sdk.scripting.effects.CompositeEffect
+import com.wingedsheep.sdk.scripting.effects.ConditionalOnCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.ConniveEffect
-import com.wingedsheep.sdk.scripting.effects.LearnEffect
+import com.wingedsheep.sdk.scripting.effects.CreateDelayedTriggerEffect
+import com.wingedsheep.sdk.scripting.effects.CreateTokenBatchEffect
 import com.wingedsheep.sdk.scripting.effects.Effect
+import com.wingedsheep.sdk.scripting.effects.FilterCollectionEffect
+import com.wingedsheep.sdk.scripting.effects.FlipCoinEffect
 import com.wingedsheep.sdk.scripting.effects.ForEachEffect
-import com.wingedsheep.sdk.scripting.effects.SecretChoice
-import com.wingedsheep.sdk.scripting.effects.SecretChoiceEffect
-import com.wingedsheep.sdk.scripting.effects.IterationSpace
 import com.wingedsheep.sdk.scripting.effects.GatedEffect
+import com.wingedsheep.sdk.scripting.effects.GatherCardsEffect
+import com.wingedsheep.sdk.scripting.effects.GrantAttackBlockTaxPerCreatureTypeEffect
+import com.wingedsheep.sdk.scripting.effects.GrantStaticAbilityEffect
+import com.wingedsheep.sdk.scripting.effects.IterationSpace
+import com.wingedsheep.sdk.scripting.effects.LearnEffect
+import com.wingedsheep.sdk.scripting.effects.MoveCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.MoveToZoneEffect
+import com.wingedsheep.sdk.scripting.effects.PayOrSufferEffect
 import com.wingedsheep.sdk.scripting.effects.RepeatDynamicTimesEffect
 import com.wingedsheep.sdk.scripting.effects.RepeatWhileEffect
 import com.wingedsheep.sdk.scripting.effects.SacrificeTargetEffect
-import com.wingedsheep.sdk.scripting.targets.EffectTarget
+import com.wingedsheep.sdk.scripting.effects.SecretChoice
+import com.wingedsheep.sdk.scripting.effects.SecretChoiceEffect
+import com.wingedsheep.sdk.scripting.effects.SelectFromCollectionEffect
+import com.wingedsheep.sdk.scripting.events.DamageType
+import com.wingedsheep.sdk.scripting.events.Recipient
+import com.wingedsheep.sdk.scripting.filters.unified.Scope
+import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
+import com.wingedsheep.sdk.scripting.predicates.StatePredicate
 import com.wingedsheep.sdk.scripting.references.Player
+import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
 
 /**
@@ -248,7 +258,8 @@ object EffectWalker {
 
     /**
      * Every effect slot on [script] that the walk knows how to read: the spell effect, each
-     * triggered ability, each Saga chapter, and each non-mana activated ability.
+     * triggered ability, each "as this enters" [OnEnterRun] replacement, each Saga chapter, and each
+     * non-mana activated ability.
      *
      * A chapter ability is a triggered ability (CR 714.2b), so it is a [Origin.TRIGGERED] slot. It
      * triggers as the Saga enters or as its controller's precombat main phase begins (CR 714.3),
@@ -265,12 +276,30 @@ object EffectWalker {
         script.triggeredAbilities.forEach {
             add(Slot(readableEffect(it), Origin.TRIGGERED, listOfNotNull(it.targetRequirement) + it.additionalTargetRequirements, turnAhead = firesWithItsTurnAhead(it), opposingTriggeringEntity = triggersOnOpposingCreature(it)))
         }
+        // "As this permanent enters, …" ([OnEnterRun], Ixidron turning every other creature face
+        // down) is a replacement, not a trigger, but it does what an enters trigger does — once, as
+        // the permanent arrives — so it is read and discounted as one.
+        script.replacementEffects.filterIsInstance<OnEnterRun>().forEach {
+            add(Slot(it.effect, Origin.TRIGGERED))
+        }
         script.sagaChapters.sortedBy { it.chapter }.forEach {
             add(Slot(it.effect, Origin.TRIGGERED, chapterTargets(it), turnAhead = true))
         }
         script.activatedAbilities
             .filterNot { it.isManaAbility }
             .forEach { add(Slot(it.effect, Origin.ACTIVATED, it.targetRequirements, activationManaValue(it.cost))) }
+    }
+
+    /**
+     * The spell's alternate effect for a cast that paid its optional additional cost — kicker or
+     * bargain's [CardScript.kickerSpellEffect], which replaces [CardScript.spellEffect] wholesale
+     * ("if this spell was kicked, it deals 5 damage to target player or planeswalker", Unstable
+     * Footing) — with the targets that cast declares. Kept out of [slots]: the rater sums those, and
+     * the two branches are alternatives, never both. A reader asking "does this card do X
+     * anywhere?" ([CardIntentAnalyzer]) adds it on top.
+     */
+    fun kickerSlot(script: CardScript): Slot? = script.kickerSpellEffect?.let {
+        Slot(it, Origin.SPELL, script.kickerTargetRequirements.ifEmpty { script.targetRequirements })
     }
 
     /**
@@ -310,6 +339,7 @@ object EffectWalker {
      */
     fun readableEffect(trigger: TriggeredAbility): Effect {
         diedObjectReturn(trigger)?.let { return it }
+        combatPairRemoval(trigger)?.let { return it }
         val standIn = capturedStandIn(trigger.trigger) ?: return trigger.effect
         if (leaves(trigger.effect).none(::readsCaptured)) return trigger.effect
         return CompositeEffect(
@@ -332,6 +362,26 @@ object EffectWalker {
         val move = trigger.effect as? MoveToZoneEffect ?: return null
         if (move.target != EffectTarget.TriggeringEntity || move.fromZone != null) return null
         return move.copy(fromZone = Zone.GRAVEYARD)
+    }
+
+    /**
+     * "Whenever equipped creature blocks or becomes blocked by a creature, destroy both creatures"
+     * (Dead-Iron Sledge): a per-partner trigger captures its own creature and the partner, so moving
+     * that pair off the battlefield removes the partner, with our creature as the price. Read as the
+     * removal of the [EffectTarget.TriggeringEntity] it amounts to.
+     */
+    private fun combatPairRemoval(trigger: TriggeredAbility): Effect? {
+        val pattern = trigger.trigger as? EventPattern.BlocksOrBecomesBlockedByEvent ?: return null
+        if (pattern.oncePerCombat) return null
+        val move = leaves(trigger.effect).singleOrNull() as? MoveCollectionEffect ?: return null
+        val zone = (move.destination as? CardDestination.ToZone)?.zone ?: return null
+        if (!readsCaptured(move)) return null
+        return MoveToZoneEffect(
+            target = EffectTarget.TriggeringEntity,
+            destination = zone,
+            byDestruction = move.moveType == MoveType.Destroy,
+            fromZone = Zone.BATTLEFIELD,
+        )
     }
 
     /** What [pattern]'s captured collection holds, as a gather source; null when it can't say. */
@@ -357,6 +407,21 @@ object EffectWalker {
             (cost.atom as? com.wingedsheep.sdk.scripting.costs.CostAtom.Mana)?.cost?.cmc ?: 0
         is com.wingedsheep.sdk.scripting.AbilityCost.Composite -> cost.costs.sumOf(::activationManaValue)
         else -> 0
+    }
+
+    /**
+     * "Gains 'This creature can't block'" (Incite Hysteria) read as the "can't block" it amounts to:
+     * the creature having the ability matters to the rules, not to what the effect is for. "Can't
+     * attack or block unless its controller pays …" (Whipgrass Entangler) benches the creature the
+     * same way whenever its controller doesn't pay, so it is aimed and timed as the plain lock is;
+     * simulation prices the tax itself.
+     */
+    private fun asStated(effect: Effect): List<Effect> = when {
+        effect is GrantStaticAbilityEffect && (effect.ability as? CantBlock)?.filter?.scope == Scope.Self ->
+            listOf(CantBlockEffect(effect.target, effect.duration))
+        effect is GrantAttackBlockTaxPerCreatureTypeEffect ->
+            listOf(CantAttackEffect(effect.target, effect.duration), CantBlockEffect(effect.target, effect.duration))
+        else -> listOf(effect)
     }
 
     /**
@@ -401,8 +466,11 @@ object EffectWalker {
         when {
             leaf is ConditionalOnCollectionEffect ->
                 listOfNotNull(leaf.ifNotEmpty, leaf.ifEmpty).flatMap { payoffLeaves(it) }
+            // "… unless you [cost]. If you do, [onPaid]": the punisher stays a leaf for the readers that
+            // open its suffer, and the paid branch is read beside it.
+            leaf is PayOrSufferEffect -> listOf(leaf) + leaf.onPaid?.let { payoffLeaves(it) }.orEmpty()
             leaf is RepeatDynamicTimesEffect -> payoffLeaves(leaf.body)
-            leaf is RepeatWhileEffect -> payoffLeaves(leaf.body)
+            leaf is RepeatWhileEffect -> payoffLeaves(leaf.body) + unionSteps(leaf)
             leaf is FlipCoinEffect -> listOfNotNull(leaf.wonEffect, leaf.lostEffect).flatMap { payoffLeaves(it) }
             leaf is SecretChoiceEffect && secretBranches(leaf).isNotEmpty() ->
                 secretBranches(leaf).flatMap { payoffLeaves(it) }
@@ -412,6 +480,15 @@ object EffectWalker {
             else -> listOfNotNull(leaf.then, leaf.otherwise).flatMap { payoffLeaves(it) }
         }
     }
+
+    /**
+     * What a do-while hands on once it stops, spelled as the pipeline steps it amounts to: each union
+     * it collected is the same cards its body stored. Without them a move after the loop acts on a
+     * collection no step made, and "put the last chosen card into your hand" (Shrouded Lore) doesn't
+     * read as a return from the graveyard the body chose it in.
+     */
+    private fun unionSteps(loop: RepeatWhileEffect): List<Effect> =
+        loop.collectCollections.map { (pass, union) -> GatherCardsEffect(CardSource.FromVariable(pass), storeAs = union) }
 
     /** The branches a secret number choice runs once for its controller, and what follows them. */
     private fun secretBranches(choice: SecretChoiceEffect): List<Effect> =
@@ -488,7 +565,7 @@ object EffectWalker {
             target == EffectTarget.IterationEntity
 
     private object LeafCollector : Fold<List<Effect>> {
-        override fun leaf(effect: Effect): List<Effect> = listOf(effect)
+        override fun leaf(effect: Effect): List<Effect> = asStated(effect)
         override fun composite(parts: List<List<Effect>>): List<Effect> = parts.flatten()
         override fun conditional(thenValue: List<Effect>, elseValue: List<Effect>?): List<Effect> =
             thenValue + elseValue.orEmpty()

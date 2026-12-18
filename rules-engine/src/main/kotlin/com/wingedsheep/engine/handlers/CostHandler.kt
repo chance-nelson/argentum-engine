@@ -14,8 +14,10 @@ import com.wingedsheep.engine.mechanics.cost.SharedCreatureTypeTapCost
 import com.wingedsheep.engine.mechanics.cost.SameNameDiscardCost
 import com.wingedsheep.engine.state.components.stack.ChosenTarget
 import com.wingedsheep.engine.handlers.costs.CostAtomAmounts
+import com.wingedsheep.engine.mechanics.cost.CounterRemovalPool
 import com.wingedsheep.engine.mechanics.cost.PlayerCounterPayment
 import com.wingedsheep.engine.core.*
+import com.wingedsheep.engine.mechanics.cost.SharedColorRevealCost
 import com.wingedsheep.engine.handlers.effects.DamageUtils
 import com.wingedsheep.engine.handlers.effects.ReplacementEffectUtils
 import com.wingedsheep.engine.handlers.effects.ZoneTransitionService
@@ -867,7 +869,8 @@ class CostHandler(
             val candidates = findMatchingPermanentsUnified(state, controllerId, atom.filter, sourceId)
                 .let { if (atom.action == PermanentCostAction.SACRIFICE) SacrificeCostLegality.sacrificeableForCost(state, it) else it }
             val eligible = if (atom.excludeSelf) candidates.filter { it != sourceId } else candidates
-            eligible.size >= atom.minCount
+            eligible.size >= atom.minCount &&
+                (atom.minMeasure <= 0 || VariablePermanentsCost.canPay(state, controllerId, atom, sourceId, predicateEvaluator))
         }
         is CostAtom.Discard -> {
             val handZone = ZoneKey(controllerId, Zone.HAND)
@@ -922,7 +925,9 @@ class CostHandler(
             findBounceCandidatesUnified(state, controllerId, atom).size >= atom.count
         is CostAtom.RevealFromHand -> {
             val handZone = ZoneKey(controllerId, Zone.HAND)
-            findMatchingCardsUnified(state, state.getZone(handZone), atom.filter, controllerId).size >= atom.count
+            SharedColorRevealCost.eligible(
+                state, atom, findMatchingCardsUnified(state, state.getZone(handZone), atom.filter, controllerId)
+            ).size >= atom.count
         }
         // CR 118.3 — too few matching cards in hand and the cost can't be paid at all.
         is CostAtom.PutFromHandOnTopOfLibrary -> {
@@ -962,19 +967,9 @@ class CostHandler(
                 if (ct != null) counters.getCount(ct) >= needed
                 else counters.counters.values.sum() >= needed
             } else {
-                val counterType = atom.counterType
-                val projected = state.projectedState
-                // sourceId, so "from among other …" (`notSourceItself()`) leaves the source out.
-                val ctx = PredicateContext(controllerId = controllerId, sourceId = sourceId)
                 val needed = getAtomCount(atom.count)
-                if (needed <= 0) return true
-                val total = projected.getBattlefieldControlledBy(controllerId).sumOf { entityId ->
-                    if (!predicateEvaluator.matches(state, projected, entityId, atom.filter, ctx)) return@sumOf 0
-                    val counters = state.getEntity(entityId)?.get<CountersComponent>() ?: return@sumOf 0
-                    if (counterType != null) counters.getCount(counterType)
-                    else counters.counters.values.sum()
-                }
-                total >= needed
+                needed <= 0 ||
+                    CounterRemovalPool.available(state, controllerId, atom, sourceId, predicateEvaluator) >= needed
             }
         }
     }
@@ -1014,6 +1009,11 @@ class CostHandler(
         is CostAtom.PayLife -> {
             val life = CostAtomAmounts.life(state, atom, controllerId, predicateEvaluator, sourceId)
             if (life >= CostAtomAmounts.UNPRICEABLE) return CostPaymentResult.failure("This life cost can't be paid")
+            // Validated before the mana was produced; Mana Confluence may have spent the life since
+            // (CR 119.4). A cost-scoped ban is the caller's to check, since only it knows the purpose.
+            if (!state.canPayLife(controllerId, life, LifePaymentPurpose.OTHER)) {
+                return CostPaymentResult.failure("Not enough life to pay $life")
+            }
             val (newState, events) = LifePaymentService.pay(zones, state, controllerId, life)
                 ?: return CostPaymentResult.failure("Player has no life total")
             CostPaymentResult.success(newState, manaPool, events = events)
@@ -1163,11 +1163,41 @@ class CostHandler(
             )
             CostPaymentResult.success(result.state, manaPool, result.events)
         }
-        is CostAtom.RevealFromHand ->
-            // No activated-ability cost reveals from hand today; revealing changes no zone, so this
-            // is a no-op success kept for atom exhaustiveness (the PayCost reveal path emits the
-            // CardsRevealedEvent through CostPaymentService).
-            CostPaymentResult.success(state, manaPool)
+        is CostAtom.RevealFromHand -> {
+            val eligible = SharedColorRevealCost.eligible(
+                state, atom,
+                findMatchingCardsUnified(state, state.getZone(ZoneKey(controllerId, Zone.HAND)), atom.filter, controllerId)
+            )
+            // A pre-chosen selection must be exactly `count` distinct eligible hand cards; with no
+            // selection the payment is forced only when exactly `count` candidates qualify
+            // (ActivationChoicePauses asks for the choice otherwise). The cards stay in hand
+            // (CR 701.20b): paying publishes them and changes no zone.
+            val chosen = when {
+                choices.revealChoices.isNotEmpty() -> choices.revealChoices
+                eligible.size == atom.count -> eligible
+                else -> return CostPaymentResult.failure("Must choose ${atom.count} card(s) to reveal")
+            }
+            if (chosen.size != atom.count || chosen.toSet().size != chosen.size || chosen.any { it !in eligible }) {
+                return CostPaymentResult.failure("Invalid choice of cards to reveal")
+            }
+            if (!SharedColorRevealCost.satisfiedBy(state, atom, chosen)) {
+                return CostPaymentResult.failure("The revealed cards must share a color")
+            }
+            val cards = chosen.map { state.getEntity(it)?.get<CardComponent>() }
+            val sourceName = state.getEntity(sourceId)?.get<CardComponent>()?.name
+            CostPaymentResult.success(
+                state, manaPool,
+                listOf(
+                    CardsRevealedEvent(
+                        revealingPlayerId = controllerId,
+                        cardIds = chosen,
+                        cardNames = cards.map { it?.name ?: "Unknown" },
+                        imageUris = cards.map { it?.imageUri },
+                        source = sourceName
+                    )
+                )
+            )
+        }
         is CostAtom.Unattach -> {
             // The shared chokepoint clears both ends of the link and reports the
             // PermanentUnattachedEvent, so a "becomes unattached" trigger sees this payment exactly
@@ -2205,6 +2235,8 @@ data class CostPaymentChoices(
     val discardChoices: List<EntityId> = emptyList(),
     /** Hand cards chosen for a [CostAtom.PutFromHandOnTopOfLibrary] cost, in placement order. */
     val putOnLibraryChoices: List<EntityId> = emptyList(),
+    /** Hand cards chosen for a [CostAtom.RevealFromHand] cost. Mirrors `AdditionalCostPayment.revealedCards`. */
+    val revealChoices: List<EntityId> = emptyList(),
     val exileChoices: List<EntityId> = emptyList(),
     /**
      * Permanents chosen for a [CostAtom.VariablePermanents] variable-count cost, kept apart from

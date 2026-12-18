@@ -3,6 +3,7 @@ package com.wingedsheep.engine.mechanics
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.handlers.actions.ability.CrewRequirement
 import com.wingedsheep.engine.legalactions.utils.CastPermissionUtils
+import com.wingedsheep.engine.mechanics.durations.GrantDurationGate
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.engine.mechanics.mana.IntrinsicManaAbilities
 import com.wingedsheep.engine.registry.CardRegistry
@@ -44,9 +45,10 @@ object ActivatedAbilityPresence {
         val card = container.get<CardComponent>() ?: return 0
         val onBattlefield = entityId in state.getBattlefield()
         val faceDown = container.has<FaceDownComponent>()
-        val removed = onBattlefield && projected.hasLostAllAbilities(entityId)
+        val removedInGraveyard = !onBattlefield && projected.hasLostAbilitiesInGraveyard(entityId)
+        val removed = removedInGraveyard || (onBattlefield && projected.hasLostAllAbilities(entityId))
         // "Except mana abilities" (Blood Sun) strips everything but the mana abilities.
-        val manaRemoved = onBattlefield && projected.hasLostManaAbilities(entityId)
+        val manaRemoved = removedInGraveyard || (onBattlefield && projected.hasLostManaAbilities(entityId))
         fun counted(ability: ActivatedAbility) = !(excludeManaAbilities && ability.isManaAbility)
 
         var total = 0
@@ -91,7 +93,10 @@ object ActivatedAbilityPresence {
         // Crew read off projected keywords covers both printed (gone with lost abilities) and granted.
         if (onBattlefield) total += CrewRequirement.count(state, projected, registry, entityId)
 
-        total += state.grantedActivatedAbilities.count { it.entityId == entityId && counted(it.ability) }
+        total += state.grantedActivatedAbilities.count {
+            it.entityId == entityId && counted(it.ability) && !GrantDurationGate.activatedGrantLost(projected, it) &&
+                !projected.graveyardGrantLost(entityId, it.timestamp)
+        }
         val nested = predicates.duringManaAbilityQuery(entityId)
         val permissions = CastPermissionUtils(registry, nested, nested.conditions)
         total += permissions.getStaticGrantedAbilitiesWithGranter(entityId, state, projected).count { counted(it.ability) }

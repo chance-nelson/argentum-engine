@@ -43,6 +43,8 @@ object FlashbackGrants {
      * on [cardDef] wins; then a per-entity runtime grant (a later grant overrides an earlier one
      * for the same card); then, when [controllerId]/[cardRegistry]/[predicateEvaluator] are given,
      * a battlefield group grant ([GraveyardCardsHaveCastKeyword]) controlled by [controllerId].
+     * [castAs] is the face being offered (a split half, an Adventure, an Omen): a group grant's filter
+     * judges it, and it prices a flashback costing the card's mana cost.
      */
     fun effectiveFlashback(
         state: GameState,
@@ -51,8 +53,12 @@ object FlashbackGrants {
         controllerId: EntityId? = null,
         cardRegistry: CardRegistry? = null,
         predicateEvaluator: PredicateEvaluator? = null,
+        castAs: CardDefinition? = null,
     ): KeywordAbility.Flashback? {
-        cardDef?.keywordAbilities
+        // "Cards in graveyards lose all abilities" (Yixlid Jailer) takes the printed one, and any
+        // grant it postdates; a later grant is kept (CR 613.7).
+        val projected = state.projectedState
+        cardDef?.takeUnless { projected.hasLostAbilitiesInGraveyard(cardId) }?.keywordAbilities
             ?.firstOrNull { it is KeywordAbility.Flashback }
             ?.let { it as KeywordAbility.Flashback }
             ?.let { printed ->
@@ -60,11 +66,15 @@ object FlashbackGrants {
             }
 
         state.grantedKeywordAbilities
-            .lastOrNull { it.entityId == cardId && it.ability is KeywordAbility.Flashback }
-            ?.let { return it.ability as KeywordAbility.Flashback }
+            .lastOrNull {
+                it.entityId == cardId && it.ability is KeywordAbility.Flashback &&
+                    !projected.graveyardGrantLost(cardId, it.timestamp)
+            }
+            ?.abilityFor(state, cardDef, castAs)
+            ?.let { return it as KeywordAbility.Flashback }
 
         if (controllerId != null && cardRegistry != null && predicateEvaluator != null) {
-            groupGrantFlashback(state, cardId, controllerId, cardRegistry, predicateEvaluator)
+            groupGrantFlashback(state, cardId, cardDef, controllerId, cardRegistry, predicateEvaluator, castAs)
                 ?.let { return it }
         }
         return null
@@ -100,14 +110,15 @@ object FlashbackGrants {
     private fun groupGrantFlashback(
         state: GameState,
         cardId: EntityId,
+        cardDef: CardDefinition?,
         controllerId: EntityId,
         cardRegistry: CardRegistry,
         predicateEvaluator: PredicateEvaluator,
+        castAs: CardDefinition?,
     ): KeywordAbility.Flashback? {
-        val cardComponent = state.getEntity(cardId)?.get<CardComponent>() ?: return null
         val (_, grant) = GraveyardCastGrants.castKeyword<GraveyardCastKeyword.Flashback>(
-            state, cardId, controllerId, cardRegistry, predicateEvaluator
+            state, cardId, controllerId, cardRegistry, predicateEvaluator, castAs
         ).firstOrNull() ?: return null
-        return KeywordAbility.Flashback(grant.cost ?: cardComponent.manaCost)
+        return (grant.cost ?: state.grantedManaCost(cardId, cardDef, castAs))?.let { KeywordAbility.Flashback(it) }
     }
 }

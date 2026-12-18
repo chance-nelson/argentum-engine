@@ -7,6 +7,7 @@ import com.wingedsheep.sdk.scripting.predicates.CardPredicate
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.conditions.CollectionContainsMatch
 import com.wingedsheep.sdk.scripting.conditions.Condition
+import com.wingedsheep.sdk.scripting.effects.AfterResolveDestination
 import com.wingedsheep.sdk.scripting.effects.CaptureControllersEffect
 import com.wingedsheep.sdk.scripting.effects.ShufflePileEffect
 import com.wingedsheep.sdk.scripting.effects.CategoryPickPurpose
@@ -28,13 +29,16 @@ import com.wingedsheep.sdk.scripting.effects.Effect
 import com.wingedsheep.sdk.scripting.effects.FilterCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.FlipOntoBattlefieldEffect
 import com.wingedsheep.sdk.scripting.effects.ForEachCapturedControllerEffect
+import com.wingedsheep.sdk.scripting.effects.ForEachEffect
 import com.wingedsheep.sdk.scripting.effects.GatherCardsEffect
+import com.wingedsheep.sdk.scripting.effects.keepNounPhrase
 import com.wingedsheep.sdk.scripting.effects.GatherSubtypesEffect
 import com.wingedsheep.sdk.scripting.effects.GatherUntilMatchEffect
 import com.wingedsheep.sdk.scripting.effects.FaceDownMode
 import com.wingedsheep.sdk.scripting.effects.IterationSpace
 import com.wingedsheep.sdk.scripting.effects.LookAudience
 import com.wingedsheep.sdk.scripting.effects.EnteringAttackDefender
+import com.wingedsheep.sdk.scripting.effects.MayPlayExpiry
 import com.wingedsheep.sdk.scripting.effects.MoveCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.MoveType
 import com.wingedsheep.sdk.scripting.effects.NoteCreatureTypeEffect
@@ -242,15 +246,14 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         return key
     }
 
-    private fun nested(block: PipelineBuilder.() -> Unit): List<Effect> =
-        PipelineBuilder(shared).apply(block).steps.toList()
-
-    /** A nested branch body: a single step stays bare; multiple steps wrap in a [CompositeEffect]. */
-    private fun nestedAsEffect(block: PipelineBuilder.() -> Unit): Effect {
-        val body = nested(block)
-        require(body.isNotEmpty()) { "Pipeline branch block must add at least one step" }
-        return body.singleOrNull() ?: CompositeEffect(body)
+    /** A nested body keeps a single step bare and wraps several steps in a [CompositeEffect]. */
+    private fun asBody(label: String): Effect {
+        require(steps.isNotEmpty()) { "$label must add at least one step" }
+        return steps.singleOrNull() ?: CompositeEffect(steps.toList())
     }
+
+    private fun nestedAsEffect(block: PipelineBuilder.() -> Unit): Effect =
+        PipelineBuilder(shared).apply(block).asBody("Pipeline branch block")
 
     // =========================================================================
     // Gather
@@ -291,6 +294,28 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         return slot
     }
 
+    /** Gather matching cards from a zone. The source player does not determine who chooses. */
+    fun gather(
+        zone: Zone,
+        player: Player = Player.You,
+        filter: GameObjectFilter = GameObjectFilter.Any,
+        name: String? = null
+    ): CollectionSlot = gather(CardSource.FromZone(zone, player, filter), name = name)
+
+    /** Gather the same group a for-each loop would visit, including its scope and exclusions. */
+    fun gather(
+        group: GroupFilter,
+        player: Player = Player.Each,
+        includeAttachments: Boolean = false,
+        excludeChosenTargets: Boolean = false,
+        revealed: Boolean = false,
+        name: String? = null
+    ): CollectionSlot = gather(
+        source = CardSource.BattlefieldMatching(group, player, includeAttachments, excludeChosenTargets),
+        revealed = revealed,
+        name = name
+    )
+
     /** Gather battlefield permanents matching [filter] ([CardSource.BattlefieldMatching] shorthand). */
     fun gather(
         filter: GameObjectFilter,
@@ -323,11 +348,41 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     }
 
     /**
+     * Exile the top [count] cards of [player]'s library and let that player play them until [expiry].
+     * For multiple recipients use `forEachPlayer(players) { impulse(...) }`.
+     */
+    fun impulse(
+        count: Int = 1,
+        expiry: MayPlayExpiry = MayPlayExpiry.EndOfTurn,
+        player: Player = Player.You,
+        name: String? = null,
+    ): CollectionSlot = impulse(DynamicAmount.Fixed(count), expiry, player, name)
+
+    /** Dynamic impulse draw. The returned collection can feed a rider on those same cards. */
+    fun impulse(
+        count: DynamicAmount,
+        expiry: MayPlayExpiry = MayPlayExpiry.EndOfTurn,
+        player: Player = Player.You,
+        name: String? = null,
+    ): CollectionSlot {
+        require(!player.isPlural) {
+            "Impulse draw needs one recipient. Use forEachPlayer(players) { impulse(...) } for separate grants."
+        }
+        val cards = gather(CardSource.TopOfLibrary(count, player), name = name)
+        exile(cards)
+        val recipient = if (player == Player.You) EffectTarget.Controller else EffectTarget.PlayerRef(player)
+        run(Effects.GrantMayPlayFromExile(cards, expiry, recipient = recipient))
+        return cards
+    }
+
+    /**
      * Mill [count] cards from [player]'s library (CR 701.17) and return the milled cards —
      * "mill three cards, then … a creature card milled this way".
      */
-    fun mill(count: DynamicAmount, player: Player = Player.You): CollectionSlot {
-        val milled = gather(CardSource.TopOfLibrary(count, player, isMill = true))
+    fun mill(count: DynamicAmount, player: Player = Player.You): CollectionSlot = mill(count, player, name = null)
+
+    internal fun mill(count: DynamicAmount, player: Player, name: String?): CollectionSlot {
+        val milled = gather(CardSource.TopOfLibrary(count, player, isMill = true), name = name)
         move(milled, CardDestination.ToZone(Zone.GRAVEYARD, player))
         return milled
     }
@@ -374,30 +429,30 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     private fun select(
         mode: SelectionMode,
         from: CollectionSlot,
-        chooser: Chooser,
-        filter: GameObjectFilter,
-        prompt: String?,
-        selectedLabel: String?,
-        remainderLabel: String?,
-        useTargetingUI: Boolean,
-        showAllCards: Boolean,
-        restrictions: List<SelectionRestriction>,
-        alwaysPrompt: Boolean,
-        matchChosenCreatureType: Boolean,
-        name: String?,
-        remainderName: String?,
-        withRemainder: Boolean
-    ): SelectionSlots {
+        chooser: Chooser = Chooser.Controller,
+        filter: GameObjectFilter = GameObjectFilter.Any,
+        prompt: String? = null,
+        selectedLabel: String? = null,
+        remainderLabel: String? = null,
+        useTargetingUI: Boolean = false,
+        showAllCards: Boolean = false,
+        restrictions: List<SelectionRestriction> = emptyList(),
+        alwaysPrompt: Boolean = false,
+        matchChosenCreatureType: Boolean = false,
+        name: String? = null,
+        remainderName: String? = null,
+        withRemainder: Boolean = false
+    ): SelectFromCollectionEffect {
         val index = nextIndex()
-        val selected = CollectionSlot(slotKey("selected", index, name))
-        val remainder = if (withRemainder) CollectionSlot(slotKey("remainder", index, remainderName)) else null
-        steps += SelectFromCollectionEffect(
+        val selected = slotKey("selected", index, name)
+        val remainder = if (withRemainder) slotKey("remainder", index, remainderName) else null
+        return SelectFromCollectionEffect(
             from = from.key,
             selection = mode,
             chooser = chooser,
             filter = filter,
-            storeSelected = selected.key,
-            storeRemainder = remainder?.key,
+            storeSelected = selected,
+            storeRemainder = remainder,
             matchChosenCreatureType = matchChosenCreatureType,
             prompt = prompt,
             selectedLabel = selectedLabel,
@@ -406,9 +461,40 @@ class PipelineBuilder private constructor(private val shared: Shared) {
             showAllCards = showAllCards,
             restrictions = restrictions,
             alwaysPrompt = alwaysPrompt
-        )
-        return SelectionSlots(selected, remainder ?: selected)
+        ).also { steps += it }
     }
+
+    private val SelectFromCollectionEffect.selectedSlot get() = CollectionSlot(storeSelected)
+
+    private fun SelectFromCollectionEffect.splitSlots() =
+        SelectionSlots(selectedSlot, CollectionSlot(checkNotNull(storeRemainder)))
+
+    /** Shared choice for searches and wishes. A mandatory pick still clamps to the available cards. */
+    internal fun chooseCount(
+        from: CollectionSlot,
+        count: DynamicAmount,
+        optional: Boolean,
+        name: String,
+        prompt: String? = null,
+        selectedLabel: String? = null
+    ): CollectionSlot = select(
+        if (optional) SelectionMode.ChooseUpTo(count) else SelectionMode.ChooseExactly(count),
+        from, name = name, prompt = prompt, selectedLabel = selectedLabel
+    ).selectedSlot
+
+    /** A pattern that takes a selection mode as data still gets typed handles for both halves. */
+    internal fun chooseSplit(
+        mode: SelectionMode,
+        from: CollectionSlot,
+        filter: GameObjectFilter,
+        prompt: String,
+        name: String,
+        remainderName: String,
+        showAllCards: Boolean
+    ): SelectionSlots = select(
+        mode, from, filter = filter, prompt = prompt, name = name, remainderName = remainderName,
+        showAllCards = showAllCards, withRemainder = true
+    ).splitSlots()
 
     /** Player chooses exactly [count] cards from [from] ([SelectFromCollectionEffect]). */
     fun chooseExactly(
@@ -428,8 +514,8 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     ): CollectionSlot = select(
         SelectionMode.ChooseExactly(count), from, chooser, filter, prompt, selectedLabel, remainderLabel,
         useTargetingUI, showAllCards, restrictions, alwaysPrompt, matchChosenCreatureType,
-        name, remainderName = null, withRemainder = false
-    ).selected
+        name
+    ).selectedSlot
 
     /** Player chooses exactly [count] cards from [from]. */
     fun chooseExactly(
@@ -467,10 +553,9 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         matchChosenCreatureType: Boolean = false,
         name: String? = null,
         remainderName: String? = null
-    ): SelectionSlots = select(
-        SelectionMode.ChooseExactly(DynamicAmount.Fixed(count)), from, chooser, filter, prompt,
-        selectedLabel, remainderLabel, useTargetingUI, showAllCards, restrictions, alwaysPrompt,
-        matchChosenCreatureType, name, remainderName, withRemainder = true
+    ): SelectionSlots = chooseExactlySplit(
+        DynamicAmount.Fixed(count), from, chooser, filter, prompt, selectedLabel, remainderLabel,
+        useTargetingUI, showAllCards, restrictions, alwaysPrompt, matchChosenCreatureType, name, remainderName
     )
 
     /** Player may choose up to [count] cards from [from]. */
@@ -491,8 +576,8 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     ): CollectionSlot = select(
         SelectionMode.ChooseUpTo(count), from, chooser, filter, prompt, selectedLabel, remainderLabel,
         useTargetingUI, showAllCards, restrictions, alwaysPrompt, matchChosenCreatureType,
-        name, remainderName = null, withRemainder = false
-    ).selected
+        name
+    ).selectedSlot
 
     /** Player may choose up to [count] cards from [from]. */
     fun chooseUpTo(
@@ -530,10 +615,9 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         matchChosenCreatureType: Boolean = false,
         name: String? = null,
         remainderName: String? = null
-    ): SelectionSlots = select(
-        SelectionMode.ChooseUpTo(DynamicAmount.Fixed(count)), from, chooser, filter, prompt,
-        selectedLabel, remainderLabel, useTargetingUI, showAllCards, restrictions, alwaysPrompt,
-        matchChosenCreatureType, name, remainderName, withRemainder = true
+    ): SelectionSlots = chooseUpToSplit(
+        DynamicAmount.Fixed(count), from, chooser, filter, prompt, selectedLabel, remainderLabel,
+        useTargetingUI, showAllCards, restrictions, alwaysPrompt, matchChosenCreatureType, name, remainderName
     )
 
     /** Player may select any number of cards (0..all) from [from] ([SelectionMode.ChooseAnyNumber]). */
@@ -553,8 +637,8 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     ): CollectionSlot = select(
         SelectionMode.ChooseAnyNumber, from, chooser, filter, prompt, selectedLabel, remainderLabel,
         useTargetingUI, showAllCards, restrictions, alwaysPrompt, matchChosenCreatureType,
-        name, remainderName = null, withRemainder = false
-    ).selected
+        name
+    ).selectedSlot
 
     /** Like [chooseAnyNumber], but also keeps the non-selected cards as a remainder slot. */
     fun chooseAnyNumberSplit(
@@ -575,7 +659,7 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         SelectionMode.ChooseAnyNumber, from, chooser, filter, prompt, selectedLabel, remainderLabel,
         useTargetingUI, showAllCards, restrictions, alwaysPrompt, matchChosenCreatureType,
         name, remainderName, withRemainder = true
-    )
+    ).splitSlots()
 
     /** Like [chooseExactly] with a dynamic count, also keeping the non-selected cards as a remainder slot. */
     fun chooseExactlySplit(
@@ -597,7 +681,7 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         SelectionMode.ChooseExactly(count), from, chooser, filter, prompt,
         selectedLabel, remainderLabel, useTargetingUI, showAllCards, restrictions, alwaysPrompt,
         matchChosenCreatureType, name, remainderName, withRemainder = true
-    )
+    ).splitSlots()
 
     /** Like [chooseUpTo] with a dynamic count, also keeping the non-selected cards as a remainder slot. */
     fun chooseUpToSplit(
@@ -619,7 +703,52 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         SelectionMode.ChooseUpTo(count), from, chooser, filter, prompt,
         selectedLabel, remainderLabel, useTargetingUI, showAllCards, restrictions, alwaysPrompt,
         matchChosenCreatureType, name, remainderName, withRemainder = true
-    )
+    ).splitSlots()
+
+    /**
+     * Choose a castable face and cast it without paying its mana cost during resolution.
+     * [caster] makes both the card and face choices. Set [required] for “cast it if able”.
+     * Both steps resolve [caster] independently. For “an opponent”, run [Effects.ChooseOpponent]
+     * first and pass [Chooser.ChosenOpponent]. Use [chooseSpell] directly for a different payment.
+     */
+    fun castOneForFree(
+        from: CollectionSlot,
+        filter: GameObjectFilter = GameObjectFilter.Any,
+        caster: Chooser = Chooser.Controller,
+        required: Boolean = false,
+        showAllCards: Boolean = false,
+        prompt: String? = null,
+        selectedLabel: String? = if (required) null else "Cast for free",
+        remainderLabel: String? = null,
+    ) {
+        require(caster != Chooser.Opponent && caster != Chooser.ControllerOfSelection) {
+            "castOneForFree needs a caster who stays the same across selection and casting. " +
+                "For an opponent, run Effects.ChooseOpponent first and use Chooser.ChosenOpponent."
+        }
+        val spell = chooseSpell(
+            from, chooser = caster, filter = filter, required = required, showAllCards = showAllCards,
+            prompt = prompt, selectedLabel = selectedLabel, remainderLabel = remainderLabel,
+        )
+        run(Effects.CastFromCollectionWithoutPayingCost(spell, caster = caster))
+    }
+
+    /** Offer spells from [from] one at a time for free. Either or both limits may be omitted. */
+    fun castSpellsForFree(
+        from: CollectionSlot,
+        maxCasts: Int? = null,
+        maxTotalManaValue: Int? = null,
+        insteadOfGraveyard: AfterResolveDestination? = null,
+    ) = run(Effects.castSpellsForFree(from.key, maxCasts, maxTotalManaValue, insteadOfGraveyard))
+
+    /** Like [castSpellsForFree], returning just the spells cast this way, in cast order. */
+    fun castSpellsForFreeTracked(
+        from: CollectionSlot,
+        maxCasts: Int? = null,
+        maxTotalManaValue: Int? = null,
+        insteadOfGraveyard: AfterResolveDestination? = null,
+    ): CollectionSlot = runStoringCollection { key ->
+        Effects.castSpellsForFree(from.key, maxCasts, maxTotalManaValue, insteadOfGraveyard, storeCastTo = key)
+    }
 
     /**
      * Player may choose up to one *spell* from [from] ([SelectionMode.ChooseSpell]) — [filter] is
@@ -640,9 +769,28 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         required: Boolean = false
     ): CollectionSlot = select(
         SelectionMode.ChooseSpell(required), from, chooser, filter, prompt, selectedLabel, remainderLabel,
-        useTargetingUI, showAllCards, restrictions = emptyList(), alwaysPrompt = alwaysPrompt,
-        matchChosenCreatureType = false, name = name, remainderName = null, withRemainder = false
-    ).selected
+        useTargetingUI, showAllCards, alwaysPrompt = alwaysPrompt, name = name
+    ).selectedSlot
+
+    /** Like [chooseSpell], retaining all unchosen cards, including those without a castable face. */
+    fun chooseSpellSplit(
+        from: CollectionSlot,
+        chooser: Chooser = Chooser.Controller,
+        filter: GameObjectFilter = GameObjectFilter.Any,
+        prompt: String? = null,
+        selectedLabel: String? = null,
+        remainderLabel: String? = null,
+        useTargetingUI: Boolean = false,
+        showAllCards: Boolean = false,
+        alwaysPrompt: Boolean = false,
+        name: String? = null,
+        remainderName: String? = null,
+        required: Boolean = false
+    ): SelectionSlots = select(
+        SelectionMode.ChooseSpell(required), from, chooser, filter, prompt, selectedLabel, remainderLabel,
+        useTargetingUI, showAllCards, alwaysPrompt = alwaysPrompt, name = name,
+        remainderName = remainderName, withRemainder = true
+    ).splitSlots()
 
     /** Engine picks [count] cards at random — no player choice ([SelectionMode.Random]). */
     fun chooseRandom(
@@ -651,23 +799,28 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         filter: GameObjectFilter = GameObjectFilter.Any,
         name: String? = null
     ): CollectionSlot = select(
-        SelectionMode.Random(count), from, Chooser.Controller, filter, prompt = null,
-        selectedLabel = null, remainderLabel = null, useTargetingUI = false, showAllCards = false,
-        restrictions = emptyList(), alwaysPrompt = false, matchChosenCreatureType = false,
-        name = name, remainderName = null, withRemainder = false
-    ).selected
+        SelectionMode.Random(count), from, filter = filter, name = name
+    ).selectedSlot
 
     /** Like [chooseRandom], also keeping the cards not picked as a remainder slot. */
     fun chooseRandomSplit(
+        count: DynamicAmount,
+        from: CollectionSlot,
+        filter: GameObjectFilter = GameObjectFilter.Any,
+        name: String? = null,
+        remainderName: String? = null
+    ): SelectionSlots = select(
+        SelectionMode.Random(count), from, filter = filter, name = name,
+        remainderName = remainderName, withRemainder = true
+    ).splitSlots()
+
+    fun chooseRandomSplit(
         count: Int,
         from: CollectionSlot,
-        filter: GameObjectFilter = GameObjectFilter.Any
-    ): SelectionSlots = select(
-        SelectionMode.Random(DynamicAmount.Fixed(count)), from, Chooser.Controller, filter, prompt = null,
-        selectedLabel = null, remainderLabel = null, useTargetingUI = false, showAllCards = false,
-        restrictions = emptyList(), alwaysPrompt = false, matchChosenCreatureType = false,
-        name = null, remainderName = null, withRemainder = true
-    )
+        filter: GameObjectFilter = GameObjectFilter.Any,
+        name: String? = null,
+        remainderName: String? = null
+    ): SelectionSlots = chooseRandomSplit(DynamicAmount.Fixed(count), from, filter, name, remainderName)
 
     /** Engine picks [count] cards at random — no player choice. */
     fun chooseRandom(
@@ -684,11 +837,9 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         matchChosenCreatureType: Boolean = false,
         name: String? = null
     ): CollectionSlot = select(
-        SelectionMode.All, from, Chooser.Controller, filter, prompt = null,
-        selectedLabel = null, remainderLabel = null, useTargetingUI = false, showAllCards = false,
-        restrictions = emptyList(), alwaysPrompt = false, matchChosenCreatureType = matchChosenCreatureType,
-        name = name, remainderName = null, withRemainder = false
-    ).selected
+        SelectionMode.All, from, filter = filter, matchChosenCreatureType = matchChosenCreatureType,
+        name = name
+    ).selectedSlot
 
     /** Like [selectAll], also keeping the cards that did not match as a remainder slot. */
     fun selectAllSplit(
@@ -698,11 +849,9 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         name: String? = null,
         remainderName: String? = null
     ): SelectionSlots = select(
-        SelectionMode.All, from, Chooser.Controller, filter, prompt = null,
-        selectedLabel = null, remainderLabel = null, useTargetingUI = false, showAllCards = false,
-        restrictions = emptyList(), alwaysPrompt = false, matchChosenCreatureType = matchChosenCreatureType,
+        SelectionMode.All, from, filter = filter, matchChosenCreatureType = matchChosenCreatureType,
         name = name, remainderName = remainderName, withRemainder = true
-    )
+    ).splitSlots()
 
     /**
      * Each controller of a permanent in [from] picks one of their own for every filter in
@@ -737,52 +886,49 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     // Filter / partition (no player choice)
     // =========================================================================
 
-    /** Keep only the cards in [from] matching [filter] ([FilterCollectionEffect]). */
-    fun filter(from: CollectionSlot, filter: GameObjectFilter, name: String? = null): CollectionSlot {
-        val slot = CollectionSlot(slotKey("matching", nextIndex(), name))
-        steps += FilterCollectionEffect(from = from.key, filter = filter, storeMatching = slot.key)
-        return slot
+    private fun filterStep(
+        from: CollectionSlot,
+        matching: GameObjectFilter,
+        relative: CollectionFilter?,
+        name: String?,
+        split: Boolean = false,
+        restName: String? = null,
+    ): FilterCollectionEffect {
+        val index = nextIndex()
+        return FilterCollectionEffect(
+            from = from.key,
+            filter = matching,
+            collectionFilter = relative,
+            storeMatching = slotKey("matching", index, name),
+            storeNonMatching = if (split) slotKey("rest", index, restName) else null,
+        ).also { steps += it }
     }
 
-    /**
-     * Keep only the cards in [from] passing the collection-relative [filter] ([FilterCollectionEffect]) —
-     * "the creature with the greatest power among them". A [GameObjectFilter] in [matching] narrows
-     * the candidates first.
-     */
+    private val FilterCollectionEffect.matchingSlot get() = CollectionSlot(storeMatching)
+
+    private fun FilterCollectionEffect.splitSlots() =
+        FilterSlots(matchingSlot, CollectionSlot(checkNotNull(storeNonMatching)))
+
+    /** Keep only the cards in [from] matching [filter]. */
+    fun filter(from: CollectionSlot, filter: GameObjectFilter, name: String? = null): CollectionSlot =
+        filterStep(from, filter, null, name).matchingSlot
+
+    /** Apply [filter] among the cards passing [matching], e.g. the greatest power among creatures. */
     fun filter(
         from: CollectionSlot,
         filter: CollectionFilter,
         matching: GameObjectFilter = GameObjectFilter.Any,
         name: String? = null
-    ): CollectionSlot {
-        val slot = CollectionSlot(slotKey("matching", nextIndex(), name))
-        steps += FilterCollectionEffect(
-            from = from.key,
-            filter = matching,
-            collectionFilter = filter,
-            storeMatching = slot.key
-        )
-        return slot
-    }
+    ): CollectionSlot = filterStep(from, matching, filter, name).matchingSlot
 
-    /** Partition [from] by a collection-relative [filter] into passing and failing slots. */
+    /** Partition [from] by [filter]. Cards outside [matching] also go into the rest. */
     fun filterSplit(
         from: CollectionSlot,
         filter: CollectionFilter,
         name: String? = null,
-        restName: String? = null
-    ): FilterSlots {
-        val index = nextIndex()
-        val matching = CollectionSlot(slotKey("matching", index, name))
-        val rest = CollectionSlot(slotKey("rest", index, restName))
-        steps += FilterCollectionEffect(
-            from = from.key,
-            collectionFilter = filter,
-            storeMatching = matching.key,
-            storeNonMatching = rest.key
-        )
-        return FilterSlots(matching, rest)
-    }
+        restName: String? = null,
+        matching: GameObjectFilter = GameObjectFilter.Any,
+    ): FilterSlots = filterStep(from, matching, filter, name, split = true, restName = restName).splitSlots()
 
     /** Partition [from] by a [GameObjectFilter] into matching and non-matching slots. */
     fun filterSplit(
@@ -790,18 +936,7 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         filter: GameObjectFilter,
         name: String? = null,
         restName: String? = null
-    ): FilterSlots {
-        val index = nextIndex()
-        val matching = CollectionSlot(slotKey("matching", index, name))
-        val rest = CollectionSlot(slotKey("rest", index, restName))
-        steps += FilterCollectionEffect(
-            from = from.key,
-            filter = filter,
-            storeMatching = matching.key,
-            storeNonMatching = rest.key
-        )
-        return FilterSlots(matching, rest)
-    }
+    ): FilterSlots = filterStep(from, filter, null, name, split = true, restName = restName).splitSlots()
 
     /**
      * Set difference: the members of [from] that are **not** in [minus]
@@ -850,11 +985,18 @@ class PipelineBuilder private constructor(private val shared: Shared) {
      * Record [player] (default: the player this step resolves for — the iterated player inside
      * [forEachPlayerCollecting]) in a collection ([StorePlayerEffect]); read it back with
      * [CollectionSlot.asPlayers]. With [onlyIf], the player is recorded only when the condition
-     * holds at that moment — "each player who can't …" snapshotted before anyone acts.
+     * holds at that moment — "each player who can't …" snapshotted before anyone acts. With
+     * [times], the player is recorded that many times — a tally read back per player with
+     * [DynamicAmounts.tallyIn] ("for each 1 life they paid this way").
      */
-    fun storePlayer(player: Player = Player.You, onlyIf: Condition? = null, name: String? = null): CollectionSlot {
+    fun storePlayer(
+        player: Player = Player.You,
+        onlyIf: Condition? = null,
+        name: String? = null,
+        times: DynamicAmount? = null
+    ): CollectionSlot {
         val slot = CollectionSlot(slotKey("players", nextIndex(), name))
-        val store = StorePlayerEffect(storeAs = slot.key, player = player)
+        val store = StorePlayerEffect(storeAs = slot.key, player = player, times = times)
         steps += if (onlyIf == null) store else Effects.If(onlyIf, store)
         return slot
     }
@@ -1059,6 +1201,8 @@ class PipelineBuilder private constructor(private val shared: Shared) {
      * @param lookableInExile the controller may keep looking at face-down exiled cards.
      * @param attachTo the permanent an Aura/Equipment entering the battlefield attaches to.
      * @param auraHostFilter narrows the host each entering Aura's controller chooses.
+     * @param storeMovedAs write the actual moves into an existing slot, replacing its contents.
+     *   Prefer [moveTracked] for a fresh result that leaves the input intact.
      * @param attackDefender what each card put onto the battlefield tapped and attacking attacks.
      */
     fun move(
@@ -1080,11 +1224,13 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         attachTo: EffectTarget? = null,
         auraHostFilter: GameObjectFilter? = null,
         attackDefender: EnteringAttackDefender = EnteringAttackDefender.JOIN_SOURCE,
-        entersWith: EntersWithCharacteristics? = null
+        entersWith: EntersWithCharacteristics? = null,
+        storeMovedAs: CollectionSlot? = null
     ) {
         nextIndex()
         steps += MoveCollectionEffect(
             from = from.key,
+            storeMovedAs = storeMovedAs?.key,
             destination = destination,
             order = order,
             revealed = revealed,
@@ -1130,29 +1276,19 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         attachTo: EffectTarget? = null,
         auraHostFilter: GameObjectFilter? = null,
         entersWith: EntersWithCharacteristics? = null,
-        name: String? = null
+        name: String? = null,
+        attackDefender: EnteringAttackDefender = EnteringAttackDefender.JOIN_SOURCE
     ): CollectionSlot {
-        val slot = CollectionSlot(slotKey("moved", nextIndex(), name))
-        steps += MoveCollectionEffect(
-            from = from.key,
-            destination = destination,
-            order = order,
-            revealed = revealed,
-            revealToSelf = revealToSelf,
-            moveType = moveType,
-            linkToSource = linkToSource,
-            unlinkFromSource = unlinkFromSource,
-            faceDown = faceDown,
-            lookableInExile = lookableInExile,
-            noRegenerate = noRegenerate,
-            storeMovedAs = slot.key,
-            underOwnersControl = underOwnersControl,
-            addCounterType = addCounterType,
-            markEnteredViaSourceAbility = markEnteredViaSourceAbility,
-            filter = filter,
-            attachTo = attachTo,
-            auraHostFilter = auraHostFilter,
-            entersWith = entersWith
+        // Reserve this step's output. The move itself advances the index once.
+        val slot = CollectionSlot(slotKey("moved", shared.stepIndex, name))
+        move(
+            from, destination, order = order, revealed = revealed, revealToSelf = revealToSelf,
+            moveType = moveType, linkToSource = linkToSource, unlinkFromSource = unlinkFromSource,
+            faceDown = faceDown, lookableInExile = lookableInExile, noRegenerate = noRegenerate,
+            underOwnersControl = underOwnersControl, addCounterType = addCounterType,
+            markEnteredViaSourceAbility = markEnteredViaSourceAbility, filter = filter,
+            attachTo = attachTo, auraHostFilter = auraHostFilter, attackDefender = attackDefender,
+            entersWith = entersWith, storeMovedAs = slot
         )
         return slot
     }
@@ -1287,6 +1423,55 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     }
 
     /**
+     * Run [block] once per player matching [players], the iterated player being `Player.You` inside
+     * ([com.wingedsheep.sdk.scripting.effects.IterationSpace.Players]). Unlike a bare
+     * `Effects.ForEachPlayer`, every collection this pipeline made **before** the loop stays readable
+     * in each iteration (`readsCollections`), as it stood at loop start; whatever the body itself
+     * gathers is still per-player. "Each player creates a 1/1 black Rat … for each 1 life they paid
+     * this way" (Plague of Vermin) reads the tally kept before the loop:
+     * `forEachPlayer(EachStartingWithYou) { run(CreateToken(count = DynamicAmounts.tallyIn(lifePaid), …)) }`.
+     */
+    fun forEachPlayer(players: Player, block: PipelineBuilder.() -> Unit) {
+        val before = shared.usedKeys.toList()
+        nextIndex()
+        val inner = PipelineBuilder(shared)
+        inner.block()
+        val body = inner.asBody("forEachPlayer { }")
+        steps += ForEachEffect(
+            space = IterationSpace.Players(players, readsCollections = before),
+            body = body
+        )
+    }
+
+    /**
+     * Collect one result per iteration into a single slot. Inside [block], `Player.You` is the
+     * current player. Each iteration starts with fresh collections. Gather what you need inside
+     * the block. Use [forEachPlayerCollecting] when several results must stay separate.
+     *
+     *     val discards = collectFrom(Player.ActivePlayerFirst) {
+     *         chooseExactly(1, gather(Zone.HAND), prompt = "Choose a card to discard")
+     *     }
+     *     discard(discards)
+     */
+    fun collectFrom(players: Player, block: PipelineBuilder.() -> CollectionSlot): CollectionSlot =
+        forEachPlayerCollecting(players) { listOf(block()) }.single()
+
+    /** Standalone patterns can retain a published name for the combined result. */
+    internal fun collectFrom(
+        players: Player,
+        name: String?,
+        block: PipelineBuilder.() -> CollectionSlot
+    ): CollectionSlot = collectPlayers(players, name) { listOf(block()) }.single()
+
+    /** As for players, with each matching permanent bound to [EffectTarget.IterationEntity]. */
+    fun collectFrom(group: GroupFilter, block: PipelineBuilder.() -> CollectionSlot): CollectionSlot =
+        forEachInGroupCollecting(group) { listOf(block()) }.single()
+
+    /** Snapshot players satisfying [condition] in a fresh collection scope with `Player.You` bound to each. */
+    fun filter(players: Player, condition: Condition): CollectionSlot =
+        collectFrom(players) { storePlayer(onlyIf = condition) }
+
+    /**
      * Run [block] once per player matching [players] (the iterated player is `Player.You` inside,
      * with a fresh collection scope per iteration) and return, for each collection handle [block]
      * returns, the union of that collection across every iteration
@@ -1296,19 +1481,66 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     fun forEachPlayerCollecting(
         players: Player,
         block: PipelineBuilder.() -> List<CollectionSlot>
-    ): List<CollectionSlot> {
-        nextIndex()
-        val inner = PipelineBuilder(shared)
-        val collected = inner.block()
-        require(inner.steps.isNotEmpty()) { "forEachPlayerCollecting { } must add at least one step" }
-        val aggregates = collected.map { CollectionSlot(slotKey("collected", nextIndex(), null)) }
-        steps += com.wingedsheep.sdk.scripting.effects.ForEachPlayerCollectingEffect(
-            players = players,
-            effects = inner.steps.toList(),
-            collectCollections = collected.zip(aggregates).associate { (each, all) -> each.key to all.key }
-        )
-        return aggregates
+    ): List<CollectionSlot> = collectPlayers(players, null, block)
+
+    private fun collectPlayers(
+        players: Player,
+        outputName: String?,
+        block: PipelineBuilder.() -> List<CollectionSlot>
+    ): List<CollectionSlot> = collecting("forEachPlayerCollecting", block, outputName) { body, outputs, _ ->
+        ForEachEffect(IterationSpace.Players(players), body, outputs)
     }
+
+    /**
+     * Each player in [players] privately chooses [count] cards from their own hand, then
+     * all choices are discarded together. Use the returned slot for "discarded this way".
+     */
+    fun discardTogether(players: Player, count: Int = 1): CollectionSlot =
+        discardTogether(players, DynamicAmount.Fixed(count))
+
+    /** Evaluate [count] for each player before moving any cards. */
+    fun discardTogether(players: Player, count: DynamicAmount): CollectionSlot =
+        discardTogether(if (players == Player.Each) Player.ActivePlayerFirst else players, null) {
+            val prompt = if (count is DynamicAmount.Fixed) HandPatterns.choosePrompt(count.amount, "discard")
+                else "Choose cards to discard"
+            chooseExactly(count, gather(Zone.HAND), prompt = prompt)
+        }
+
+    /** Standalone patterns can preserve published slot names or choose any number. */
+    internal fun discardTogether(
+        players: Player,
+        name: String?,
+        choose: PipelineBuilder.() -> CollectionSlot
+    ): CollectionSlot {
+        val cards = collectFrom(players, name, choose)
+        discard(cards)
+        return cards
+    }
+
+    /**
+     * Each player keeps [count] matching permanents they control, or all if they have fewer.
+     * Everyone chooses in turn order before a single sacrifice of the combined remainder.
+     * A dynamic count is evaluated for the choosing player against the still-intact battlefield.
+     */
+    fun eachPlayerKeepsAndSacrificesRest(count: DynamicAmount, filter: GameObjectFilter = GameObjectFilter.Permanent) {
+        val (_, unkept) = forEachPlayerCollecting(Player.ActivePlayerFirst) {
+            val pool = gather(CardSource.ControlledPermanents(Player.You, filter))
+            val (kept, rest) = chooseExactlySplit(
+                count, from = pool,
+                selectedLabel = "Keep",
+                remainderLabel = "Sacrifice",
+                prompt = "Choose ${filter.keepNounPhrase(count, "you control")} to keep. Sacrifice the rest.",
+                useTargetingUI = true
+            )
+            // Collect the public picks so later players can see them while choosing.
+            listOf(kept, rest)
+        }
+        sacrifice(unkept)
+    }
+
+    /** Fixed-count version of [eachPlayerKeepsAndSacrificesRest]. */
+    fun eachPlayerKeepsAndSacrificesRest(count: Int, filter: GameObjectFilter = GameObjectFilter.Permanent) =
+        eachPlayerKeepsAndSacrificesRest(DynamicAmount.Fixed(count), filter)
 
     /**
      * Run [block] once per battlefield entity matching [filter] (snapshotted first; the visited
@@ -1322,18 +1554,8 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     fun forEachInGroupCollecting(
         filter: GroupFilter,
         block: PipelineBuilder.() -> List<CollectionSlot>
-    ): List<CollectionSlot> {
-        nextIndex()
-        val inner = PipelineBuilder(shared)
-        val collected = inner.block()
-        require(inner.steps.isNotEmpty()) { "forEachInGroupCollecting { } must add at least one step" }
-        val aggregates = collected.map { CollectionSlot(slotKey("collected", nextIndex(), null)) }
-        steps += com.wingedsheep.sdk.scripting.effects.ForEachInGroupCollectingEffect(
-            filter = filter,
-            effects = inner.steps.toList(),
-            collectCollections = collected.zip(aggregates).associate { (each, all) -> each.key to all.key }
-        )
-        return aggregates
+    ): List<CollectionSlot> = collecting("forEachInGroupCollecting", block) { body, outputs, _ ->
+        ForEachEffect(IterationSpace.Group(filter), body, outputs)
     }
 
     /**
@@ -1350,16 +1572,37 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     fun forEachInGroupAccumulating(
         filter: GroupFilter,
         block: PipelineBuilder.(soFar: CollectionSlot) -> CollectionSlot
+    ): CollectionSlot = forEachAccumulating(IterationSpace.Group(filter), "forEachInGroupAccumulating", block)
+
+    /**
+     * [forEachInGroupAccumulating] over the members of a pipeline [collection] (snapshotted when the
+     * loop starts) instead of a battlefield group — for "choose N permanents you control. For each
+     * of those permanents, you may search your library for a card with the same name as that
+     * permanent" (Clarion Ultimatum): `chooseExactly(5, …)` first, then this loop with the same
+     * `exclude(same, soFar)` body, so two chosen same-named permanents find two different cards.
+     * Lowers to [com.wingedsheep.sdk.scripting.effects.ForEachEffect] over
+     * [IterationSpace.Collection] with the same `collectCollections` reducer.
+     */
+    fun forEachInCollectionAccumulating(
+        collection: CollectionSlot,
+        block: PipelineBuilder.(soFar: CollectionSlot) -> CollectionSlot
+    ): CollectionSlot =
+        forEachAccumulating(IterationSpace.Collection(collection.key), "forEachInCollectionAccumulating", block)
+
+    private fun forEachAccumulating(
+        space: IterationSpace,
+        verb: String,
+        block: PipelineBuilder.(soFar: CollectionSlot) -> CollectionSlot
     ): CollectionSlot {
         nextIndex()
         val aggregate = CollectionSlot(slotKey("collected", nextIndex(), null))
         val inner = PipelineBuilder(shared)
         val each = inner.block(aggregate)
-        require(inner.steps.isNotEmpty()) { "forEachInGroupAccumulating { } must add at least one step" }
-        require(each.key != aggregate.key) { "forEachInGroupAccumulating { } must return this iteration's slot, not soFar" }
-        steps += com.wingedsheep.sdk.scripting.effects.ForEachInGroupCollectingEffect(
-            filter = filter,
-            effects = inner.steps.toList(),
+        val body = inner.asBody("$verb { }")
+        require(each.key != aggregate.key) { "$verb { } must return this iteration's slot, not soFar" }
+        steps += ForEachEffect(
+            space = space,
+            body = body,
             collectCollections = mapOf(each.key to aggregate.key)
         )
         return aggregate
@@ -1377,18 +1620,61 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     fun repeatCollecting(
         repeatCondition: RepeatCondition,
         block: PipelineBuilder.() -> List<CollectionSlot>
+    ): List<CollectionSlot> = repeatCollecting(repeatWhile = { repeatCondition }, block = block)
+
+    /**
+     * [repeatCollecting] whose repeat condition is built from the collections [block] returns, so it
+     * can test what the pass just produced — the condition reads each handle as *that pass's* value,
+     * the returned aggregates hold every pass. "Starting with you, each player may pay any amount of
+     * life. Repeat this process until no one pays life" (Plague of Vermin) repeats while the pass's
+     * payers are non-empty: `repeatCollecting(repeatWhile = { (paid) -> WhileCondition(
+     * CollectionContainsMatch(paid)) }) { listOf(collectFrom(…) { … }) }`.
+     */
+    fun repeatCollecting(
+        repeatWhile: (List<CollectionSlot>) -> RepeatCondition,
+        block: PipelineBuilder.() -> List<CollectionSlot>
+    ): List<CollectionSlot> = collecting("repeatCollecting", block) { body, outputs, pass ->
+        RepeatWhileEffect(body, repeatWhile(pass), outputs)
+    }
+
+    /**
+     * [repeatCollecting] for one collection whose **running union is visible to the body**: [block]
+     * receives `soFar`, everything earlier passes recorded (empty in the first pass), and returns
+     * this pass's handle together with the condition for another pass. The do-while twin of
+     * [forEachInGroupAccumulating]. "Target opponent chooses a card in your graveyard. You may pay
+     * {B}. If you do, repeat this process except that opponent can't choose a card already chosen"
+     * (Shrouded Lore): `chooseExactly(1, exclude(graveyard, soFar), …)`, then
+     * `filter(chosen, CollectionFilter.LastAdded)` on the returned union for "the last chosen card".
+     * The condition reads this pass's slots only, never `soFar`.
+     */
+    fun repeatAccumulating(
+        block: PipelineBuilder.(soFar: CollectionSlot) -> Pair<CollectionSlot, RepeatCondition>
+    ): CollectionSlot {
+        nextIndex()
+        val aggregate = CollectionSlot(slotKey("collected", nextIndex(), null))
+        val inner = PipelineBuilder(shared)
+        val (pass, repeatCondition) = inner.block(aggregate)
+        val body = inner.asBody("repeatAccumulating { }")
+        require(pass.key != aggregate.key) { "repeatAccumulating { } must return this pass's slot, not soFar" }
+        steps += RepeatWhileEffect(body, repeatCondition, mapOf(pass.key to aggregate.key))
+        return aggregate
+    }
+
+    /** Allocate outputs in return order, after the body, so nested loops keep stable slot names. */
+    private fun collecting(
+        verb: String,
+        block: PipelineBuilder.() -> List<CollectionSlot>,
+        outputName: String? = null,
+        loop: (Effect, Map<String, String>, List<CollectionSlot>) -> Effect
     ): List<CollectionSlot> {
         nextIndex()
         val inner = PipelineBuilder(shared)
-        val collected = inner.block()
-        require(inner.steps.isNotEmpty()) { "repeatCollecting { } must add at least one step" }
-        val aggregates = collected.map { CollectionSlot(slotKey("collected", nextIndex(), null)) }
-        steps += RepeatWhileEffect(
-            body = inner.steps.singleOrNull() ?: CompositeEffect(inner.steps.toList()),
-            repeatCondition = repeatCondition,
-            collectCollections = collected.zip(aggregates).associate { (each, all) -> each.key to all.key }
-        )
-        return aggregates
+        val local = inner.block()
+        val body = inner.asBody("$verb { }")
+        require(local.distinct().size == local.size) { "$verb { } must return distinct collection slots" }
+        val outputs = local.associate { it.key to slotKey("collected", nextIndex(), outputName) }
+        steps += loop(body, outputs, local)
+        return outputs.values.map(::CollectionSlot)
     }
 
     /**
@@ -1403,9 +1689,9 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         nextIndex()
         val inner = PipelineBuilder(shared)
         val repeatCondition = inner.block()
-        require(inner.steps.isNotEmpty()) { "repeatProcess { } must add at least one step" }
+        val body = inner.asBody("repeatProcess { }")
         steps += RepeatWhileEffect(
-            body = inner.steps.singleOrNull() ?: CompositeEffect(inner.steps.toList()),
+            body = body,
             repeatCondition = repeatCondition,
         )
     }
@@ -1426,8 +1712,12 @@ class PipelineBuilder private constructor(private val shared: Shared) {
      * storeAs = it)` — and return a typed handle to what it wrote. The key is generated, so the
      * producer and every reader stay linked by the handle rather than by a spelled-out string.
      */
-    fun runStoringCollection(effect: (key: String) -> Effect): CollectionSlot {
-        val slot = CollectionSlot(slotKey("stored", nextIndex(), null))
+    fun runStoringCollection(effect: (key: String) -> Effect): CollectionSlot =
+        runStoringCollection(null, effect)
+
+    /** Standalone patterns can keep the published name of a collection written by another effect. */
+    internal fun runStoringCollection(name: String?, effect: (key: String) -> Effect): CollectionSlot {
+        val slot = CollectionSlot(slotKey("stored", nextIndex(), name))
         steps += effect(slot.key)
         return slot
     }
@@ -1507,18 +1797,33 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         /** Key namespaces of the pipelines currently being built on this thread, innermost last. */
         private val building: ThreadLocal<ArrayDeque<Shared>> = ThreadLocal.withInitial { ArrayDeque() }
 
+        /**
+         * A reusable SDK pattern has fixed slot names consumed by existing effects and events.
+         * Expanding it must not consume indices or reserve names in the caller's pipeline.
+         * Only the builder namespace is local. The engine still sees the same named collections.
+         */
+        internal fun namedPattern(
+            descriptionOverride: String? = null,
+            block: PipelineBuilder.() -> Unit
+        ): CompositeEffect = build(Shared(), false, descriptionOverride, emptyList(), block)
+
+        // Ordinary nested pipelines share their caller's counter so generated names never collide.
         internal fun build(
             stopOnError: Boolean,
             descriptionOverride: String?,
             descriptionAmounts: List<DynamicAmount>,
             block: PipelineBuilder.() -> Unit
-        ): Effect {
-            // A pipeline built while another is being built (an `Effects.Pipeline { }` inside a
-            // `run(Effects.May(…))` of an outer one) executes in the same EffectContext, so it must
-            // draw its keys from the same namespace — otherwise both would generate `gathered0`
-            // and the inner one would silently overwrite a collection the outer one still reads.
-            val enclosing = building.get().lastOrNull()
-            val shared = enclosing ?: Shared()
+        ): CompositeEffect = build(
+            building.get().lastOrNull() ?: Shared(), stopOnError, descriptionOverride, descriptionAmounts, block
+        )
+
+        private fun build(
+            shared: Shared,
+            stopOnError: Boolean,
+            descriptionOverride: String?,
+            descriptionAmounts: List<DynamicAmount>,
+            block: PipelineBuilder.() -> Unit
+        ): CompositeEffect {
             building.get().addLast(shared)
             val builder = try {
                 PipelineBuilder(shared).apply(block)

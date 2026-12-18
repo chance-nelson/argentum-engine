@@ -45,14 +45,14 @@
 - [ ] Command Tower
 - [ ] Commander's Sphere
 - [ ] Contagion Clasp
-- [ ] Cream of the Crop
+- [x] Cream of the Crop
 - [ ] Cultivate
 - [ ] Descendants' Fury
 - [ ] Devoted Druid
 - [ ] Distant Melody
 - [ ] Dragonskull Summit
 - [ ] Dread Tiller
-- [ ] Dusk Urchins
+- [x] Dusk Urchins
 - [ ] Elemental Spectacle
 - [ ] Endurance
 - [ ] Eventide's Shadow
@@ -88,7 +88,7 @@
 - [ ] Ignoble Hierarch
 - [ ] Impulsivity
 - [ ] Incandescent Soulstoke
-- [ ] Incremental Blight
+- [x] Incremental Blight
 - [ ] Infernal Grasp
 - [ ] Ingot Chewer
 - [ ] Jegantha, the Wellspring
@@ -96,7 +96,7 @@
 - [ ] Jungle Shrine
 - [ ] Kindred Summons
 - [ ] Kodama's Reach
-- [ ] Kulrath Knight
+- [x] Kulrath Knight
 - [ ] Lamentation
 - [ ] Liliana, Death Wielder
 - [ ] Maelstrom Wanderer
@@ -119,7 +119,7 @@
 - [ ] Persist
 - [ ] Primal Beyond
 - [ ] Puca's Covenant
-- [ ] Puppeteer Clique
+- [x] Puppeteer Clique
 - [ ] Putrefy
 - [ ] Raging Ravine
 - [ ] Rain-Slicked Copse

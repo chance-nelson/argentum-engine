@@ -10,6 +10,7 @@ import com.wingedsheep.sdk.scripting.text.TextReplaceable
 import com.wingedsheep.sdk.scripting.text.TextReplacer
 import com.wingedsheep.sdk.scripting.util.quantify
 import com.wingedsheep.sdk.scripting.references.Player
+import com.wingedsheep.sdk.scripting.values.Aggregation
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -76,7 +77,7 @@ sealed interface CostAtom : TextReplaceable<CostAtom> {
      * legal-action enumerator and the activation validator see the same number. The whitelist in
      * `init` admits only amounts that price from game state alone (no X, no targets): a
      * nonnegative [DynamicAmount.Fixed], or a [DynamicAmount.CommanderColorIdentityCount] or a
-     * [DynamicAmount.Count] for `Player.You` (a cost is priced for its payer alone) — Hand of
+     * `DynamicAmounts.count` for `Player.You` (a cost is priced for its payer alone) — Hand of
      * Vecna's "Equip—Pay 1 life for each card in your hand" is
      * `PayLife(DynamicAmounts.cardsInYourHand())`.
      */
@@ -88,7 +89,7 @@ sealed interface CostAtom : TextReplaceable<CostAtom> {
         init {
             require(amount is DynamicAmount.Fixed && amount.amount >= 0 ||
                 amount is DynamicAmount.CommanderColorIdentityCount && amount.player == Player.You ||
-                amount is DynamicAmount.Count && amount.player == Player.You) {
+                amount is DynamicAmount.Aggregate && amount.aggregation == Aggregation.COUNT && amount.player == Player.You) {
                 "Life costs require a nonnegative fixed amount, your commanders' color-identity count, " +
                     "or a count of your own objects"
             }
@@ -100,7 +101,7 @@ sealed interface CostAtom : TextReplaceable<CostAtom> {
         override val description: String get() = when (amount) {
             is DynamicAmount.Fixed -> "pay ${amount.amount} life"
             // "the number of cards in your hand" -> "pay 1 life for each card in your hand"
-            is DynamicAmount.Count -> "pay 1 life for each " + amount.description.removePrefix("the number of ")
+            is DynamicAmount.Aggregate -> "pay 1 life for each " + amount.description.removePrefix("the number of ")
                 .replaceFirst(DynamicAmount.pluralize(amount.filter.description), amount.filter.description.ifEmpty { "card" })
             else -> "pay life equal to ${amount.description}"
         }
@@ -652,6 +653,12 @@ sealed interface CostAtom : TextReplaceable<CostAtom> {
      *
      * The player distributes the removal across eligible permanents, choosing
      * which counter types to remove where.
+     *
+     * [exileFilter] widens the pool beyond the battlefield: cards the payer *owns in exile* that
+     * match it may supply counters too. "Remove a time counter from a permanent you control or
+     * suspended card you own" (Rift Elemental) passes `GameObjectFilter.Any.suspended()`. Null (the
+     * default) keeps the pool to permanents. It is a separate axis rather than part of [filter]
+     * because the two halves read ownership differently: control on the battlefield, ownership in exile.
      */
     @SerialName("AtomRemoveCounters")
     @Serializable
@@ -659,8 +666,15 @@ sealed interface CostAtom : TextReplaceable<CostAtom> {
         val counterType: CounterType? = null,
         val count: DynamicAmount = DynamicAmount.Fixed(1),
         val filter: GameObjectFilter = GameObjectFilter.Permanent,
-        val self: Boolean = false
+        val self: Boolean = false,
+        val exileFilter: GameObjectFilter? = null
     ) : CostAtom {
+        init {
+            require(!self || exileFilter == null) {
+                "A cost paid only from its own source (self = true) has no exile pool"
+            }
+        }
+
         override val selectionCount: Int get() = when (val c = count) {
             is DynamicAmount.Fixed -> if (self) 0 else c.amount
             else -> 0
@@ -677,16 +691,25 @@ sealed interface CostAtom : TextReplaceable<CostAtom> {
             if (self) append(" from this permanent")
             else if (isSingle) {
                 append(" from ${filter.indefiniteArticle} ${filter.description} you control")
+                if (exileFilter != null) append(" or ${exiledNoun(exileFilter)} you own")
             } else {
                 append(" from among ")
                 append(filter.description)
                 append("s you control")
+                if (exileFilter != null) append(" and ${exiledNoun(exileFilter)}s you own")
             }
         }
 
+        /** Oracle text calls an object in exile a "card", which a filter's own description leaves out. */
+        private fun exiledNoun(filter: GameObjectFilter): String =
+            filter.description.let { if (it.endsWith("card")) it else "$it card" }
+
         override fun applyTextReplacement(replacer: TextReplacer): CostAtom {
             val newFilter = filter.applyTextReplacement(replacer)
-            return if (newFilter !== filter) copy(filter = newFilter) else this
+            val newExileFilter = exileFilter?.applyTextReplacement(replacer)
+            return if (newFilter !== filter || newExileFilter !== exileFilter) {
+                copy(filter = newFilter, exileFilter = newExileFilter)
+            } else this
         }
     }
 
@@ -1004,18 +1027,29 @@ sealed interface CostAtom : TextReplaceable<CostAtom> {
         }
     }
 
-    /** Reveal [count] cards matching [filter] from your hand (the cards stay in hand). */
+    /**
+     * Reveal [count] cards matching [filter] from your hand (the cards stay in hand).
+     *
+     * @property sharedColor when true the [count] revealed cards must all have at least one color
+     *   in common — "reveal two cards from your hand that share a color" (Illuminated Folio). The
+     *   [TapPermanents.sharedCreatureType] twin over colors: payable only when some color is held by
+     *   at least [count] matching cards in hand, and a payment whose cards have no common color is
+     *   rejected; a colorless card shares a color with nothing. Wired for activated-ability costs;
+     *   the spell additional-cost and "unless you pay" rails report it unpayable.
+     */
     @SerialName("AtomRevealFromHand")
     @Serializable
     data class RevealFromHand(
         val filter: GameObjectFilter = GameObjectFilter.Any,
-        val count: Int = 1
+        val count: Int = 1,
+        val sharedColor: Boolean = false
     ) : CostAtom {
         override val selectionCount: Int get() = count
         override val description: String get() = buildString {
             append("reveal ")
             append(quantify(count, filter.description))
             append(" in your hand")
+            if (sharedColor) append(" that share a color")
         }
 
         override fun applyTextReplacement(replacer: TextReplacer): CostAtom {

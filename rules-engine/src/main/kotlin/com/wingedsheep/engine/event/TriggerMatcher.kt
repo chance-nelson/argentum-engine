@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.event
 
+import com.wingedsheep.engine.handlers.predicates.matchesFilterTree
 import com.wingedsheep.engine.mechanics.ManaValues
 import com.wingedsheep.engine.mechanics.layers.containsKeyword
 import com.wingedsheep.engine.state.components.stack.ActivatedAbilityOnStackComponent
@@ -102,7 +103,10 @@ class TriggerMatcher(
         //     (Barrow-Blade)
         //   - BecomesUnblockedEvent, whose "isn't blocked" is a negative over the whole map
         //     (Farrel's Mantle)
+        //   - BlockEvent with an attackerFilter, to fire once per matching blocked attacker
+        //     (Shield of the Righteous)
         if (binding == TriggerBinding.ATTACHED &&
+            !(trigger is EventPattern.BlockEvent && trigger.attackerFilter != null) &&
             trigger !is EventPattern.BecomesBlockedEvent &&
             trigger !is EventPattern.BlocksOrBecomesBlockedByEvent &&
             trigger !is EventPattern.BecomesUnblockedEvent
@@ -217,12 +221,20 @@ class TriggerMatcher(
             }
             is EventPattern.BlockEvent -> {
                 if (event !is com.wingedsheep.engine.core.BlockingRelationshipsEvent) return false
-                if (binding != TriggerBinding.SELF) return true
+                // "Whenever equipped creature blocks a creature" — the host is the blocker.
+                val blockerId = when {
+                    binding == TriggerBinding.SELF -> sourceId
+                    binding == TriggerBinding.ATTACHED && trigger.attackerFilter != null ->
+                        state.getEntity(sourceId)
+                            ?.get<com.wingedsheep.engine.state.components.battlefield.AttachedToComponent>()
+                            ?.targetId ?: return false
+                    else -> return true
+                }
                 // CR 509.3a-b: a creature put onto the battlefield blocking never "blocks".
-                if (sourceId in event.enteredBlockers) return false
-                val added = event.blockers[sourceId].orEmpty().size
+                if (blockerId in event.enteredBlockers) return false
+                val added = event.blockers[blockerId].orEmpty().size
                 if (trigger.attackerFilter != null) return added > 0 &&
-                    (event.blockedCounts[sourceId] ?: 0) >= trigger.minBlockedAttackers
+                    (event.blockedCounts[blockerId] ?: 0) >= trigger.minBlockedAttackers
                 val before = event.previousBlockedCounts[sourceId] ?: 0
                 if (trigger.minBlockedAttackers == 1) sourceId in event.newBlockers
                 else before < trigger.minBlockedAttackers && (event.blockedCounts[sourceId] ?: 0) >= trigger.minBlockedAttackers
@@ -244,6 +256,12 @@ class TriggerMatcher(
                 // declare-blockers): SELF matches when sourceId is an attacker this combat
                 // AND is absent from every blocker's blocked-attackers list.
                 if (event !is BlockersDeclaredEvent) return false
+                // ANY / OTHER ("whenever a Rogue you control attacks and isn't blocked") match when
+                // some unblocked attacker passes the filter; the detector fans out one trigger per
+                // such attacker (unblockedAttackersMatching).
+                if (binding == TriggerBinding.ANY || binding == TriggerBinding.OTHER) {
+                    return unblockedAttackersMatching(trigger, binding, event, sourceId, controllerId, state).isNotEmpty()
+                }
                 if (binding != TriggerBinding.SELF && binding != TriggerBinding.ATTACHED) return false
                 // ATTACHED reads the combat relationships against the enchanted/equipped creature
                 // (Farrel's Mantle); the trigger's source stays the Aura/Equipment.
@@ -252,9 +270,7 @@ class TriggerMatcher(
                         ?.get<com.wingedsheep.engine.state.components.battlefield.AttachedToComponent>()
                         ?.targetId ?: return false
                 } else sourceId
-                val isAttacking = state.getEntity(combatCreatureId)
-                    ?.get<com.wingedsheep.engine.state.components.combat.AttackingComponent>() != null
-                isAttacking && event.blockers.values.none { it.contains(combatCreatureId) }
+                isUnblockedBy(event, combatCreatureId, state)
             }
             is EventPattern.StateConditionMetEvent -> {
                 // Synthetic — never matched against real events. State triggers fire via
@@ -866,6 +882,18 @@ class TriggerMatcher(
                     (trigger.maximumResult?.let { event.result <= it } ?: true) &&
                     (trigger.naturalResult?.let { event.natural == it } ?: true)
             }
+            is EventPattern.KeywordCostPaidEvent -> {
+                // "When this creature's echo cost is paid" (Shah of Naar Isle): the permanent is
+                // still on the battlefield, so this matches in the regular battlefield trigger loop.
+                if (event !is com.wingedsheep.engine.core.KeywordCostPaidEvent) return false
+                if (event.keyword != trigger.keyword) return false
+                if (binding == TriggerBinding.SELF && event.permanentId != sourceId) return false
+                if (binding == TriggerBinding.OTHER && event.permanentId == sourceId) return false
+                trigger.filter == GameObjectFilter.Any || predicateEvaluator.matches(
+                    state, state.projectedState, event.permanentId, trigger.filter,
+                    com.wingedsheep.engine.handlers.PredicateContext(controllerId = controllerId, sourceId = sourceId)
+                )
+            }
             is EventPattern.TrainedEvent -> {
                 if (event !is com.wingedsheep.engine.core.TrainedEvent) return false
                 // "When THIS creature trains" (Savior of Ollenbock): SELF binding restricts to the
@@ -1375,6 +1403,73 @@ class TriggerMatcher(
     }
 
     /**
+     * Whether [attackerId] "attacks and isn't blocked" as of this blocker declaration (CR 509.3g):
+     * it is attacking the side that declared these blockers, and no declared blocker lists it.
+     * Separate defending sides declare in turn (multiplayer), so an attacker aimed at another side
+     * isn't judged by a declaration it took no part in.
+     */
+    fun isUnblockedBy(event: BlockersDeclaredEvent, attackerId: EntityId, state: GameState): Boolean {
+        val attack = state.getEntity(attackerId)
+            ?.get<com.wingedsheep.engine.state.components.combat.AttackingComponent>() ?: return false
+        val blockingPlayer = event.blockingPlayerId
+        if (blockingPlayer != null) {
+            val defendingPlayer = com.wingedsheep.engine.mechanics.combat.CombatDefenders
+                .defendingPlayerOf(state, attack, state.projectedState)
+            if (defendingPlayer != null && defendingPlayer !in state.sharedTurnTeam(blockingPlayer)) return false
+        }
+        return event.blockers.values.none { attackerId in it }
+    }
+
+    /**
+     * The unblocked attackers an ANY / OTHER [EventPattern.BecomesUnblockedEvent] fires for — one
+     * trigger each, with that attacker as the triggering entity. The filter (any creature when
+     * null) is matched against projected state, from the trigger controller's point of view.
+     */
+    fun unblockedAttackersMatching(
+        trigger: EventPattern.BecomesUnblockedEvent,
+        binding: TriggerBinding,
+        event: BlockersDeclaredEvent,
+        sourceId: EntityId,
+        controllerId: EntityId,
+        state: GameState
+    ): List<EntityId> {
+        val filter = trigger.filter
+        val context = PredicateContext(controllerId = controllerId, sourceId = sourceId)
+        return state.findEntitiesWith<com.wingedsheep.engine.state.components.combat.AttackingComponent>()
+            .map { it.first }
+            .filter { attackerId ->
+                (binding != TriggerBinding.OTHER || attackerId != sourceId) &&
+                    isUnblockedBy(event, attackerId, state) &&
+                    (filter == null || predicateEvaluator.matches(state, state.projectedState, attackerId, filter, context))
+            }
+    }
+
+    /**
+     * The attackers an ANY / OTHER attack-shaped trigger fans out over — one trigger each, that
+     * attacker being the triggering entity (CR 603.2c): "whenever a [filter] attacks" on
+     * [AttackersDeclaredEvent], "whenever a [filter] attacks and isn't blocked" on
+     * [BlockersDeclaredEvent]. Null when [atom] isn't one of those shapes, so the caller stacks one
+     * plain trigger. Shared by the graveyard / command-zone and global-grant scans.
+     */
+    fun perAttackerFanOut(
+        atom: EventPattern,
+        binding: TriggerBinding,
+        event: EngineGameEvent,
+        sourceId: EntityId,
+        controllerId: EntityId,
+        state: GameState
+    ): List<EntityId>? {
+        if (binding != TriggerBinding.ANY && binding != TriggerBinding.OTHER) return null
+        return when {
+            atom is EventPattern.AttackEvent && event is AttackersDeclaredEvent ->
+                matchingAttackers(atom, binding, event, sourceId, controllerId, state)
+            atom is EventPattern.BecomesUnblockedEvent && event is BlockersDeclaredEvent ->
+                unblockedAttackersMatching(atom, binding, event, sourceId, controllerId, state)
+            else -> null
+        }
+    }
+
+    /**
      * The attackers one [AttackersDeclaredEvent] gives an ANY / OTHER-bound
      * [EventPattern.AttackEvent] ("whenever a creature attacks", "whenever another Goblin you control
      * attacks", "whenever your commander attacks"): every declared attacker matching the trigger's
@@ -1580,14 +1675,6 @@ class TriggerMatcher(
 
         // Check filter
         if (trigger.filter != GameObjectFilter.Any) {
-            // A heterogeneous OR union (`Artifact or Creature.tapped()`) carries its branches in
-            // anyOf, each a complete filter — match if any branch matches. (A homogeneous OR
-            // instead collapses to a single CardPredicate.Or handled below.)
-            if (trigger.filter.anyOf.isNotEmpty()) {
-                return trigger.filter.anyOf.any { branch ->
-                    matchesZoneChangeTrigger(trigger.copy(filter = branch), binding, event, sourceId, controllerId, state)
-                }
-            }
             val projected = state.projectedState
             // Check card predicates (creature type, subtype, etc.)
             // Note: entity may not exist in state if it was a token cleaned up by SBAs.
@@ -1750,38 +1837,13 @@ class TriggerMatcher(
                 }
             }
 
-            for (predicate in trigger.filter.cardPredicates) {
-                if (!matchesLkiPredicate(predicate)) return false
-            }
-            // Check state predicates (face-down, tapped, etc.)
-            for (predicate in trigger.filter.statePredicates) {
-                if (!matchesStatePredicateForZoneChangeTrigger(predicate, state, event, sourceId)) return false
-            }
-            // Check controller predicate. Control predicates (youControl) prefer the dying
-            // creature's last-known controller over its owner so stolen creatures (Threaten /
-            // Mind Control) and tokens whose creator owns them but doesn't control them group
-            // correctly. Owner predicates (ownedByYou) instead read the card's owner: "put into
-            // YOUR graveyard from the battlefield" cares about ownership, since a permanent
-            // always goes to its owner's graveyard regardless of who last controlled it
-            // (CR 400.3, e.g. Soulcatchers' Aerie).
-            //
-            // The three sources are ordered by which one can actually answer "who controlled it
-            // as it changed zones":
-            //  - leaving the battlefield: the entity is gone, so the LKI snapshot is the only
-            //    answer (CR 603.10);
-            //  - entering the battlefield: the permanent is live, so its projected controller is
-            //    authoritative — and it is NOT the owner whenever the entry carried a control
-            //    override. Reanimating a card out of its owner's graveyard under your control
-            //    (Virtue of Persistence, Shark Shredder) makes you the controller while the
-            //    opponent still owns it, so falling back to `ownerId` fired *their* "whenever a
-            //    creature you control enters" triggers off *your* permanent;
-            //  - anything that never touched the battlefield (a mill, a discard) has no
-            //    controller at all, and `ownerId` is the right and only reading.
-            trigger.filter.controllerPredicate?.let { pred ->
+            // Control uses the last controller on departure, projected control on entry,
+            // and ownership between other zones. Ownership always follows the card.
+            fun matchesController(pred: ControllerPredicate): Boolean {
                 val effectiveController = event.lastKnown?.controllerId
                     ?: projected.getController(event.entityId)
                     ?: event.ownerId
-                val controllerMatches = pred.evaluateWith { leaf ->
+                return pred.evaluateWith { leaf ->
                     when (leaf) {
                         is ControllerPredicate.ControlledByYou -> effectiveController == controllerId
                         is ControllerPredicate.ControlledByOpponent -> effectiveController != controllerId
@@ -1802,7 +1864,13 @@ class TriggerMatcher(
                         else -> null // leaf kinds this LKI site can't evaluate don't constrain
                     }
                 }
-                if (!controllerMatches) return false
+            }
+
+            return trigger.filter.matchesFilterTree { node ->
+                val controller = node.controllerPredicate
+                node.cardPredicates.all { matchesLkiPredicate(it) } &&
+                    node.statePredicates.all { matchesStatePredicateForZoneChangeTrigger(it, state, event, sourceId) } &&
+                    (controller == null || matchesController(controller))
             }
         }
 
@@ -2162,6 +2230,7 @@ class TriggerMatcher(
             Player.Each -> true
             Player.EachOpponent -> state.isOpponentOf(eventPlayerId, controllerId)
             Player.EachOtherPlayer -> eventPlayerId != controllerId && eventPlayerId in state.activePlayers
+            Player.EachTeammate -> eventPlayerId in state.getTeammates(controllerId)
             Player.EnchantedPlayer ->
                 sourceId == null || TargetResolutionUtils.enchantedPlayer(sourceId, state) == eventPlayerId
             Player.ChosenOpponent ->
@@ -2392,12 +2461,20 @@ class TriggerMatcher(
         // the battlefield by the time detection runs — a token has ceased to exist outright. It
         // still dealt the damage, so read it as it last existed (CR 603.10): a stolen creature is
         // still "you control", an animated land still a creature. The combat-damage batch triggers
-        // do the same. A noncombat source off the battlefield (a resolving spell) is read live.
+        // do the same. So does any other source that has since changed zones and become a new
+        // object (CR 400.7): a recolored creature sacrificed for its own damage ability, or one half
+        // of a split card, whose graveyard card has both halves' colors. A source that is still the
+        // object that dealt the damage is read live.
         val lastKnown = event.sourceLastKnown
         val departed = state.getEntity(event.sourceId) == null ||
-            (event.isCombatDamage && event.sourceId !in state.getBattlefield())
+            (event.isCombatDamage && event.sourceId !in state.getBattlefield()) ||
+            lastKnown?.objectRef?.let { !state.isCurrentObject(it) } == true
         if (departed && lastKnown != null) {
-            return predicateEvaluator.matchesSnapshot(state, lastKnown, sourceFilter, predicateContext)
+            return predicateEvaluator.matchesSnapshot(
+                state, lastKnown, sourceFilter, predicateContext,
+                // Only a permanent carries an entry timestamp; any other zone isn't recorded.
+                zone = com.wingedsheep.sdk.core.Zone.BATTLEFIELD.takeIf { lastKnown.battlefieldEntryTimestamp != null }
+            )
         }
         return predicateEvaluator.matches(
             state, state.projectedState, event.sourceId, sourceFilter, predicateContext
@@ -2445,6 +2522,7 @@ class TriggerMatcher(
             Player.EachOpponent -> !state.isActiveTurnFor(controllerId)
             // A shared team turn (CR 805) is your turn too, so it is not "another player's" step.
             Player.EachOtherPlayer -> !state.isActiveTurnFor(controllerId)
+            Player.EachTeammate -> state.getTeammates(controllerId).any { state.isActiveTurnFor(it) }
             Player.ChosenOpponent -> {
                 val chosen = sourceId?.let { state.getEntity(it)?.chosenOpponent() } ?: return false
                 state.isActiveTurnFor(chosen)
@@ -2486,12 +2564,7 @@ class TriggerMatcher(
         // No card predicates = match any spell (equivalent to old SpellTypeFilter.ANY)
         if (spellFilter.cardPredicates.isEmpty()) return true
 
-        val container = state.getEntity(spellEntityId) ?: return false
-
-        // Face-down spells have no characteristics (CR 708.2) — they don't match any type filter
-        val isFaceDown = container.get<SpellOnStackComponent>()?.castFaceDown == true
-        if (isFaceDown) return false
-
+        // A spell cast face down is judged as the 2/2 creature it is (CR 708.2), by the evaluator.
         // Use base-state matching (spells on the stack don't get continuous effects)
         // Pass sourceId so HasChosenSubtype can read the trigger source's CastChoicesComponent
         val context = com.wingedsheep.engine.handlers.PredicateContext(
@@ -3121,8 +3194,9 @@ class TriggerMatcher(
     ): Boolean = when (predicate) {
         com.wingedsheep.sdk.scripting.predicates.StatePredicate.SharesNameWithSpellCastThisTurn ->
             com.wingedsheep.engine.handlers.predicates.sharesNameWithSpellCastThisTurn(
-                state, state.projectedState.getName(entityId)
-                    ?: state.getEntity(entityId)?.get<CardComponent>()?.name
+                state, state.getEntity(entityId)?.let {
+                    com.wingedsheep.engine.mechanics.ObjectNames.of(it, state.projectedState.getName(entityId))
+                }
             )
 
         com.wingedsheep.sdk.scripting.predicates.StatePredicate.StartedTurnUntapped ->
@@ -3270,6 +3344,7 @@ class TriggerMatcher(
         // and answers exactly.
         com.wingedsheep.sdk.scripting.predicates.StatePredicate.CreatedBySource,
         is com.wingedsheep.sdk.scripting.predicates.StatePredicate.EnteredThisTurn,
+        com.wingedsheep.sdk.scripting.predicates.StatePredicate.EnteredSinceYourLastTurnEnded,
         com.wingedsheep.sdk.scripting.predicates.StatePredicate.ActivatedThisTurn,
         is com.wingedsheep.sdk.scripting.predicates.StatePredicate.WasDealtDamageThisTurn,
         com.wingedsheep.sdk.scripting.predicates.StatePredicate.DealtCombatDamageToSourceControllerThisTurn,

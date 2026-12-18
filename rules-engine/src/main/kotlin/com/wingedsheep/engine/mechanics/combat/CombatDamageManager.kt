@@ -9,6 +9,7 @@ import com.wingedsheep.engine.handlers.effects.damage.DamageReplacementChain
 import com.wingedsheep.engine.mechanics.battle.Battles
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.engine.registry.CardRegistry
+import com.wingedsheep.engine.replacement.ReplacementRiders
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.stack.attachmentIdsOf
 import com.wingedsheep.engine.state.components.stack.captureLastKnown
@@ -69,7 +70,10 @@ internal class CombatDamageManager(
         // first and assigns with its real characteristics (CR 510.1). Assignment happens even when
         // the damage will be prevented, so this runs ahead of the prevent-all short circuit.
         val (faceUpState, faceUpEvents) = turnFaceUpAssigners(state, firstStrike)
-        val result = assignAndDealCombatDamage(faceUpState, firstStrike)
+        // One that chooses its power as it's turned face up (Aquamorph Entity) chooses before any
+        // damage is assigned. The step then starts over with everyone's real characteristics.
+        val result = askTurnedFaceUpChoices(faceUpState, firstStrike)
+            ?: assignAndDealCombatDamage(faceUpState, firstStrike)
         return if (faceUpEvents.isEmpty()) result else result.copy(events = faceUpEvents + result.events)
     }
 
@@ -112,6 +116,17 @@ internal class CombatDamageManager(
             current = next
             events.addAll(flipped)
         }
+    }
+
+    /** Ask what each creature just turned face up chooses, or null when none has a choice to make. */
+    private fun askTurnedFaceUpChoices(state: GameState, firstStrike: Boolean): ExecutionResult? {
+        val (choices, others) = state.pendingReplacementRiders.partition { it.turnedFaceUpChoice != null }
+        if (choices.isEmpty()) return null
+        val asking = state.copy(pendingReplacementRiders = choices)
+            .let { if (others.isEmpty()) it else it.pushContinuation(ReplacementRidersContinuation(others)) }
+            .pushContinuation(AssignCombatDamageContinuation(firstStrike))
+        val asked = ReplacementRiders.drain(asking) { current, _, _ -> EffectResult.success(current) }
+        return if (asked.outcome is Outcome.Paused) ExecutionResult.propagatePause(asked.state, asked.events) else null
     }
 
     private fun assignAndDealCombatDamage(state: GameState, firstStrike: Boolean): ExecutionResult {
@@ -292,7 +307,8 @@ internal class CombatDamageManager(
                         ),
                         totalAmount = attackerPower,
                         targets = targets,
-                        minPerTarget = 0
+                        minPerTarget = 0,
+                        dealsDamage = true
                     )
                 },
                 answer = continuation
@@ -364,9 +380,6 @@ internal class CombatDamageManager(
             newState = dealFinalDamage(newState, assignment.sourceId, assignment.targetId, assignment.amount, events, damagedAsThoughInfect, modifierProjected)
         }
         newState = replaceWholeStepLifeReduction(newState, lifeBeforeStep, ridersBeforeStep, events, eventsBeforeStep)
-        val replacementResults = DamageReplacementChain.applyResults(zones, newState, replacement.results)
-        newState = replacementResults.state
-        events.addAll(replacementResults.events)
         coalesceCounterRemovals(events, 0)
         for ((controllerId, gained) in preventionLifeGains) {
             val (gainedState, gainEvent) = DamageUtils.gainLife(newState, controllerId, gained, predicateEvaluator = predicateEvaluator)
@@ -1025,6 +1038,7 @@ internal class CombatDamageManager(
         }
         // Combat damage counts toward "sources you controlled dealt damage this turn" too.
         newState = DamageUtils.trackDamageSourceForController(newState, sourceId)
+        newState = trackProwlDamageTypes(newState, sourceId, effectiveAmount, sourceProjected)
         // "Since your last turn" (Marchesa, Resolute Monarch) outlives this turn's marker.
         newState = newState.copy(
             playersDealtCombatDamageSinceTheirLastTurn = newState.playersDealtCombatDamageSinceTheirLastTurn + targetId
@@ -1054,6 +1068,33 @@ internal class CombatDamageManager(
             sourceProjected.getController(sourceId), events, predicateEvaluator)
 
         return newState
+    }
+
+    /**
+     * Prowl (CR 702.76a): record the creature types [sourceId] had as it dealt combat damage to a
+     * player on its controller, so a later prowl spell sharing any of them may be cast for its
+     * prowl cost. Read from the projection before the step's damage, the same one every other
+     * source characteristic comes from, so the source's types are those "at the time it dealt
+     * that damage" even if it dies to the same step's damage.
+     */
+    private fun trackProwlDamageTypes(
+        state: GameState,
+        sourceId: EntityId,
+        amount: Int,
+        sourceProjected: ProjectedState
+    ): GameState {
+        if (amount <= 0) return state
+        val controllerId = sourceProjected.getController(sourceId) ?: return state
+        val types = sourceProjected.getSubtypes(sourceId)
+            .filterTo(mutableSetOf()) { com.wingedsheep.sdk.core.CardType.CREATURE in com.wingedsheep.sdk.core.Subtype.correlatedCardTypes(it) }
+        if (types.isEmpty()) return state
+        val prior = state.getEntity(controllerId)
+            ?.get<com.wingedsheep.engine.state.components.player.ProwlDamageTypesThisTurnComponent>()
+            ?.creatureTypes ?: emptySet()
+        if (prior.containsAll(types)) return state
+        return state.updateEntity(controllerId) { container ->
+            container.with(com.wingedsheep.engine.state.components.player.ProwlDamageTypesThisTurnComponent(prior + types))
+        }
     }
 
     private fun removeCountersForDamage(
@@ -1175,7 +1216,8 @@ internal class CombatDamageManager(
             // Wither (CR 702.80) and infect (CR 702.90c) both deal damage to creatures as -1/-1
             // counters (CR 120.3d).
             val hasWither = sourceProjected.hasKeyword(sourceId, Keyword.WITHER) ||
-                DamageUtils.sourceHasInfect(newState, sourceProjected, sourceId)
+                DamageUtils.sourceHasInfect(newState, sourceProjected, sourceId) ||
+                DamageUtils.dealtDamageAsThoughWither(newState, targetId, predicateEvaluator)
             // Excess damage (CR 120.4a): damage past lethal, whether it is marked or dealt as
             // wither's -1/-1 counters (CR 702.80a). With deathtouch any damage greater than 1 is
             // excess — lethal collapses to a flat 1 regardless of marked damage (CR 120.4a refs

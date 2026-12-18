@@ -255,7 +255,7 @@ class GatedEffectExecutor(
         // untapped artifacts/creatures the player may tap to help (each {1}), routing payment
         // through the shared waterbend machinery. Declining (or being unable to pay) runs `otherwise`.
         (gate as? Gate.MayPay)?.cost?.let { it as? PayManaCostEffect }?.takeIf { it.waterbend }?.let { pay ->
-            return executeWaterbendPayment(state, playerId, pay.cost, effect.then, effect.otherwise, context)
+            return executeWaterbendPayment(state, playerId, pay.cost, effect, context)
         }
 
         // Persistent auto-answer yield (backlog §C): if the decision-maker has remembered a yes/no
@@ -295,7 +295,7 @@ class GatedEffectExecutor(
         // a "Pay {cost}?" yes/no that, on "yes", routes through the mana-source-selection
         // continuations rather than the generic auto-tapping cost composite. See [OptionalManaPayment].
         effect.asOptionalManaPayment()?.let { mana ->
-            return executeOptionalManaPayment(state, playerId, mana.cost, mana.then, context)
+            return executeOptionalManaPayment(state, playerId, mana.cost, mana.then, effect, context)
         }
 
         val sourceName = context.sourceId?.let { sourceId ->
@@ -327,6 +327,8 @@ class GatedEffectExecutor(
             playerId = playerId,
             prompt = labels?.prompt ?: SourceReferenceText.sentence(effect, SourceReferenceText.referenceFor(state, context.sourceId)),
             context = decisionContext(
+                state,
+                effect,
                 context,
                 sourceName,
                 inlineOnTrigger = (gate as? Gate.MayDecide)?.inlineOnTrigger ?: false
@@ -379,7 +381,7 @@ class GatedEffectExecutor(
             id = decisionId,
             playerId = playerId,
             prompt = SourceReferenceText.sentence(effect, SourceReferenceText.referenceFor(state, context.sourceId)),
-            context = decisionContext(context, sourceName),
+            context = decisionContext(state, effect, context, sourceName),
             options = sacrificeFodder(state, playerId, sacrifice, context),
             minSelections = 0,
             maxSelections = 1,
@@ -398,6 +400,7 @@ class GatedEffectExecutor(
     /**
      * The permanents [playerId] could sacrifice to pay [cost]: `SacrificeExecutor`'s pool, less any
      * that "can't be sacrificed" — picking one would pay nothing and still earn the payoff.
+     * Read in the resolving ability's whole context, so "other than that creature" sees the creature.
      */
     private fun sacrificeFodder(
         state: GameState,
@@ -406,7 +409,7 @@ class GatedEffectExecutor(
         context: EffectContext
     ): List<EntityId> =
         BattlefieldFilterUtils.findMatchingOnBattlefield(
-            state, cost.filter.youControl(), PredicateContext(controllerId = playerId),
+            state, cost.filter.youControl(), context.copy(controllerId = playerId),
             predicateEvaluator = predicateEvaluator
         ).filterNot {
             (cost.excludeSource && it == context.sourceId) ||
@@ -424,6 +427,7 @@ class GatedEffectExecutor(
         playerId: EntityId,
         manaCost: ManaCost,
         then: Effect,
+        gated: GatedEffect,
         context: EffectContext
     ): EffectResult {
         val sourceName = context.sourceId?.let { sourceId ->
@@ -434,7 +438,7 @@ class GatedEffectExecutor(
             id = decisionId,
             playerId = playerId,
             prompt = "Pay $manaCost?",
-            context = decisionContext(context, sourceName),
+            context = decisionContext(state, gated, context, sourceName),
             yesText = "Pay $manaCost",
             noText = "Don't pay"
         ) }
@@ -464,10 +468,11 @@ class GatedEffectExecutor(
         state: GameState,
         playerId: EntityId,
         manaCost: ManaCost,
-        then: Effect,
-        otherwise: Effect?,
+        effect: GatedEffect,
         context: EffectContext
     ): EffectResult {
+        val then = effect.then
+        val otherwise = effect.otherwise
         val costUtils = CostEnumerationUtils(
             manaSolver, CostCalculator(cardRegistry, predicateEvaluator), predicateEvaluator, cardRegistry
         )
@@ -511,7 +516,7 @@ class GatedEffectExecutor(
             } else {
                 "Waterbend $manaCost (tap artifacts/creatures to help)"
             },
-            context = decisionContext(context, sourceName),
+            context = decisionContext(state, effect, context, sourceName),
             availableSources = sourceOptions,
             requiredCost = manaCost.toString(),
             autoPaySuggestion = autoPaySuggestion,
@@ -622,7 +627,7 @@ class GatedEffectExecutor(
         val sourceName = context.sourceId?.let { sourceId ->
             state.getEntity(sourceId)?.get<CardComponent>()?.name
         }
-        val decisionContext = decisionContext(context, sourceName)
+        val decisionContext = decisionContext(state, effect, context, sourceName)
 
         val decision = { decisionId: String -> YesNoDecision(
             id = decisionId,
@@ -677,7 +682,7 @@ class GatedEffectExecutor(
             id = decisionId,
             playerId = playerId,
             prompt = "Pay any amount of life? Choose an amount (0 to decline)",
-            context = decisionContext(context, sourceName),
+            context = decisionContext(state, effect, context, sourceName),
             minValue = 0,
             maxValue = maxPayable
         ) }
@@ -697,13 +702,16 @@ class GatedEffectExecutor(
     /**
      * The [DecisionContext] every gate prompt in this executor carries.
      *
-     * Beyond the source/trigger plumbing, it stamps the *subject* of the prompt from the enclosing
-     * per-entity iteration ([EffectContext.iterationEntityId], the object
-     * `EffectTarget.IterationEntity` names inside a `ForEachInGroup` body). A gate that runs
+     * Beyond the source/trigger plumbing, it stamps the *subject* of the prompt: the object
+     * [GatedEffect.subject] names, or else the one the enclosing per-entity iteration is visiting
+     * ([EffectContext.iterationEntityId], the object `EffectTarget.IterationEntity` names inside a
+     * `ForEachInGroup` body). A gate that runs
      * once per creature — Killing Wave's "sacrifice it unless you pay X life" — otherwise raises N
      * character-identical prompts, and the player has no way to tell which creature each covers.
      */
     private fun decisionContext(
+        state: GameState,
+        effect: GatedEffect,
         context: EffectContext,
         sourceName: String?,
         inlineOnTrigger: Boolean = false
@@ -713,7 +721,10 @@ class GatedEffectExecutor(
         phase = DecisionPhase.RESOLUTION,
         triggeringEntityId = context.triggeringEntityId,
         inlineOnTrigger = inlineOnTrigger,
-        subjectEntityId = context.iterationEntityId,
+        subjectEntityId = when (val subject = effect.subject) {
+            null -> context.iterationEntityId
+            else -> TargetResolutionUtils.resolveEntity(subject, context, state)
+        },
         targetIds = context.targets.map { it.toEntityId() },
         abilityIdentity = context.abilityIdentity
     )
@@ -845,15 +856,12 @@ class GatedEffectExecutor(
             // Without this the gate fails open and offers an impossible "yes": Pippin's Bravery with
             // no Food still lets you choose "Sacrifice a Food" and wrongly take the +4/+4 branch.
             is SacrificeEffect -> cost.any || sacrificeFodder(state, playerId, cost, context).size >= cost.count
-            // "You may sacrifice this [permanent]. If you do, …" — payable only while the source is still on
-            // its controller's battlefield and can be sacrificed at all (the same test SacrificeSelfExecutor
-            // applies). Without this the gate fails open once the source has left: Angelic Renewal's second
+            // "You may sacrifice this [permanent]. If you do, …" — payable only while the ability's
+            // controller can still sacrifice the source (the same test SacrificeSelfExecutor applies). Without this the gate fails open once the source has left: Angelic Renewal's second
             // trigger, when two creatures die at once, was still offered the "yes" and returned a second
             // creature though nothing was sacrificed.
-            is SacrificeSelfEffect -> context.sourceId?.let { sourceId ->
-                sourceId in state.getZone(ZoneKey(context.controllerId, Zone.BATTLEFIELD)) &&
-                    com.wingedsheep.engine.mechanics.cost.SacrificeCostLegality.canBeSacrificed(state, sourceId)
-            } ?: false
+            is SacrificeSelfEffect ->
+                com.wingedsheep.engine.mechanics.cost.SacrificeCostLegality.sacrificeableSource(state, context) != null
             else -> true
         }
 

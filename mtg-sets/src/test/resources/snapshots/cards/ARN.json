@@ -684,18 +684,20 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsPermanent",
-                                        "IsNontoken",
-                                        {
-                                            "type": "OriginallyPrintedInSet",
-                                            "setCode": "ARN"
-                                        }
-                                    ]
-                                },
-                                "excludeSelf": true,
-                                "excludeTriggering": true
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsPermanent",
+                                            "IsNontoken",
+                                            {
+                                                "type": "OriginallyPrintedInSet",
+                                                "setCode": "ARN"
+                                            }
+                                        ]
+                                    },
+                                    "excludeSelf": true,
+                                    "excludeTriggeringEntity": true
+                                }
                             },
                             "storeAs": "sacrificeAll_gathered"
                         },
@@ -1277,13 +1279,19 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsCreature"
-                                    ],
-                                    "statePredicates": [
-                                        "HasLeastPowerAmongAllCreatures"
-                                    ]
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsCreature",
+                                            {
+                                                "type": "NotKeyword",
+                                                "keyword": "INDESTRUCTIBLE"
+                                            }
+                                        ],
+                                        "statePredicates": [
+                                            "HasLeastPowerAmongAllCreatures"
+                                        ]
+                                    }
                                 }
                             },
                             "storeAs": "leastPower_gathered"
@@ -2807,7 +2815,7 @@
                                 "condition": {
                                     "type": "Compare",
                                     "left": {
-                                        "type": "Count",
+                                        "type": "AggregateZone",
                                         "player": "You",
                                         "zone": "Hand"
                                     },
@@ -2823,7 +2831,7 @@
                                 "condition": {
                                     "type": "Compare",
                                     "left": {
-                                        "type": "Count",
+                                        "type": "AggregateZone",
                                         "player": "You",
                                         "zone": "Hand"
                                     },
@@ -3174,26 +3182,12 @@
                     "type": "CreateDelayedTrigger",
                     "step": "DRAW",
                     "effect": {
-                        "type": "PayOrSuffer",
-                        "cost": {
-                            "type": "PayAtom",
-                            "atom": {
-                                "type": "AtomMana",
-                                "cost": "{1}"
-                            }
+                        "type": "LoseLife",
+                        "amount": {
+                            "type": "Fixed",
+                            "amount": 1
                         },
-                        "suffer": {
-                            "type": "LoseLife",
-                            "amount": {
-                                "type": "Fixed",
-                                "amount": 1
-                            },
-                            "target": {
-                                "type": "PlayerRef",
-                                "player": "TriggeringPlayer"
-                            }
-                        },
-                        "player": {
+                        "target": {
                             "type": "PlayerRef",
                             "player": "TriggeringPlayer"
                         }
@@ -3201,6 +3195,13 @@
                     "fireOnPlayer": {
                         "type": "PlayerRef",
                         "player": "TriggeringPlayer"
+                    },
+                    "stopCost": {
+                        "cost": "{1}",
+                        "payer": {
+                            "type": "PlayerRef",
+                            "player": "TriggeringPlayer"
+                        }
                     }
                 }
             }

@@ -13,6 +13,7 @@ import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.core.Step
 import com.wingedsheep.sdk.dsl.DynamicAmounts
+import com.wingedsheep.sdk.dsl.Patterns
 import com.wingedsheep.sdk.dsl.Effects
 import com.wingedsheep.sdk.dsl.Targets
 import com.wingedsheep.sdk.dsl.card
@@ -46,8 +47,8 @@ class DamageReplacementOrderTest : FunSpec({
         appliesTo = EventPattern.DamageEvent(recipient = Recipient.You),
         onPrevented = Effects.GainLife(DynamicAmounts.preventedDamage())
     ))
-    val mill = host("Order Mill", ReplaceDamageWithMill(
-        appliesTo = EventPattern.DamageEvent(recipient = Recipient.You), miller = Player.You
+    val mill = host("Order Mill", ReplaceDamageWith(
+        Patterns.Library.mill(DynamicAmounts.wouldBeDamage()), EventPattern.DamageEvent(recipient = Recipient.You)
     ))
     val shield = card("Order Shield Spell") {
         manaCost = "{0}"
@@ -128,15 +129,15 @@ class DamageReplacementOrderTest : FunSpec({
     val counterStore = card("Order Counter Store") {
         manaCost = "{0}"
         typeLine = "Enchantment"
-        replacementEffect(ReplaceDamageWithCounters(CounterType.PLUS_ONE_PLUS_ONE,
-            appliesTo = EventPattern.DamageEvent(recipient = Recipient.You)))
+        replacementEffect(ReplaceDamageWith(Effects.AddDynamicCounters(CounterType.PLUS_ONE_PLUS_ONE, DynamicAmounts.wouldBeDamage(), EffectTarget.Self),
+            EventPattern.DamageEvent(recipient = Recipient.You)))
         replacementEffect(ModifyDamageAmount(dynamicModifier = DynamicAmounts.countersOnSelf(CounterType.PLUS_ONE_PLUS_ONE),
             appliesTo = EventPattern.DamageEvent(recipient = Recipient.Opponent)))
     }
     val millStore = card("Order Mill Store") {
         manaCost = "{0}"
         typeLine = "Enchantment"
-        replacementEffect(ReplaceDamageWithMill(appliesTo = EventPattern.DamageEvent(recipient = Recipient.You), miller = Player.You))
+        replacementEffect(ReplaceDamageWith(Patterns.Library.mill(DynamicAmounts.wouldBeDamage()), EventPattern.DamageEvent(recipient = Recipient.You)))
         replacementEffect(ModifyDamageAmount(dynamicModifier = DynamicAmounts.cardsInYourGraveyard(),
             appliesTo = EventPattern.DamageEvent(recipient = Recipient.Opponent)))
     }
@@ -193,7 +194,7 @@ class DamageReplacementOrderTest : FunSpec({
             val later = d.putCreatureOnBattlefield(d.player2, marauders.name)
             val handler = com.wingedsheep.engine.mechanics.layers.StaticAbilityHandler(d.cardRegistry)
             d.replaceState(d.state.updateEntity(later) { c ->
-                com.wingedsheep.engine.mechanics.FaceUpInstead.stamp(c, handler)
+                com.wingedsheep.engine.mechanics.FaceUpInstead.stamp(c, handler, d.cardRegistry)
                     .without<com.wingedsheep.engine.mechanics.layers.ContinuousEffectSourceComponent>()
                     .without<com.wingedsheep.engine.state.components.battlefield.ReplacementEffectSourceComponent>()
                     .with(com.wingedsheep.engine.state.components.identity.FaceDownComponent)

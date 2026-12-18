@@ -1831,7 +1831,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "enchantment"
+                        "group": {
+                            "baseFilter": "enchantment"
+                        }
                     },
                     "storeAs": "destroyAll_gathered"
                 },
@@ -3403,7 +3405,9 @@
                         "type": "GatherCards",
                         "source": {
                             "type": "BattlefieldMatching",
-                            "filter": "land",
+                            "group": {
+                                "baseFilter": "land"
+                            },
                             "player": {
                                 "type": "ControllerOf",
                                 "targetDescription": "target land"
@@ -6991,7 +6995,7 @@
                                 "condition": {
                                     "type": "Compare",
                                     "left": {
-                                        "type": "Count",
+                                        "type": "AggregateZone",
                                         "player": "You",
                                         "zone": "Hand"
                                     },
@@ -7039,7 +7043,7 @@
                     "effect": {
                         "type": "DrawCards",
                         "count": {
-                            "type": "Count",
+                            "type": "AggregateZone",
                             "player": "You",
                             "zone": "Hand"
                         },
@@ -9287,7 +9291,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "land",
+                        "group": {
+                            "baseFilter": "land"
+                        },
                         "player": "You"
                     },
                     "storeAs": "gathered0"
@@ -9738,7 +9744,7 @@
                             "condition": {
                                 "type": "Compare",
                                 "left": {
-                                    "type": "Count",
+                                    "type": "AggregateZone",
                                     "player": "TargetPlayer",
                                     "zone": "Library",
                                     "filter": {
@@ -10000,16 +10006,18 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsCreature"
-                                    ],
-                                    "statePredicates": [
-                                        {
-                                            "type": "StateNot",
-                                            "predicate": "IsSource"
-                                        }
-                                    ]
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsCreature"
+                                        ],
+                                        "statePredicates": [
+                                            {
+                                                "type": "StateNot",
+                                                "predicate": "IsSource"
+                                            }
+                                        ]
+                                    }
                                 }
                             },
                             "storeAs": "destroyAll_gathered"
@@ -10059,7 +10067,12 @@
                 "counterType": "DIVINITY",
                 "count": 1,
                 "selfOnly": true,
-                "condition": "WasCastFromHand"
+                "condition": {
+                    "type": "WasCast",
+                    "zone": "Hand",
+                    "caster": "You",
+                    "zoneOwner": "You"
+                }
             }
         ]
     },
@@ -10109,7 +10122,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "land"
+                                "group": {
+                                    "baseFilter": "land"
+                                }
                             },
                             "storeAs": "destroyAll_gathered"
                         },
@@ -10158,7 +10173,12 @@
                 "counterType": "DIVINITY",
                 "count": 1,
                 "selfOnly": true,
-                "condition": "WasCastFromHand"
+                "condition": {
+                    "type": "WasCast",
+                    "zone": "Hand",
+                    "caster": "You",
+                    "zoneOwner": "You"
+                }
             }
         ]
     },
@@ -10264,7 +10284,12 @@
                 "counterType": "DIVINITY",
                 "count": 1,
                 "selfOnly": true,
-                "condition": "WasCastFromHand"
+                "condition": {
+                    "type": "WasCast",
+                    "zone": "Hand",
+                    "caster": "You",
+                    "zoneOwner": "You"
+                }
             }
         ]
     },
@@ -10330,7 +10355,7 @@
                                 "selection": {
                                     "type": "ChooseExactly",
                                     "count": {
-                                        "type": "Count",
+                                        "type": "AggregateZone",
                                         "player": "You",
                                         "zone": "Hand"
                                     }
@@ -10384,7 +10409,12 @@
                 "counterType": "DIVINITY",
                 "count": 1,
                 "selfOnly": true,
-                "condition": "WasCastFromHand"
+                "condition": {
+                    "type": "WasCast",
+                    "zone": "Hand",
+                    "caster": "You",
+                    "zoneOwner": "You"
+                }
             }
         ]
     },
@@ -10469,7 +10499,12 @@
                 "counterType": "DIVINITY",
                 "count": 1,
                 "selfOnly": true,
-                "condition": "WasCastFromHand"
+                "condition": {
+                    "type": "WasCast",
+                    "zone": "Hand",
+                    "caster": "You",
+                    "zoneOwner": "You"
+                }
             }
         ]
     },
@@ -10831,7 +10866,7 @@
                                 "condition": {
                                     "type": "Compare",
                                     "left": {
-                                        "type": "Count",
+                                        "type": "AggregateZone",
                                         "player": {
                                             "type": "OwnerOf",
                                             "targetDescription": "target card"
@@ -11035,7 +11070,7 @@
                                 "condition": {
                                     "type": "Compare",
                                     "left": {
-                                        "type": "Count",
+                                        "type": "AggregateZone",
                                         "player": {
                                             "type": "BoundVariable",
                                             "name": "t0"
@@ -11097,7 +11132,7 @@
                                     "amount": 3
                                 },
                                 "right": {
-                                    "type": "Count",
+                                    "type": "AggregateZone",
                                     "player": "TriggeringPlayer",
                                     "zone": "Hand"
                                 }
@@ -12401,7 +12436,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "creature ctrl:you"
+                        "group": {
+                            "baseFilter": "creature ctrl:you"
+                        }
                     },
                     "storeAs": "returnAllToHand_gathered"
                 },
@@ -14185,6 +14222,32 @@
         "toughness": 4
     },
     "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Seshiro the Anointed:1",
+                "trigger": {
+                    "type": "DealsDamageEvent",
+                    "damageType": "DamageCombat",
+                    "recipient": {
+                        "type": "RecipientPlayer",
+                        "player": "Any"
+                    },
+                    "sourceFilter": "permanent Snake ctrl:you"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "Gated",
+                    "gate": "Gate.MayDecide",
+                    "then": {
+                        "type": "DrawCards",
+                        "count": {
+                            "type": "Fixed",
+                            "amount": 1
+                        }
+                    }
+                }
+            }
+        ],
         "staticAbilities": [
             {
                 "type": "ModifyStats",
@@ -14193,34 +14256,6 @@
                 "filter": {
                     "baseFilter": "creature Snake ctrl:you",
                     "excludeSelf": true
-                }
-            },
-            {
-                "type": "GrantTriggeredAbility",
-                "ability": {
-                    "id": "Seshiro the Anointed:1",
-                    "trigger": {
-                        "type": "DealsDamageEvent",
-                        "damageType": "DamageCombat",
-                        "recipient": {
-                            "type": "RecipientPlayer",
-                            "player": "Any"
-                        }
-                    },
-                    "effect": {
-                        "type": "Gated",
-                        "gate": "Gate.MayDecide",
-                        "then": {
-                            "type": "DrawCards",
-                            "count": {
-                                "type": "Fixed",
-                                "amount": 1
-                            }
-                        }
-                    }
-                },
-                "filter": {
-                    "baseFilter": "permanent Snake ctrl:you"
                 }
             }
         ]
@@ -14377,9 +14412,11 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "permanent",
-                                "player": "You",
-                                "excludeSelf": true
+                                "group": {
+                                    "baseFilter": "permanent",
+                                    "excludeSelf": true
+                                },
+                                "player": "You"
                             },
                             "storeAs": "gathered0"
                         },
@@ -15472,6 +15509,31 @@
         "toughness": 4
     },
     "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Sosuke, Son of Seshiro:1",
+                "trigger": {
+                    "type": "DealsDamageEvent",
+                    "damageType": "DamageCombat",
+                    "recipient": {
+                        "type": "RecipientObject",
+                        "filter": "creature"
+                    },
+                    "sourceFilter": "permanent Warrior ctrl:you"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "CreateDelayedTrigger",
+                    "step": "END_COMBAT",
+                    "effect": {
+                        "type": "MoveToZone",
+                        "target": "DamageRecipient",
+                        "destination": "Graveyard",
+                        "byDestruction": true
+                    }
+                }
+            }
+        ],
         "staticAbilities": [
             {
                 "type": "ModifyStats",
@@ -15480,33 +15542,6 @@
                 "filter": {
                     "baseFilter": "creature Snake ctrl:you",
                     "excludeSelf": true
-                }
-            },
-            {
-                "type": "GrantTriggeredAbility",
-                "ability": {
-                    "id": "Sosuke, Son of Seshiro:1",
-                    "trigger": {
-                        "type": "DealsDamageEvent",
-                        "damageType": "DamageCombat",
-                        "recipient": {
-                            "type": "RecipientObject",
-                            "filter": "creature"
-                        }
-                    },
-                    "effect": {
-                        "type": "CreateDelayedTrigger",
-                        "step": "END_COMBAT",
-                        "effect": {
-                            "type": "MoveToZone",
-                            "target": "TriggeringEntity",
-                            "destination": "Graveyard",
-                            "byDestruction": true
-                        }
-                    }
-                },
-                "filter": {
-                    "baseFilter": "permanent Warrior ctrl:you"
                 }
             }
         ]
@@ -16909,7 +16944,9 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": "creature blocking"
+                                    "group": {
+                                        "baseFilter": "creature blocking"
+                                    }
                                 },
                                 "storeAs": "sacrificeAll_gathered"
                             },
@@ -16931,13 +16968,15 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": {
-                                        "cardPredicates": [
-                                            "IsCreature"
-                                        ],
-                                        "statePredicates": [
-                                            "IsBlocked"
-                                        ]
+                                    "group": {
+                                        "baseFilter": {
+                                            "cardPredicates": [
+                                                "IsCreature"
+                                            ],
+                                            "statePredicates": [
+                                                "IsBlocked"
+                                            ]
+                                        }
                                     }
                                 },
                                 "storeAs": "sacrificeAll_gathered"

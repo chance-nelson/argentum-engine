@@ -61,7 +61,8 @@ data class DecisionContext(
      *
      * Set from the enclosing per-entity iteration (`EffectContext.iterationEntityId` — the object
      * `EffectTarget.IterationEntity` names inside a `ForEachInGroup` body), so any gate raised
-     * inside such a loop names its subject for free.
+     * inside such a loop names its subject for free. A gate that names its own `GatedEffect.subject`
+     * (the card an opponent just chose, for Shrouded Lore) uses that instead.
      *
      * Only the id travels: the client resolves the card through its already-masked state map, so a
      * face-down subject can never leak its name through the prompt.
@@ -308,6 +309,8 @@ data class SelectCardsDecision(
     val remainderLabel: String? = null,
     /** Cards shown to the player but not selectable (used for "look at" effects) */
     val nonSelectableOptions: List<EntityId> = emptyList(),
+    /** Public battlefield picks from earlier players in this choice, for display only. */
+    val previouslyChosenPermanents: List<EntityId> = emptyList(),
     /** When true, at most one card of each card type may be selected */
     val onePerCardType: Boolean = false,
     /** When true, at most one card of each colour may be selected (colourless cards unconstrained) */
@@ -323,7 +326,7 @@ data class SelectCardsDecision(
     /**
      * When true, at most one land of each basic land type may be selected; a selected
      * land claims every basic land type it has, and a land with no basic land type can't
-     * be selected at all (Global Ruin). The server enforces this; the UI should disable
+     * be selected at all (Yasharn’s library search). The server enforces this; the UI should disable
      * lands sharing an already-claimed basic land type.
      */
     val onePerBasicLandType: Boolean = false,
@@ -390,8 +393,27 @@ data class SelectCardsDecision(
      * what may be submitted, and must itself be a legal selection. null means no suggestion
      * (proliferate fills it: see `ProliferateExecutor.recommendedRecipients`).
      */
-    val recommendedSelection: List<EntityId>? = null
-) : PendingDecision
+    val recommendedSelection: List<EntityId>? = null,
+    /**
+     * Server-computed pools a selection must stay inside: every selected option belongs to one
+     * group (a card may sit in several). null means no constraint. "Reveal two cards from your
+     * hand that share a color" (Illuminated Folio) sends one group per color — the
+     * [ChooseTargetsDecision]'s `selectionGroups` shape, for a card selection. The client keeps a
+     * pick inside one group; the server rejects a selection that isn't.
+     */
+    val selectionGroups: List<List<EntityId>>? = null
+) : PendingDecision {
+    /**
+     * This decision with [options] narrowed to its first group that can supply [minSelections],
+     * and the group constraint dropped — so a responder that picks freely among [options] stays
+     * legal. Unchanged without [selectionGroups].
+     */
+    fun narrowedToSelectionGroup(): SelectCardsDecision {
+        val groups = selectionGroups ?: return this
+        val group = groups.firstOrNull { g -> g.count { it in options } >= minSelections } ?: return this
+        return copy(options = options.filter { it in group }, selectionGroups = null)
+    }
+}
 
 @Serializable
 data class ConditionalSelectionMinimum(
@@ -573,6 +595,10 @@ data class ChooseNumberDecision(
  * @property totalAmount The total to distribute
  * @property targets The targets to distribute among
  * @property minPerTarget Minimum each target must receive (usually 1 for damage)
+ * @property preventsDamage The shares are prevention shields on the targets (Angel of Salvation), so
+ *   the most goes to what needs protecting, not to what should die
+ * @property dealsDamage The shares are damage dealt to the targets, so absorb comes off each one;
+ *   false when they are counters or anything else
  */
 @Serializable
 @SerialName("DistributeDecision")
@@ -585,7 +611,9 @@ data class DistributeDecision(
     val targets: List<EntityId>,
     val minPerTarget: Int = 0,
     val maxPerTarget: Map<EntityId, Int> = emptyMap(),
-    val allowPartial: Boolean = false
+    val allowPartial: Boolean = false,
+    val preventsDamage: Boolean = false,
+    val dealsDamage: Boolean = false
 ) : PendingDecision
 
 /**

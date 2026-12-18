@@ -13,60 +13,47 @@ import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 
 /**
- * Searing Blaze
- * {R}{R}
- * Instant
+ * Searing Blaze — Worldwake #90 (canonical printing)
+ * {R}{R} · Instant
+ *
  * Searing Blaze deals 1 damage to target player or planeswalker and 1 damage to target creature
  * that player or that planeswalker's controller controls.
  * Landfall — If you had a land enter the battlefield under your control this turn, Searing Blaze
  * deals 3 damage to that player or planeswalker and 3 damage to that creature instead.
  *
- * Three existing pieces, in the shape their own ancestors set. The target pair is Chandra,
- * Pyromaster's +1 and Ravager of the Fells': the second target is constrained by the first, so
- * its filter names the player just chosen — `targetPlayerControls(recipient)` when that target is
- * a player, `targetPlayerControls(EffectTarget.TargetController)` when it is a planeswalker and
- * the relevant player is that planeswalker's controller. Unlike Chandra's, this second target is
- * not "up to one" — the spell requires both, so nothing is optional.
- *
- * The landfall clause is Groundswell's, printed in this same set: not a trigger and not a
- * replacement, but a past-event read of the `LANDS_ENTERED_UNDER_CONTROL` turn tracker taken as
- * the spell resolves. Groundswell switches between two complete effects with an if/otherwise; here
- * both branches are the same two damage events with different numbers, so the conditional sits
- * inside the amount instead — one [DynamicAmounts.conditional] read, used by both. That is not a
- * shortcut: the card raises both numbers together or neither, so one read shared by both is the
- * only behaviour that matches the text.
- *
- * The land that lights the bonus need not still be on the battlefield, still be yours, or still be
- * a land when this resolves (Groundswell's ruling). A land played after this is cast but before it
- * resolves does count, for the same reason.
+ * Targeting is Chandra, Pyromaster's dependent pair (here the creature target is mandatory); the
+ * landfall check is Tomb Hex's, read off the `LANDS_ENTERED_UNDER_CONTROL` tracker as the spell
+ * resolves, and the 3+3 replaces the 1+1. Each damage instruction is per-target, so if one target
+ * has become illegal the other still takes its damage (ruling).
  */
 val SearingBlaze = card("Searing Blaze") {
     manaCost = "{R}{R}"
     colorIdentity = "R"
     typeLine = "Instant"
-    oracleText = "Searing Blaze deals 1 damage to target player or planeswalker and 1 damage to " +
-        "target creature that player or that planeswalker's controller controls.\n" +
-        "Landfall — If you had a land enter the battlefield under your control this turn, Searing " +
-        "Blaze deals 3 damage to that player or planeswalker and 3 damage to that creature instead."
+    oracleText = "Searing Blaze deals 1 damage to target player or planeswalker and 1 damage to target " +
+        "creature that player or that planeswalker's controller controls.\n" +
+        "Landfall — If you had a land enter the battlefield under your control this turn, Searing Blaze " +
+        "deals 3 damage to that player or planeswalker and 3 damage to that creature instead."
 
     spell {
         val recipient = target(Targets.PlayerOrPlaneswalker)
+        // "That player or that planeswalker's controller": the first branch reads a player
+        // target, the second the controller of a planeswalker target.
         val creature = target(
             TargetFilter(
                 GameObjectFilter.Creature.targetPlayerControls(recipient) or
-                    GameObjectFilter.Creature.targetPlayerControls(EffectTarget.TargetController)
-            )
+                    GameObjectFilter.Creature.targetPlayerControls(EffectTarget.TargetController),
+            ),
         )
-        val blaze = DynamicAmounts.conditional(
-            Conditions.CompareAmounts(
+        effect = Effects.If(
+            condition = Conditions.CompareAmounts(
                 DynamicAmounts.landsEnteredUnderControlThisTurn(Player.You),
                 ComparisonOperator.GTE,
                 1,
             ),
-            3,
-            1,
+            then = Effects.DealDamage(3, recipient) then Effects.DealDamage(3, creature),
+            otherwise = Effects.DealDamage(1, recipient) then Effects.DealDamage(1, creature),
         )
-        effect = Effects.DealDamage(blaze, recipient) then Effects.DealDamage(blaze, creature)
     }
 
     metadata {
@@ -74,5 +61,11 @@ val SearingBlaze = card("Searing Blaze") {
         collectorNumber = "90"
         artist = "James Paick"
         imageUri = "https://cards.scryfall.io/normal/front/3/0/301f13dd-39b8-4a93-9c05-3dc4fa1f1c75.jpg?1783942047"
+        ruling("2010-03-01", "You must choose two targets as you cast Searing Blaze: a player and a creature that player controls. If you can't (because there are no creatures on the battlefield, perhaps), then you can't cast the spell.")
+        ruling("2010-03-01", "If either target is illegal by the time Searing Blaze resolves, it still deals damage to the other target.")
+        ruling("2024-11-08", "Whether you had a land enter the battlefield under your control this turn is checked as this spell resolves, not as you cast it.")
+        ruling("2024-11-08", "Having more than one land enter the battlefield under your control this turn provides no additional benefit.")
+        ruling("2024-11-08", "The landfall ability checks for an action that has happened in the past. It doesn't matter if a land that entered the battlefield under your control previously in the turn is still on the battlefield, is still under your control, or is still a land.")
+        ruling("2024-11-08", "The effect of this spell's landfall ability replaces its normal effect. If you had a land enter under your control this turn, only the landfall-based effect happens.")
     }
 }

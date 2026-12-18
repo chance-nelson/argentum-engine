@@ -26,6 +26,12 @@ data class SpellOnStackComponent(
      * after a "gain control of target spell" effect (Invert Polarity) — the player who took it.
      */
     val casterId: EntityId,
+    /**
+     * The player who cast this spell, recorded once another player gains control of it (null while
+     * [casterId] is still the caster). "If you cast it" names the caster, not whoever took the
+     * spell: read it through [castBy].
+     */
+    val originalCasterId: EntityId? = null,
     val xValue: Int? = null,  // For X spells
     /**
      * Which optional-additional-cost mechanic this spell was cast with (kicker/multikicker/
@@ -57,6 +63,13 @@ data class SpellOnStackComponent(
      * that never resolves carries nothing into its next zone (CR 400.7).
      */
     val entryKeywordGrants: List<EntryKeywordGrant> = emptyList(),
+    /**
+     * An effect made this stack object uncounterable — "target spell can't be countered" (Vexing
+     * Shusher, `MakeSpellUncounterableEffect`). Kept on the stack object rather than the card so it
+     * ends when the spell leaves the stack (CR 400.7): a spell bounced to hand and recast is
+     * counterable again. Not copied (CR 707.2): a copy of the spell is unprotected.
+     */
+    val grantedCantBeCountered: Boolean = false,
     /**
      * Self-scoped (`selfOnly`) "enters with counters" replacement effects the permanent this spell becomes has
      * gained while it was on the stack — Bloodlord of Vaasgoth's "whenever you cast a Vampire
@@ -282,6 +295,13 @@ data class SpellOnStackComponent(
     /** The spell has both split halves; copied with the spell and cleared when it leaves the stack. */
     val castFused: Boolean = false,
     /**
+     * The name of the one face this spell was cast as — a split half (CR 709.3b), an Adventure, an
+     * Omen, a prepare spell — which is the only name it has on the stack. Null for a spell with its
+     * card's own name, a fused one included. Copied with the spell; read through
+     * [com.wingedsheep.engine.mechanics.ObjectNames.of].
+     */
+    val faceName: String? = null,
+    /**
      * The "as you cast this spell" captures (CR 601.2i), by name, evaluated the moment this spell
      * finished being cast. Frozen here so the resolving effect reads the cast-time board via
      * [com.wingedsheep.sdk.scripting.values.DynamicAmount.CapturedAtCast] (Lethal Exploit's "for
@@ -292,7 +312,10 @@ data class SpellOnStackComponent(
      * captures an announced division's pool reads (`AnnouncedDivision.poolCaptures`).
      */
     val castTimeValues: Map<String, Int> = emptyMap()
-) : Component
+) : Component {
+    /** The player who cast this spell, whoever controls it now. Meaningless for a copy, which nobody cast. */
+    val castBy: EntityId get() = originalCasterId ?: casterId
+}
 
 /**
  * [count] counters of [counterType] a resolving permanent spell enters with — bought as an additional
@@ -623,12 +646,28 @@ data class TargetsComponent(
 
     /**
      * The same requirements with [newTargets] chosen in place of the current ones (a retarget), each
-     * stamped as it becomes a target. The attachment host the requirements were first satisfied
+     * stamped as it becomes a target; a target in [keptIds] keeps the stamp it was chosen with, so one
+     * that has left and come back stays illegal (CR 115.7d). The attachment host the requirements were first satisfied
      * against is kept, though a retarget's own legality check reads the source's current host —
      * the two differ only when the source was moved after the ability was put on the stack.
      */
-    fun retargeted(state: GameState, newTargets: List<ChosenTarget>): TargetsComponent =
-        capture(state, newTargets, targetRequirements).copy(targetingAttachmentHost = targetingAttachmentHost)
+    fun retargeted(
+        state: GameState,
+        newTargets: List<ChosenTarget>,
+        keptIds: Set<EntityId> = emptySet(),
+    ): TargetsComponent {
+        val fresh = capture(state, newTargets, targetRequirements)
+        return fresh.copy(
+            targetingAttachmentHost = targetingAttachmentHost,
+            targetEntryStamps = fresh.targetEntryStamps - keptIds + targetEntryStamps.filterKeys { it in keptIds },
+            targetObjectRefs = fresh.targetObjectRefs - keptIds + targetObjectRefs.filterKeys { it in keptIds },
+        )
+    }
+
+    /** True when [targetId] is no longer the object that was targeted: it changed zones since (CR 400.7). */
+    fun isDifferentObject(state: GameState, targetId: EntityId): Boolean =
+        targetObjectRefs[targetId]?.let { !state.isCurrentObject(it) }
+            ?: isDifferentObject(state, targetId, targetEntryStamps)
 
     companion object {
         /**
@@ -805,6 +844,19 @@ data class CastThisWayEntryRiderComponent(
     /** The grant's filters; the permanent enters tapped when it matches every one as it enters. */
     val entersTapped: List<com.wingedsheep.sdk.scripting.GameObjectFilter> = emptyList(),
 ) : Component
+
+/**
+ * The player a resolving permanent spell enters under when that isn't its controller — a
+ * [com.wingedsheep.sdk.scripting.RedirectEntryController] ("if a creature would enter the
+ * battlefield under an opponent's control, it enters under your control instead" — Gather
+ * Specimens) applied to it. Stamped as the spell starts to resolve, *before* its as-enters
+ * questions, so the new controller answers them (Clone's copy choice, devour, a chosen color) and
+ * every enters-with replacement judges the entry under that player; `PermanentEntry` places it there.
+ * Stripped as the spell becomes a permanent (or goes elsewhere instead).
+ */
+@Serializable
+@SerialName("com.wingedsheep.engine.state.components.stack.EntryControllerComponent")
+data class EntryControllerComponent(val playerId: EntityId) : Component
 
 /**
  * Cipher (CR 702.99a): the resolving spell's controller chose to exile it encoded on [creatureId].

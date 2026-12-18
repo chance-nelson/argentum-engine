@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.mechanics.mana
 
+import com.wingedsheep.engine.mechanics.matchesStaticGroup
 import com.wingedsheep.engine.handlers.costs.CostAtomAmounts
 import com.wingedsheep.engine.state.LifePaymentPurpose
 import com.wingedsheep.engine.core.ManaAbilitySourcesContinuation
@@ -1564,25 +1565,14 @@ class ManaSolver private constructor(
             val card = container.get<CardComponent>() ?: continue
             val cardDef = cardRegistry.getCard(card.cardDefinitionId) ?: continue
 
-            // Get mana cost
-            val manaCost = cardDef.manaCost
-
-            // Count colored symbols per color in this card's cost
-            val cardColorCounts = mutableMapOf<Color, Int>()
-            for (symbol in manaCost.symbols) {
-                when (symbol) {
-                    is ManaSymbol.Colored -> {
-                        cardColorCounts[symbol.color] = (cardColorCounts[symbol.color] ?: 0) + 1
-                    }
-                    // Hybrid symbols don't strictly require either color
-                    else -> {}
+            // A split card is cast one half at a time (CR 709.3), so each half is its own demand.
+            val costs = if (cardDef.isSplit) cardDef.cardFaces.map { it.manaCost } else listOf(cardDef.manaCost)
+            for (manaCost in costs) {
+                // Hybrid symbols don't strictly require either color
+                val counts = manaCost.symbols.filterIsInstance<ManaSymbol.Colored>().groupingBy { it.color }.eachCount()
+                for ((color, count) in counts) {
+                    colorRequirements[color] = maxOf(colorRequirements[color] ?: 0, count)
                 }
-            }
-
-            // Update max requirements per color
-            for ((color, count) in cardColorCounts) {
-                val current = colorRequirements[color] ?: 0
-                colorRequirements[color] = maxOf(current, count)
             }
         }
 
@@ -2262,6 +2252,8 @@ class ManaSolver private constructor(
             // Skip lands that have non-mana activated abilities but no mana abilities
             // (e.g., fetch lands like Windswept Heath)
             if (!card.typeLine.isLand) return@mapNotNull null
+            // A land card lying face down is a nameless 2/2 creature (CR 708.2), not a land to tap.
+            if (projected.isFaceDown(entityId)) return@mapNotNull null
             // A summoning-sick creature-land can't pay {T} at all, so it has no fallback mana either.
             if (isCreature && tapBlockedBySickness) return@mapNotNull null
             if (allAbilities.isNotEmpty() && manaAbilities.isEmpty()) return@mapNotNull null
@@ -2825,25 +2817,25 @@ class ManaSolver private constructor(
             donorCardsActivatedAbilities(
                 state, donor.granterId, cardRegistry, predicateEvaluator,
                 donor.grant.donors, donor.grant.cardFilter, donor.grant.oncePerTurnEach
-            ).filterTo(result) { it.isManaAbility }
+            ).filterTo(result) {
+                it.isManaAbility &&
+                    !state.projectedState.abilityGrantFromLost(entityId, donor.granterId, isManaAbility = true)
+            }
         }
         for (grantor in manaStatics.manaAbilityGrantors) {
             val grant = grantor.grant
-            when (grant.filter.scope) {
-                // "Enchanted land has …" (Nature's Embrace) / "this permanent has …": the
-                // recipient is fixed, so there is no filter to match.
-                Scope.AttachedTo -> { if (grantor.attachedToId == entityId) result.add(grant.ability); continue }
-                Scope.Self -> { if (grantor.granterId == entityId) result.add(grant.ability); continue }
-                else -> {}
+            if (state.projectedState.abilityGrantFromLost(
+                    entityId, grantor.granterId, isManaAbility = true, grantor.staticGainedAt
+                )
+            ) continue
+            // The index already captured the attachment for this state.
+            val matches = if (grant.filter.scope == Scope.AttachedTo) {
+                grantor.attachedToId == entityId && entityId !in grant.filter.excludedEntities
+            } else {
+                predicateEvaluator.matchesStaticGroup(
+                    state, state.projectedState, grantor.granterId, entityId, grant.filter, grantor.granterControllerId
+                )
             }
-            if (grant.filter.excludeSelf && grantor.granterId == entityId) continue
-            val matches = predicateEvaluator.matches(
-                state,
-                state.projectedState,
-                entityId,
-                grant.filter.baseFilter,
-                PredicateContext(controllerId = grantor.granterControllerId, sourceId = grantor.granterId)
-            )
             if (matches) {
                 result.add(grant.ability)
             }
@@ -2858,14 +2850,15 @@ class ManaSolver private constructor(
      * Doom's "{T}: Add {C}{C}"), keyed by the permanent that has them. The same store the mana-ability
      * enumerator and the activation handler read, so the auto-payer and a manual tap agree on what a
      * permanent can produce. A grant whose "for as long as …" duration has already failed is left out
-     * even before `EndedDurationExpiryCheck` removes it ([GrantDurationGate]).
+     * even before `EndedDurationExpiryCheck` removes it, and so is one a later "loses all abilities"
+     * took ([GrantDurationGate.activatedGrantLive]).
      */
     internal fun runtimeGrantedManaAbilities(state: GameState): Map<EntityId, List<ActivatedAbility>> {
         if (state.grantedActivatedAbilities.isEmpty()) return emptyMap()
         return state.grantedActivatedAbilities
             .asSequence()
             .filter { it.ability.isManaAbility }
-            .filter { GrantDurationGate.holds(state, it.entityId, it.sourceId, it.duration) }
+            .filter { GrantDurationGate.activatedGrantLive(state, it) }
             .groupBy({ it.entityId }, { it.ability })
     }
 
@@ -3524,6 +3517,7 @@ class ManaSolver private constructor(
         // auto-paid: the cost spends a card, so the player activates it themselves, at priority or
         // inside the payment window.
         for (zone in ManaPaymentWindow.OFF_BATTLEFIELD_MANA_ZONES) for (entityId in state.getZone(ZoneKey(playerId, zone))) {
+            if (state.projectedState.hasLostAbilitiesInGraveyard(entityId)) continue
             val card = state.getEntity(entityId)?.get<CardComponent>() ?: continue
             val abilities = cardRegistry.getCard(card.cardDefinitionId)?.script?.activatedAbilities ?: continue
             for (ability in abilities) {
@@ -3580,6 +3574,7 @@ class ManaSolver private constructor(
     private fun offBattlefieldColorFixers(state: GameState, playerId: EntityId): Int {
         var fixers = 0
         for (zone in ManaPaymentWindow.OFF_BATTLEFIELD_MANA_ZONES) for (entityId in state.getZone(ZoneKey(playerId, zone))) {
+            if (state.projectedState.hasLostAbilitiesInGraveyard(entityId)) continue
             val card = state.getEntity(entityId)?.get<CardComponent>() ?: continue
             val abilities = cardRegistry.getCard(card.cardDefinitionId)?.script?.activatedAbilities ?: continue
             for (ability in abilities) {

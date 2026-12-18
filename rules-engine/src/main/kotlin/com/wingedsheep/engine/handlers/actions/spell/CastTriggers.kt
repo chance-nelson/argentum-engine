@@ -1,6 +1,5 @@
 package com.wingedsheep.engine.handlers.actions.spell
 
-import com.wingedsheep.engine.state.components.player.FlashGrantsComponent
 import com.wingedsheep.engine.core.CastSpell
 import com.wingedsheep.engine.core.ExecutionResult
 import com.wingedsheep.engine.core.GameEvent
@@ -10,6 +9,7 @@ import com.wingedsheep.engine.event.TriggerContext
 import com.wingedsheep.engine.handlers.ObjectReferenceEnvironment
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
+import com.wingedsheep.engine.mechanics.FlashTypeGrants
 import com.wingedsheep.engine.mechanics.mana.GrantedKeywordResolver
 import com.wingedsheep.engine.mechanics.stack.StackResolver
 import com.wingedsheep.engine.state.GameState
@@ -26,6 +26,7 @@ import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.dsl.Patterns
 import com.wingedsheep.sdk.model.CardDefinition
+import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.AbilityId
 import com.wingedsheep.sdk.scripting.ChoiceSlot
 import com.wingedsheep.sdk.scripting.Duration
@@ -204,7 +205,27 @@ internal class CastTriggers(
         return newState to triggers
     }
 
-    private fun applyManaRider(state: GameState, spell: CastSpellOnStack, rider: ManaSpellRider): Pair<GameState, List<PendingTrigger>> =
+    /**
+     * Applies the cast-this-way rider of the top-of-library permission this spell was cast through.
+     * A spell goes through one permission, so at most one rider applies: the one the caster named
+     * ([CastSpell.topLibraryCastRider]), else the first that does anything for it. The spell must match the permission as cast, not only as the card it was — a card cast
+     * face down, or as another of its faces, may not be a spell that permission allows.
+     */
+    fun applyTopLibraryRider(
+        state: GameState, spell: CastSpellOnStack, riders: List<TopLibraryCastRider>
+    ): Pair<GameState, List<PendingTrigger>> {
+        for (candidate in riders.sortedByDescending { it.rider == spell.action.topLibraryCastRider }) {
+            if (!spellMatchesRider(state, spell, spell.action.playerId, candidate.sourceId, candidate.permissionFilter)) continue
+            val applied = applyManaRider(state, spell, candidate.rider, candidate.sourceId)
+            if (applied.first !== state || applied.second.isNotEmpty()) return applied
+        }
+        return state to emptyList()
+    }
+
+    /** [sourceId] is the permanent whose permission supplied the rider; null when mana or a pending grant did. */
+    private fun applyManaRider(
+        state: GameState, spell: CastSpellOnStack, rider: ManaSpellRider, sourceId: EntityId? = null
+    ): Pair<GameState, List<PendingTrigger>> =
         when (rider) {
             is ManaSpellRider.MakesSpellUncounterable ->
                 makeUncounterableWhenSpent(state, spell, rider.spellFilter) to emptyList()
@@ -213,7 +234,7 @@ internal class CastTriggers(
             is ManaSpellRider.TriggersWhenSpent ->
                 state to triggerWhenSpent(state, spell, rider.spellFilter, rider.effect)
             is ManaSpellRider.GrantsKeywordWhenSpent ->
-                grantKeywordWhenSpent(state, spell, rider.keyword, rider.spellFilter, rider.duration) to emptyList()
+                grantKeywordWhenSpent(state, spell, rider.keyword, rider.spellFilter, rider.duration, sourceId) to emptyList()
             is ManaSpellRider.EntersWithCountersWhenSpent ->
                 oweEntryCountersWhenSpent(state, spell, rider) to emptyList()
         }
@@ -254,12 +275,13 @@ internal class CastTriggers(
         keyword: String,
         spellFilter: GameObjectFilter,
         duration: Duration,
+        sourceId: EntityId?,
     ): GameState {
         val action = spell.action
         if (!spellMatches(state, action, spellFilter)) return state
         return state.updateEntity(action.cardId) { c ->
             val onStack = c.get<SpellOnStackComponent>() ?: return@updateEntity c
-            c.with(onStack.copy(entryKeywordGrants = onStack.entryKeywordGrants + EntryKeywordGrant(keyword, duration)))
+            c.with(onStack.copy(entryKeywordGrants = onStack.entryKeywordGrants + EntryKeywordGrant(keyword, duration, sourceId)))
         }
     }
 
@@ -505,18 +527,13 @@ internal class CastTriggers(
      * One-shot "the next sorcery spell you cast this turn can be cast as though it had flash" grants
      * (Quicken). Flash was already honoured at cast legality while the grant was live; the first
      * matching cast spends every matching one-shot grant — even a spell cast at sorcery speed, per
-     * the Quicken ruling — while whole-duration grants (Borne Upon a Wind) are never consumed.
+     * the Quicken ruling — while whole-duration grants (Borne Upon a Wind) are never consumed. A grant
+     * over cards played (Scout's Warning) is spent here by a matching spell and by `PlayLandHandler`
+     * when the matching card is played as a land.
      */
     private fun consumeNextSpellFlashGrants(state: GameState, spell: CastSpellOnStack): GameState {
         val casterId = spell.action.playerId
-        val component = state.getEntity(casterId)?.get<FlashGrantsComponent>() ?: return state
-        val remaining = component.grants.filterNot {
-            it.nextSpellOnly && spellMatchesRider(state, spell, casterId, null, it.filter)
-        }
-        if (remaining.size == component.grants.size) return state
-        return state.updateEntity(casterId) {
-            if (remaining.isEmpty()) it.without<FlashGrantsComponent>() else it.with(FlashGrantsComponent(remaining))
-        }
+        return FlashTypeGrants.spendOneShots(state, casterId) { spellMatchesRider(state, spell, casterId, null, it.filter) }
     }
 
     /**
@@ -538,7 +555,10 @@ internal class CastTriggers(
         return state.copy(spellCostModifiers = state.spellCostModifiers.filter { it !in matching })
     }
 
-    /** The rider's own sourceId goes into the context so `EffectTarget.Self` resolves to it. */
+    /**
+     * The rider's own sourceId goes into the context so `EffectTarget.Self` resolves to it. A spell
+     * cast face down is already on the stack here, so it is matched as the 2/2 creature it is.
+     */
     private fun spellMatchesRider(
         state: GameState,
         spell: CastSpellOnStack,

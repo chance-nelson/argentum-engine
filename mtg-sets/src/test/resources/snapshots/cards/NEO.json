@@ -1229,7 +1229,9 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": "land",
+                                    "group": {
+                                        "baseFilter": "land"
+                                    },
                                     "player": "You"
                                 },
                                 "storeAs": "gathered0"
@@ -1712,7 +1714,7 @@
                         "condition": {
                             "type": "Compare",
                             "left": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": "You",
                                 "zone": "Hand"
                             },
@@ -1776,12 +1778,12 @@
                         "scope": "Self"
                     },
                     "powerBonus": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
                     "toughnessBonus": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     }
@@ -5961,7 +5963,9 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": "artifact"
+                                    "group": {
+                                        "baseFilter": "artifact"
+                                    }
                                 },
                                 "storeAs": "gathered0"
                             },
@@ -5985,7 +5989,9 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": "creature"
+                                    "group": {
+                                        "baseFilter": "creature"
+                                    }
                                 },
                                 "storeAs": "gathered0"
                             },
@@ -6009,7 +6015,9 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": "enchantment"
+                                    "group": {
+                                        "baseFilter": "enchantment"
+                                    }
                                 },
                                 "storeAs": "gathered0"
                             },
@@ -6509,7 +6517,9 @@
                                         "type": "GatherCards",
                                         "source": {
                                             "type": "BattlefieldMatching",
-                                            "filter": "enchantment",
+                                            "group": {
+                                                "baseFilter": "enchantment"
+                                            },
                                             "player": "You"
                                         },
                                         "storeAs": "gathered0"
@@ -7808,7 +7818,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "nonland permanent mv<=1"
+                                "group": {
+                                    "baseFilter": "nonland permanent mv<=1"
+                                }
                             },
                             "storeAs": "destroyAll_gathered"
                         },
@@ -10051,45 +10063,55 @@
                                 "type": "Composite",
                                 "effects": [
                                     {
-                                        "type": "ForEach",
-                                        "space": {
-                                            "type": "IterationSpace.Players",
-                                            "players": "EachOpponent"
-                                        },
-                                        "body": {
-                                            "type": "Composite",
-                                            "effects": [
-                                                {
-                                                    "type": "GatherCards",
-                                                    "source": {
-                                                        "type": "FromZone",
-                                                        "zone": "Hand"
-                                                    },
-                                                    "storeAs": "hand"
+                                        "type": "Composite",
+                                        "effects": [
+                                            {
+                                                "type": "ForEach",
+                                                "space": {
+                                                    "type": "IterationSpace.Players",
+                                                    "players": "EachOpponent"
                                                 },
-                                                {
-                                                    "type": "SelectFromCollection",
-                                                    "from": "hand",
-                                                    "selection": {
-                                                        "type": "ChooseExactly",
-                                                        "count": {
-                                                            "type": "Fixed",
-                                                            "amount": 2
+                                                "body": {
+                                                    "type": "Composite",
+                                                    "effects": [
+                                                        {
+                                                            "type": "GatherCards",
+                                                            "source": {
+                                                                "type": "FromZone",
+                                                                "zone": "Hand"
+                                                            },
+                                                            "storeAs": "gathered1"
+                                                        },
+                                                        {
+                                                            "type": "SelectFromCollection",
+                                                            "from": "gathered1",
+                                                            "selection": {
+                                                                "type": "ChooseExactly",
+                                                                "count": {
+                                                                    "type": "Fixed",
+                                                                    "amount": 2
+                                                                }
+                                                            },
+                                                            "storeSelected": "selected2",
+                                                            "prompt": "Choose 2 cards to discard"
                                                         }
-                                                    },
-                                                    "storeSelected": "discarded"
+                                                    ]
                                                 },
-                                                {
-                                                    "type": "MoveCollection",
-                                                    "from": "discarded",
-                                                    "destination": {
-                                                        "type": "ToZone",
-                                                        "zone": "Graveyard"
-                                                    },
-                                                    "moveType": "Discard"
+                                                "collectCollections": {
+                                                    "selected2": "collected3"
                                                 }
-                                            ]
-                                        }
+                                            },
+                                            {
+                                                "type": "MoveCollection",
+                                                "from": "collected3",
+                                                "destination": {
+                                                    "type": "ToZone",
+                                                    "zone": "Graveyard"
+                                                },
+                                                "moveType": "Discard"
+                                            }
+                                        ],
+                                        "descriptionOverride": "Each opponent discards 2 cards"
                                     },
                                     {
                                         "type": "LoseLife",
@@ -12433,7 +12455,10 @@
                         ]
                     }
                 },
-                "interveningIf": "TriggeringEntityWasCast"
+                "interveningIf": {
+                    "type": "TriggeringEntityWasCast",
+                    "caster": "You"
+                }
             }
         ]
     },
@@ -19592,17 +19617,19 @@
                                     "type": "GatherCards",
                                     "source": {
                                         "type": "BattlefieldMatching",
-                                        "filter": {
-                                            "cardPredicates": [
-                                                "IsPermanent",
-                                                {
-                                                    "type": "SharesCardTypeWith",
-                                                    "entity": {
-                                                        "type": "BoundVariable",
-                                                        "name": "t0"
+                                        "group": {
+                                            "baseFilter": {
+                                                "cardPredicates": [
+                                                    "IsPermanent",
+                                                    {
+                                                        "type": "SharesCardTypeWith",
+                                                        "entity": {
+                                                            "type": "BoundVariable",
+                                                            "name": "t0"
+                                                        }
                                                     }
-                                                }
-                                            ]
+                                                ]
+                                            }
                                         },
                                         "player": "You"
                                     },
@@ -21855,45 +21882,55 @@
                             "destination": "Hand"
                         },
                         {
-                            "type": "ForEach",
-                            "space": {
-                                "type": "IterationSpace.Players",
-                                "players": "EachOpponent"
-                            },
-                            "body": {
-                                "type": "Composite",
-                                "effects": [
-                                    {
-                                        "type": "GatherCards",
-                                        "source": {
-                                            "type": "FromZone",
-                                            "zone": "Hand"
-                                        },
-                                        "storeAs": "hand"
+                            "type": "Composite",
+                            "effects": [
+                                {
+                                    "type": "ForEach",
+                                    "space": {
+                                        "type": "IterationSpace.Players",
+                                        "players": "EachOpponent"
                                     },
-                                    {
-                                        "type": "SelectFromCollection",
-                                        "from": "hand",
-                                        "selection": {
-                                            "type": "ChooseExactly",
-                                            "count": {
-                                                "type": "Fixed",
-                                                "amount": 1
+                                    "body": {
+                                        "type": "Composite",
+                                        "effects": [
+                                            {
+                                                "type": "GatherCards",
+                                                "source": {
+                                                    "type": "FromZone",
+                                                    "zone": "Hand"
+                                                },
+                                                "storeAs": "gathered1"
+                                            },
+                                            {
+                                                "type": "SelectFromCollection",
+                                                "from": "gathered1",
+                                                "selection": {
+                                                    "type": "ChooseExactly",
+                                                    "count": {
+                                                        "type": "Fixed",
+                                                        "amount": 1
+                                                    }
+                                                },
+                                                "storeSelected": "selected2",
+                                                "prompt": "Choose a card to discard"
                                             }
-                                        },
-                                        "storeSelected": "discarded"
+                                        ]
                                     },
-                                    {
-                                        "type": "MoveCollection",
-                                        "from": "discarded",
-                                        "destination": {
-                                            "type": "ToZone",
-                                            "zone": "Graveyard"
-                                        },
-                                        "moveType": "Discard"
+                                    "collectCollections": {
+                                        "selected2": "collected3"
                                     }
-                                ]
-                            }
+                                },
+                                {
+                                    "type": "MoveCollection",
+                                    "from": "collected3",
+                                    "destination": {
+                                        "type": "ToZone",
+                                        "zone": "Graveyard"
+                                    },
+                                    "moveType": "Discard"
+                                }
+                            ],
+                            "descriptionOverride": "Each opponent discards a card"
                         }
                     ]
                 },
@@ -23970,45 +24007,55 @@
                     "to": "Battlefield"
                 },
                 "effect": {
-                    "type": "ForEach",
-                    "space": {
-                        "type": "IterationSpace.Players",
-                        "players": "EachOpponent"
-                    },
-                    "body": {
-                        "type": "Composite",
-                        "effects": [
-                            {
-                                "type": "GatherCards",
-                                "source": {
-                                    "type": "FromZone",
-                                    "zone": "Hand"
-                                },
-                                "storeAs": "hand"
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "ForEach",
+                            "space": {
+                                "type": "IterationSpace.Players",
+                                "players": "EachOpponent"
                             },
-                            {
-                                "type": "SelectFromCollection",
-                                "from": "hand",
-                                "selection": {
-                                    "type": "ChooseExactly",
-                                    "count": {
-                                        "type": "Fixed",
-                                        "amount": 1
+                            "body": {
+                                "type": "Composite",
+                                "effects": [
+                                    {
+                                        "type": "GatherCards",
+                                        "source": {
+                                            "type": "FromZone",
+                                            "zone": "Hand"
+                                        },
+                                        "storeAs": "gathered1"
+                                    },
+                                    {
+                                        "type": "SelectFromCollection",
+                                        "from": "gathered1",
+                                        "selection": {
+                                            "type": "ChooseExactly",
+                                            "count": {
+                                                "type": "Fixed",
+                                                "amount": 1
+                                            }
+                                        },
+                                        "storeSelected": "selected2",
+                                        "prompt": "Choose a card to discard"
                                     }
-                                },
-                                "storeSelected": "discarded"
+                                ]
                             },
-                            {
-                                "type": "MoveCollection",
-                                "from": "discarded",
-                                "destination": {
-                                    "type": "ToZone",
-                                    "zone": "Graveyard"
-                                },
-                                "moveType": "Discard"
+                            "collectCollections": {
+                                "selected2": "collected3"
                             }
-                        ]
-                    }
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "collected3",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Graveyard"
+                            },
+                            "moveType": "Discard"
+                        }
+                    ],
+                    "descriptionOverride": "Each opponent discards a card"
                 },
                 "descriptionOverride": "When this creature enters, each opponent discards a card."
             }

@@ -116,6 +116,7 @@ sealed interface KeywordAbility {
      * - `Protection(ProtectionScope.Subtype("Goblin"))`             — "Protection from Goblins"
      * - `Protection(ProtectionScope.Everything)`                    — "Protection from everything"
      * - `Protection(ProtectionScope.EachOpponent)`                  — "Protection from each opponent" (Rule 702.16e)
+     * - `Protection(ProtectionScope.ManaValue(GTE, 3))`           — "Protection from mana value 3 or greater" (Mistmeadow Skulk)
      * - `Protection(ProtectionScope.Spells)` + `Protection(ProtectionScope.PermanentsCastThisTurn)`
      *   — "Protection from spells and from permanents that were cast this turn" (Emrakul, the World Anew)
      */
@@ -131,8 +132,6 @@ sealed interface KeywordAbility {
             require(scope !is ProtectionScope.ChosenCardType) { "Protection from the chosen card type is a granted static" }
             require(scope !is ProtectionScope.ChosenSubtype) { "Protection from the chosen subtype is a granted static" }
             require(scope !is ProtectionScope.ChosenCardName) { "Protection from the chosen card name is a granted static" }
-            // "Each mana value other than the chosen number" (Haktos) hangs off a choice too.
-            require(scope !is ProtectionScope.ManaValueOtherThan) { "Protection from each mana value other than N is a granted static" }
             // "From creatures your opponents control" (Crypsis) is granted, never printed.
             require(scope !is ProtectionScope.CardType || scope.controller == null) {
                 "Protection from a card type scoped by controller is a granted quality"
@@ -165,7 +164,7 @@ sealed interface KeywordAbility {
             is ProtectionScope.ActivatedAbilities -> "Protection from activated abilities"
             is ProtectionScope.TriggeredAbilities -> "Protection from triggered abilities"
             is ProtectionScope.ManaValueParity -> "Protection from each ${scope.parity.displayName} mana value"
-            is ProtectionScope.ManaValueOtherThan -> "Protection from each mana value other than ${scope.value}"
+            is ProtectionScope.ManaValue -> "Protection from ${scope.describe()}"
         }
     }
 
@@ -191,7 +190,7 @@ sealed interface KeywordAbility {
             require(scope !is ProtectionScope.ChosenCardType) { "Hexproof from the chosen card type is not supported" }
             require(scope !is ProtectionScope.ChosenSubtype) { "Hexproof from the chosen subtype is not supported" }
             require(scope !is ProtectionScope.ChosenCardName) { "Hexproof from the chosen card name is not supported" }
-            require(scope !is ProtectionScope.ManaValueOtherThan) { "Hexproof from each mana value other than N is not supported" }
+            require(scope !is ProtectionScope.ManaValue) { "Hexproof from a mana-value threshold is not supported" }
         }
 
         override val description: String = when (scope) {
@@ -216,7 +215,7 @@ sealed interface KeywordAbility {
             is ProtectionScope.ActivatedAbilities -> "Hexproof from activated abilities"
             is ProtectionScope.TriggeredAbilities -> "Hexproof from triggered abilities"
             is ProtectionScope.ManaValueParity -> "Hexproof from each ${scope.parity.displayName} mana value"
-            is ProtectionScope.ManaValueOtherThan -> "Hexproof from each mana value other than ${scope.value}"
+            is ProtectionScope.ManaValue -> "Hexproof from ${scope.describe()}"
         }
     }
 
@@ -409,6 +408,14 @@ sealed interface KeywordAbility {
      * - `Cycling(cost = "{2}")`                                                           — "Cycling {2}"
      * - `Cycling(cost = "{2}", searchFilter = Forest, displayPrefix = "Forestcycling")`   — "Forestcycling {2}"
      * - `Cycling(cost = "{1}{U}", searchFilter = BasicLand, displayPrefix = "Basic landcycling")` — "Basic landcycling {1}{U}"
+     * - `Cycling(nonManaCost = PayLife(2))`                                               — "Cycling—Pay 2 life"
+     *
+     * The activation cost is [cost] plus [nonManaCost] (CR 702.29a: "[Cost], Discard this card:
+     * Draw a card"). The mana half stays separate so cost increases, reductions and `{X}` read one
+     * [ManaCost] whatever else is paid; a card that cycles for no mana leaves it at {0}.
+     *
+     * @property nonManaCost A life payment (Street Wraith) or a sacrifice (Edge of Autumn) — the two
+     *   non-mana cycling costs the engine pays. Plain cycling only: no printed typecycling has one.
      *
      * Prefer the [typecycling] / [basicLandcycling] companion factories when constructing
      * typed variants — they hide the filter wiring.
@@ -416,11 +423,28 @@ sealed interface KeywordAbility {
     @SerialName("Cycling")
     @Serializable
     data class Cycling(
-        val cost: ManaCost,
+        val cost: ManaCost = ManaCost.ZERO,
         val searchFilter: GameObjectFilter? = null,
-        val displayPrefix: String = "Cycling"
+        val displayPrefix: String = "Cycling",
+        val nonManaCost: CostAtom? = null
     ) : KeywordAbility {
-        override val description: String = "$displayPrefix $cost"
+        init {
+            require(nonManaCost == null || nonManaCost is CostAtom.PayLife || nonManaCost is CostAtom.Sacrifice) {
+                "A non-mana cycling cost is a life payment or a sacrifice; got ${nonManaCost?.description}"
+            }
+            require(nonManaCost == null || searchFilter == null) {
+                "Typecycling with a non-mana cost isn't supported"
+            }
+            require(searchFilter == null || !cost.hasX) { "Typecycling with an {X} cost isn't supported" }
+        }
+
+        override val description: String = when {
+            nonManaCost == null -> "$displayPrefix $cost"
+            else -> {
+                val clause = nonManaCost.description.replaceFirstChar { it.uppercase() }
+                if (cost.isEmpty()) "$displayPrefix—$clause" else "$displayPrefix—$cost, $clause"
+            }
+        }
     }
 
     // =========================================================================
@@ -947,6 +971,34 @@ sealed interface KeywordAbility {
     }
 
     // =========================================================================
+    // Prowl
+    // =========================================================================
+
+    /**
+     * Prowl with a mana cost (CR 702.76, Morningtide).
+     * "Prowl [cost]" — you may pay [cost] rather than this spell's mana cost if a player was dealt
+     * combat damage this turn by a source that, at the time it dealt that damage, was under your
+     * control and had any of this spell's creature types (CR 702.76a). It follows the ordinary
+     * alternative-cost rules (601.2b, 601.2f–h): normal timing, one alternative cost per cast. The
+     * engine offers it from the hand only — an engine limit, not the rule's (CR 702.76a names no
+     * zone), the same as [Surge].
+     *
+     * The spell's creature types are its own (a Kindred Rogue sorcery is a Rogue spell; a
+     * changeling spell has every creature type). The engine records the creature types of each
+     * source that deals combat damage to a player, as they were at that moment, on its controller.
+     * The linked "if its prowl cost was paid" riders read `Conditions.ProwlCostWasPaid`, stamped by
+     * the engine on the spell and the permanent it becomes.
+     *
+     * Not [Surge]: the same alternative-cost shape, but a different legality gate (combat damage
+     * by a shared creature type, not another spell cast) and its own rider slot.
+     */
+    @SerialName("Prowl")
+    @Serializable
+    data class Prowl(val cost: ManaCost) : KeywordAbility {
+        override val description: String = "Prowl $cost"
+    }
+
+    // =========================================================================
     // Surge
     // =========================================================================
 
@@ -1062,12 +1114,33 @@ sealed interface KeywordAbility {
      * `SuspendCardFromHandHandler` special action) and a suspend granted at runtime to an
      * otherwise-ordinary card (e.g. Taigam, Master Opportunist, via
      * [Effects.Suspend]).
+     *
+     * @property timeCounters The printed N, or null for "Suspend X—{X}…" (Aeon Chronicler), where the
+     *   card gets as many time counters as the X announced for [cost]'s `{X}` (CR 107.3d). Null
+     *   exactly when [cost] contains `{X}`.
+     * @property minimumXValue The floor on that X — "X can't be 0." is `1`. Mirrors
+     *   [Flashback.minimumXValue]; 0 for a fixed suspend.
      */
     @SerialName("Suspend")
     @Serializable
-    data class Suspend(val cost: ManaCost, val timeCounters: Int) : KeywordAbility {
+    data class Suspend(
+        val cost: ManaCost,
+        val timeCounters: Int?,
+        val minimumXValue: Int = 0
+    ) : KeywordAbility {
+        init {
+            require((timeCounters == null) == cost.hasX) {
+                "Suspend takes its time counters from X exactly when its cost contains {X}: $timeCounters, $cost"
+            }
+            require(minimumXValue == 0 || cost.hasX) { "minimumXValue needs an {X} in the suspend cost" }
+        }
+
         override val keyword: Keyword = Keyword.SUSPEND
-        override val description: String = "Suspend $timeCounters—$cost"
+        override val description: String = buildString {
+            append("Suspend ${timeCounters ?: "X"}—$cost")
+            if (minimumXValue == 1) append(". X can't be 0.")
+            else if (minimumXValue > 1) append(". X can't be less than $minimumXValue.")
+        }
     }
 
     // =========================================================================
@@ -1735,31 +1808,41 @@ sealed interface KeywordAbility {
         /**
          * Create plain Cycling with mana cost from string.
          */
-        fun cycling(cost: String): KeywordAbility = Cycling(ManaCost.parse(cost))
+        fun cycling(cost: String): Cycling = Cycling(ManaCost.parse(cost))
+
+        /**
+         * Create plain Cycling with a non-mana cost — `cycling(Costs.PayLife(2))` (Street Wraith),
+         * `cycling(Costs.Sacrifice(GameObjectFilter.Land))` (Edge of Autumn).
+         */
+        fun cycling(cost: AbilityCost): Cycling {
+            val atom = (cost as? AbilityCost.Atom)?.atom
+            requireNotNull(atom) { "A non-mana cycling cost is a single cost atom; got ${cost.description}" }
+            return Cycling(nonManaCost = atom)
+        }
 
         /**
          * Create Typecycling for a subtype (e.g., "Forest", "Sliver"). Display text is
          * "${subtype}cycling $cost"; the search filter is "any card with that subtype".
          */
-        fun typecycling(subtype: String, cost: ManaCost): KeywordAbility = Cycling(
+        fun typecycling(subtype: String, cost: ManaCost): Cycling = Cycling(
             cost = cost,
             searchFilter = GameObjectFilter.Any.withSubtype(subtype),
             displayPrefix = "${subtype}cycling"
         )
 
-        fun typecycling(subtype: String, cost: String): KeywordAbility =
+        fun typecycling(subtype: String, cost: String): Cycling =
             typecycling(subtype, ManaCost.parse(cost))
 
         /**
          * Create Basic landcycling — search the library for any basic land card.
          */
-        fun basicLandcycling(cost: ManaCost): KeywordAbility = Cycling(
+        fun basicLandcycling(cost: ManaCost): Cycling = Cycling(
             cost = cost,
             searchFilter = GameObjectFilter.BasicLand,
             displayPrefix = "Basic landcycling"
         )
 
-        fun basicLandcycling(cost: String): KeywordAbility = basicLandcycling(ManaCost.parse(cost))
+        fun basicLandcycling(cost: String): Cycling = basicLandcycling(ManaCost.parse(cost))
 
         /**
          * Create Plot with mana cost from a string.
@@ -1777,6 +1860,14 @@ sealed interface KeywordAbility {
          * (CR 702.62). E.g. `suspend("{U}", 4)` for "Suspend 4—{U}".
          */
         fun suspend(cost: String, timeCounters: Int): KeywordAbility = Suspend(ManaCost.parse(cost), timeCounters)
+
+        /**
+         * Create printed "Suspend X—[cost]. X can't be 0." (CR 702.62) from a cost containing `{X}`:
+         * the player announces X as they suspend the card and it gets X time counters.
+         * E.g. `suspendX("{X}{3}{U}")` for Aeon Chronicler.
+         */
+        fun suspendX(cost: String, minimumXValue: Int = 1): KeywordAbility =
+            Suspend(ManaCost.parse(cost), timeCounters = null, minimumXValue = minimumXValue)
 
         /**
          * Create Morph with mana cost from string.
@@ -1996,6 +2087,12 @@ sealed interface KeywordAbility {
         fun surge(cost: String): KeywordAbility = Surge(ManaCost.parse(cost))
 
         /**
+         * Create Prowl with a mana cost from a string (CR 702.76). E.g. `prowl("{2}{U}")` for
+         * "Prowl {2}{U}".
+         */
+        fun prowl(cost: String): KeywordAbility = Prowl(ManaCost.parse(cost))
+
+        /**
          * Create Blitz from a mana cost string and an optional bundled non-mana cost (CR 702.152).
          * E.g. `blitz("{2}{R}")`, or `blitz("{2}{B}{B}", Costs.additional.PayLife(2))` for
          * "Blitz—{2}{B}{B}, Pay 2 life."
@@ -2135,7 +2232,15 @@ sealed interface KeywordAbility {
         fun annihilator(n: Int): KeywordAbility = Numeric(Keyword.ANNIHILATOR, n)
         fun bushido(n: Int): KeywordAbility = Numeric(Keyword.BUSHIDO, n)
         fun rampage(n: Int): KeywordAbility = Numeric(Keyword.RAMPAGE, n)
+        /** Absorb N (CR 702.64) — engine-live: the engine prevents the damage from the keyword alone; see [Absorb]. */
         fun absorb(n: Int): KeywordAbility = Numeric(Keyword.ABSORB, n)
+
+        /**
+         * The projected keyword a *granted* "absorb [n]" floats — `ABSORB_<n>` — for
+         * `GrantKeyword(KeywordAbility.grantedAbsorb(1), slivers)` ("All Sliver creatures have
+         * absorb 1", Lymph Sliver). Each grant is its own instance (CR 702.64c); see [Absorb].
+         */
+        fun grantedAbsorb(n: Int): String = Absorb.grantedKeyword(n)
         fun afflict(n: Int): KeywordAbility = Numeric(Keyword.AFFLICT, n)
         fun crew(n: Int, onceEachTurn: Boolean = false): KeywordAbility =
             Numeric(Keyword.CREW, n, onceEachTurn)

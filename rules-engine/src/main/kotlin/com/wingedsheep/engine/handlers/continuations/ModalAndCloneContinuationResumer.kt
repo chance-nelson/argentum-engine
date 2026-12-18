@@ -46,7 +46,10 @@ class ModalAndCloneContinuationResumer(
         resumer(KeywordActionOrderContinuation::class, ::resumeKeywordActionOrder),
         resumer(EffectCopyAuraEntryContinuation::class, ::resumeEffectCopyAuraEntry),
         resumer(EnteringAttackDefenderContinuation::class, ::resumeEnteringAttackDefender),
+        resumer(com.wingedsheep.engine.core.DevourEnteringTokenContinuation::class, ::resumeDevourEnteringToken),
         resumer(com.wingedsheep.engine.core.EnteringAttackChoiceContinuation::class, ::resumeEnteringAttackChoice),
+        resumer(com.wingedsheep.engine.core.TurnedFaceUpChoiceContinuation::class, ::resumeTurnedFaceUpChoice),
+        resumer(com.wingedsheep.engine.core.TurnedFaceUpCopyContinuation::class, ::resumeTurnedFaceUpCopy),
         resumer(CloneAuraEntryContinuation::class, ::resumeCloneAuraEntry),
         resumer(CloneEntersContinuation::class, ::resumeCloneEnters),
         resumer(MutateMergeContinuation::class, ::resumeMutateMerge),
@@ -98,6 +101,25 @@ class ModalAndCloneContinuationResumer(
     }
 
     /**
+     * Record what the controller picked for the next devour token (CR 702.82) and run the creating
+     * effect again: it asks for the following token, or creates every token once all are answered
+     * — sacrificing each token's picks as that token enters, so nothing about the board (the token
+     * count a creature doubler sets, the next token's choices) moves while questions are open.
+     */
+    private fun resumeDevourEnteringToken(
+        state: GameState, continuation: com.wingedsheep.engine.core.DevourEnteringTokenContinuation,
+        response: DecisionResponse, checkForMore: CheckForMore,
+    ): ExecutionResult {
+        if (response !is CardsSelectedResponse) return ExecutionResult.error(state, "Expected card selection response for devour")
+        val context = continuation.context.copy(
+            entryDevourPicks = continuation.context.entryDevourPicks + listOf(response.selectedCards)
+        )
+        val result = services.effectExecutorRegistry.execute(state, continuation.effect, context)
+        if (result.outcome !is Outcome.Done) return result.toExecutionResult()
+        return checkForMore(result.stateWithOutputsHandedOn(), result.events)
+    }
+
+    /**
      * Record what a creature that entered tapped and attacking through a global replacement is
      * attacking (CR 508.4) — [com.wingedsheep.engine.handlers.effects.EnteringAttackChoice].
      */
@@ -113,6 +135,41 @@ class ModalAndCloneContinuationResumer(
                 state, continuation.entrantId, continuation.controllerId, defender),
             emptyList(),
         )
+    }
+
+    /**
+     * Apply the choice a permanent made as it was turned face up —
+     * [com.wingedsheep.engine.handlers.effects.TurnedFaceUpChoice].
+     */
+    private fun resumeTurnedFaceUpChoice(
+        state: GameState, continuation: com.wingedsheep.engine.core.TurnedFaceUpChoiceContinuation,
+        response: DecisionResponse, checkForMore: CheckForMore,
+    ): ExecutionResult {
+        val modeId = (response as? OptionChosenResponse)?.let { continuation.modeOptionIds.getOrNull(it.optionIndex) }
+            ?: return ExecutionResult.error(state, "Expected one of the offered options")
+        return checkForMore(
+            com.wingedsheep.engine.handlers.effects.TurnedFaceUpChoice.answer(
+                state, continuation.entityId, modeId, services.cardRegistry),
+            emptyList(),
+        )
+    }
+
+    /**
+     * Make the permanent the copy its controller chose as it was turned face up, or leave it its
+     * own card on a decline — [com.wingedsheep.engine.handlers.effects.TurnedFaceUpChoice.answerCopy].
+     */
+    private fun resumeTurnedFaceUpCopy(
+        state: GameState, continuation: com.wingedsheep.engine.core.TurnedFaceUpCopyContinuation,
+        response: DecisionResponse, checkForMore: CheckForMore,
+    ): ExecutionResult {
+        if (response !is CardsSelectedResponse) return ExecutionResult.error(state, "Expected a creature to copy")
+        val turnUp = listOfNotNull(continuation.heldTurnUp)
+        val copiedId = response.selectedCards.firstOrNull() ?: return checkForMore(state, turnUp)
+        val (next, events) = com.wingedsheep.engine.handlers.effects.TurnedFaceUpChoice.answerCopy(
+            state, continuation.entityId, continuation.controllerId, copiedId, continuation.replacement,
+            services.cardRegistry,
+        ) ?: return checkForMore(state, turnUp)
+        return checkForMore(next, events + turnUp)
     }
 
     private fun resumeCloneAuraEntry(
@@ -1600,9 +1657,9 @@ class ModalAndCloneContinuationResumer(
         val events = mutableListOf<GameEvent>()
 
         // Sacrifice the chosen permanents.
-        val (afterSacrifice, sacrificeEvents) = sacrificeForDevour(newState, controllerId, sacrificed)
-        newState = afterSacrifice
-        events.addAll(sacrificeEvents)
+        val devour = com.wingedsheep.engine.handlers.effects.PermanentEntryReplacements.sacrificeForDevour(newState, services.zones, controllerId, sacrificed)
+        newState = devour.state
+        events.addAll(devour.events)
 
         // Place counters on the still-resolving spell entity. Devour counters go on the object
         // *as it enters* the battlefield (CR 702.82a), a placement under CR 122.6 — so the shared
@@ -1618,6 +1675,12 @@ class ModalAndCloneContinuationResumer(
                 )
             newState = placedState
             events.addAll(placedEvents)
+        }
+        // What it devoured (CR 702.82b) — "for each creature it devoured" (Marrow Chomper).
+        if (devour.devoured.isNotEmpty()) {
+            newState = newState.updateEntity(spellId) {
+                it.with(com.wingedsheep.engine.state.components.battlefield.DevouredComponent(devour.devoured))
+            }
         }
 
         // Complete the permanent entry.
@@ -1637,38 +1700,6 @@ class ModalAndCloneContinuationResumer(
         events.add(ResolvedEvent(spellId, cardComponent.name))
 
         return checkForMore(newState, events)
-    }
-
-    /**
-     * Sacrifice the permanents a player chose for a Devour as-enters replacement (CR 702.82,
-     * CR 701.21 — each goes to its owner's graveyard), emitting the sacrifice event and every
-     * zone-change event the moves produce.
-     *
-     * Shared by both devour entry paths — a permanent cast as a spell ([resumeDevourEnters]) and a
-     * token minted from a bare definition ([resumeDevourMintedToken]) — so the two cannot drift
-     * apart on what a devour sacrifice emits.
-     */
-    private fun sacrificeForDevour(
-        state: GameState,
-        controllerId: EntityId,
-        sacrificed: List<EntityId>,
-    ): Pair<GameState, List<GameEvent>> {
-        if (sacrificed.isEmpty()) return state to emptyList()
-        val events = mutableListOf<GameEvent>()
-        val names = sacrificed.map { id ->
-            state.getEntity(id)?.get<CardComponent>()?.name ?: "Unknown"
-        }
-        events.add(
-            com.wingedsheep.engine.core.PermanentsSacrificedEvent(controllerId, sacrificed, names)
-        )
-        var newState = com.wingedsheep.engine.handlers.effects.ZoneTransitionService
-            .trackPermanentSacrifice(state, sacrificed, controllerId)
-        for (permanentId in sacrificed) {
-            val result = services.zones.moveToZone(newState, permanentId, com.wingedsheep.sdk.core.Zone.GRAVEYARD)
-            newState = result.state
-            events.addAll(result.events)
-        }
-        return newState to events
     }
 
     /**
@@ -1696,19 +1727,19 @@ class ModalAndCloneContinuationResumer(
                 state, "Card definition not found: ${continuation.cardDefinitionId}"
             )
 
-        val (afterSacrifice, sacrificeEvents) = sacrificeForDevour(
-            state, continuation.controllerId, response.selectedCards
+        val devour = com.wingedsheep.engine.handlers.effects.PermanentEntryReplacements.sacrificeForDevour(
+            state, services.zones, continuation.controllerId, response.selectedCards
         )
 
         val minted = com.wingedsheep.engine.handlers.effects.token.TokenFromDefinition.mint(
-            state = afterSacrifice,
+            state = devour.state,
             cardDef = cardDef,
             controllerId = continuation.controllerId,
             cardRegistry = services.cardRegistry,
             staticAbilityHandler = com.wingedsheep.engine.mechanics.layers.StaticAbilityHandler(
                 services.cardRegistry
             ),
-            devourCounters = response.selectedCards.size * continuation.multiplier,
+            devoured = devour.devoured,
             predicateEvaluator = services.predicateEvaluator
         ).toExecutionResult()
 
@@ -1717,10 +1748,10 @@ class ModalAndCloneContinuationResumer(
         if (minted.outcome is Outcome.Paused) {
             return ExecutionResult.propagatePause(
                 minted.state,
-                sacrificeEvents + minted.events
+                devour.events + minted.events
             )
         }
-        return checkForMore(minted.state, sacrificeEvents + minted.events)
+        return checkForMore(minted.state, devour.events + minted.events)
     }
 
 
@@ -1866,13 +1897,16 @@ class ModalAndCloneContinuationResumer(
             )
         }
 
-        // More Aura copies owed — each gets its own host choice.
+        // More Aura copies owed — each gets its own host choice, judged on the same copied values
+        // (the copied Aura may have left the battlefield, or ceased to exist, since).
+        val prospective = executor.prospectiveCopy(
+            created.state, continuation.effect, continuation.context, continuation.controllerId
+        ) ?: return checkForMore(created.state, created.events.toList())
         val next = com.wingedsheep.engine.handlers.effects.token.AuraTokenHostChooser.pause(
             state = created.state,
             effect = continuation.effect,
             context = continuation.context,
-            auraDefinitionId = continuation.auraDefinitionId,
-            auraName = continuation.auraName,
+            prospective = prospective,
             controllerId = continuation.controllerId,
             remaining = remaining,
             cardRegistry = services.cardRegistry,

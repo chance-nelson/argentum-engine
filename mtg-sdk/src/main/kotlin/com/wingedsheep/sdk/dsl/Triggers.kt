@@ -2,6 +2,7 @@ package com.wingedsheep.sdk.dsl
 
 import com.wingedsheep.sdk.core.BendType
 import com.wingedsheep.sdk.core.CounterType
+import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Step
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.scripting.ControlChangeDirection
@@ -248,11 +249,15 @@ class ObjectTriggerSubject internal constructor(
     /**
      * "blocks". [attackerFilter] constrains the blocked attacker ("blocks a creature with flying");
      * [minBlockedAttackers] is "blocks two or more creatures" (Lairwatch Giant), a single trigger
-     * per combat. Both are [Triggers.self]-only — the detector's shared branch can't honour them.
+     * per combat, [Triggers.self]-only. With [attackerFilter] the trigger fires once **per matching
+     * blocked attacker**, with that attacker as the triggering entity ("that creature") — under
+     * [Triggers.self] (Skystinger) or [Triggers.attached] ("whenever equipped creature blocks a
+     * creature, that creature doesn't untap…", Shield of the Righteous; pass
+     * `GameObjectFilter.Creature` for "a creature").
      */
     fun blocks(attackerFilter: GameObjectFilter? = null, minBlockedAttackers: Int = 1): TriggerSpec {
-        require(attackerFilter == null || binding == TriggerBinding.SELF) {
-            "attackerFilter is only supported with TriggerBinding.SELF"
+        require(attackerFilter == null || binding == TriggerBinding.SELF || binding == TriggerBinding.ATTACHED) {
+            "attackerFilter is only supported with TriggerBinding.SELF or TriggerBinding.ATTACHED"
         }
         require(minBlockedAttackers >= 1) { "minBlockedAttackers must be at least 1" }
         require(minBlockedAttackers == 1 || binding == TriggerBinding.SELF) {
@@ -271,7 +276,8 @@ class ObjectTriggerSubject internal constructor(
      * (Sylvan Basilisk, "destroy that creature"). `by` also supports [Triggers.attached]. A
      * filtered SELF/ATTACHED subject is rejected: the event's filter axis is the blocker.
      * [oncePerCombat] (with `by`) is the "becomes blocked by **one or more** [filter] creatures"
-     * wording: one trigger however many matching creatures block (Hedron Blade).
+     * wording: one trigger however many matching creatures block, with the blocked creature as the
+     * triggering entity (Hedron Blade).
      * Under [Triggers.a] the subject filter is the blocked creature ("whenever a Beast becomes blocked").
      */
     fun becomesBlocked(by: GameObjectFilter? = null, oncePerCombat: Boolean = false): TriggerSpec {
@@ -295,10 +301,17 @@ class ObjectTriggerSubject internal constructor(
         return spec(BlocksOrBecomesBlockedByEvent(partnerFilter = by, oncePerCombat = oncePerCombat))
     }
 
-    /** "attacks and isn't blocked" — fires as declare blockers ends with no blocker assigned (CR 509.3g). */
+    /**
+     * "attacks and isn't blocked" — fires as declare blockers ends with no blocker assigned (CR 509.3g).
+     * Under [Triggers.a] / [Triggers.another] the subject filter picks the unblocked attacker
+     * ("whenever a Rogue you control attacks and isn't blocked"), which becomes the triggering entity.
+     */
     fun attacksAndIsntBlocked(): TriggerSpec {
-        unfiltered("attacksAndIsntBlocked")
-        return spec(BecomesUnblockedEvent)
+        if (binding == TriggerBinding.SELF || binding == TriggerBinding.ATTACHED) {
+            unfiltered("attacksAndIsntBlocked")
+            return spec(BecomesUnblockedEvent())
+        }
+        return spec(BecomesUnblockedEvent(filter = filter))
     }
 
     // ---- Damage ------------------------------------------------------------------------------
@@ -627,6 +640,13 @@ class ObjectTriggerSubject internal constructor(
 
     /** "becomes renowned" (CR 702.112b). */
     fun becomesRenowned(): TriggerSpec = spec(BecameRenownedEvent(filter = filterOrAny))
+
+    /**
+     * "'s [keyword] cost is paid" — `Triggers.self.keywordCostPaid(Keyword.ECHO)` is "when this
+     * creature's echo cost is paid" (Shah of Naar Isle).
+     */
+    fun keywordCostPaid(keyword: Keyword): TriggerSpec =
+        spec(KeywordCostPaidEvent(keyword = keyword, filter = filterOrAny))
 
     /** "becomes monstrous" (CR 701.37b). */
     fun becomesMonstrous(): TriggerSpec = spec(BecameMonstrousEvent(filter = filterOrAny))

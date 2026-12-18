@@ -1420,8 +1420,9 @@
                     "toughnessBonus": 3
                 },
                 "condition": {
-                    "type": "EnchantedCreatureHasSubtype",
-                    "subtype": "Zombie"
+                    "type": "EntityMatches",
+                    "entity": "EnchantedPermanent",
+                    "filter": "Zombie"
                 }
             },
             {
@@ -1434,8 +1435,9 @@
                 "condition": {
                     "type": "Not",
                     "condition": {
-                        "type": "EnchantedCreatureHasSubtype",
-                        "subtype": "Zombie"
+                        "type": "EntityMatches",
+                        "entity": "EnchantedPermanent",
+                        "filter": "Zombie"
                     }
                 }
             }
@@ -1725,8 +1727,10 @@
                                     "type": "GatherCards",
                                     "source": {
                                         "type": "BattlefieldMatching",
-                                        "filter": "creature ctrl:you",
-                                        "excludeSelf": true
+                                        "group": {
+                                            "baseFilter": "creature ctrl:you",
+                                            "excludeSelf": true
+                                        }
                                     },
                                     "storeAs": "stored0"
                                 },
@@ -2103,7 +2107,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "creature"
+                                "group": {
+                                    "baseFilter": "creature"
+                                }
                             },
                             "storeAs": "destroyAll_gathered"
                         },
@@ -2376,7 +2382,10 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "excludeSelf": true
+                        "group": {
+                            "baseFilter": {},
+                            "excludeSelf": true
+                        }
                     },
                     "storeAs": "linked_exile"
                 },
@@ -3369,7 +3378,7 @@
                         "type": "BoundVariable",
                         "name": "t0"
                     },
-                    "damageSource": "EnchantedCreature"
+                    "damageSource": "TriggeringEntity"
                 },
                 "targetRequirement": {
                     "type": "AnyTarget",
@@ -3493,11 +3502,11 @@
                     "effects": [
                         {
                             "type": "CantBeRegenerated",
-                            "target": "EnchantedCreature"
+                            "target": "TriggeringEntity"
                         },
                         {
                             "type": "MoveToZone",
-                            "target": "EnchantedCreature",
+                            "target": "TriggeringEntity",
                             "destination": "Graveyard",
                             "byDestruction": true
                         }
@@ -3645,11 +3654,11 @@
     "name": "Force Bubble",
     "manaCost": "{2}{W}{W}",
     "typeLine": "Enchantment",
-    "oracleText": "If damage would be dealt to you, put that many depletion counters on Force Bubble instead.\nWhen there are four or more depletion counters on Force Bubble, sacrifice it.\nAt the beginning of each end step, remove all depletion counters from Force Bubble.",
+    "oracleText": "If damage would be dealt to you, put that many depletion counters on this enchantment instead.\nWhen there are four or more depletion counters on this enchantment, sacrifice it.\nAt the beginning of each end step, remove all depletion counters from this enchantment.",
     "script": {
         "triggeredAbilities": [
             {
-                "id": "Force Bubble:1",
+                "id": "Force Bubble:2",
                 "trigger": {
                     "type": "StepEvent",
                     "step": "END",
@@ -3667,11 +3676,51 @@
                 }
             }
         ],
+        "stateTriggeredAbilities": [
+            {
+                "id": "Force Bubble:1",
+                "condition": {
+                    "type": "Compare",
+                    "left": {
+                        "type": "EntityProperty",
+                        "entity": "Self",
+                        "numericProperty": {
+                            "type": "CounterCount",
+                            "counterType": "DEPLETION"
+                        }
+                    },
+                    "operator": "GTE",
+                    "right": {
+                        "type": "Fixed",
+                        "amount": 4
+                    }
+                },
+                "effect": {
+                    "type": "SacrificeTarget",
+                    "target": "Self"
+                },
+                "descriptionOverride": "When there are four or more depletion counters on this enchantment, sacrifice it."
+            }
+        ],
         "replacementEffects": [
             {
-                "type": "ReplaceDamageWithCounters",
-                "counterType": "DEPLETION",
-                "sacrificeThreshold": 4
+                "type": "ReplaceDamageWith",
+                "replacementEffect": {
+                    "type": "AddDynamicCounters",
+                    "counterType": "DEPLETION",
+                    "amount": {
+                        "type": "ContextProperty",
+                        "key": "WOULD_BE_DAMAGE_AMOUNT"
+                    },
+                    "target": "Self"
+                },
+                "appliesTo": {
+                    "type": "DamageEvent",
+                    "recipient": {
+                        "type": "RecipientPlayer",
+                        "player": "You"
+                    }
+                }
             }
         ]
     },
@@ -3926,7 +3975,7 @@
                 "binding": "ATTACHED",
                 "effect": {
                     "type": "MoveToZone",
-                    "target": "EnchantedCreature",
+                    "target": "TriggeringEntity",
                     "destination": "Graveyard",
                     "byDestruction": true
                 }
@@ -4181,7 +4230,7 @@
                         "type": "ContextProperty",
                         "key": "TRIGGER_DAMAGE_AMOUNT"
                     },
-                    "target": "EnchantedCreature",
+                    "target": "DamageSource",
                     "damageSource": "Self"
                 }
             }
@@ -7487,7 +7536,7 @@
                 "binding": "ATTACHED",
                 "effect": {
                     "type": "MoveToZone",
-                    "target": "EnchantedCreature",
+                    "target": "TriggeringEntity",
                     "destination": "Graveyard",
                     "byDestruction": true
                 }

@@ -351,17 +351,19 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": {
-                            "cardPredicates": [
-                                "IsCreature",
-                                {
-                                    "type": "PowerGreaterThanEntity",
-                                    "reference": {
-                                        "type": "BoundVariable",
-                                        "name": "t0"
+                        "group": {
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsCreature",
+                                    {
+                                        "type": "PowerGreaterThanEntity",
+                                        "reference": {
+                                            "type": "BoundVariable",
+                                            "name": "t0"
+                                        }
                                     }
-                                }
-                            ]
+                                ]
+                            }
                         }
                     },
                     "storeAs": "destroyAll_gathered"
@@ -438,7 +440,7 @@
                 "effect": {
                     "type": "CreateToken",
                     "count": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "creature"

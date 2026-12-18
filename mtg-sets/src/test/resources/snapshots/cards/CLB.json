@@ -400,7 +400,7 @@
                                     "type": "PlayerHasMost",
                                     "player": "TriggeringPlayer",
                                     "amount": {
-                                        "type": "Count",
+                                        "type": "AggregateZone",
                                         "player": "You",
                                         "zone": "Hand"
                                     },
@@ -442,7 +442,10 @@
                                 "condition": {
                                     "type": "PlayerHasMost",
                                     "player": "TriggeringPlayer",
-                                    "amount": "YourLifeTotal",
+                                    "amount": {
+                                        "type": "LifeTotal",
+                                        "player": "You"
+                                    },
                                     "includeTies": false
                                 }
                             },
@@ -594,7 +597,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "creature nontoken"
+                        "group": {
+                            "baseFilter": "creature nontoken"
+                        }
                     },
                     "storeAs": "gathered0"
                 },
@@ -605,7 +610,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "creature"
+                                "group": {
+                                    "baseFilter": "creature"
+                                }
                             },
                             "storeAs": "destroyAll_gathered"
                         },
@@ -1158,7 +1165,7 @@
                         "condition": {
                             "type": "Compare",
                             "left": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": "You",
                                 "zone": "Library"
                             },
@@ -3372,7 +3379,9 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": "creature",
+                                    "group": {
+                                        "baseFilter": "creature"
+                                    },
                                     "player": "You"
                                 },
                                 "storeAs": "gathered0"

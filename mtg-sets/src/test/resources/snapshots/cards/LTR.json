@@ -78,7 +78,10 @@
                     "to": "Battlefield"
                 },
                 "effect": "GrantPlayerProtection",
-                "interveningIf": "WasCast"
+                "interveningIf": {
+                    "type": "WasCast",
+                    "caster": "You"
+                }
             },
             {
                 "id": "A-The One Ring:2",
@@ -166,7 +169,15 @@
                     "type": "Gated",
                     "gate": {
                         "type": "Gate.WhenCondition",
-                        "condition": "EnchantedCreatureIsLegendary"
+                        "condition": {
+                            "type": "EntityMatches",
+                            "entity": "TriggeringEntity",
+                            "filter": {
+                                "cardPredicates": [
+                                    "IsLegendary"
+                                ]
+                            }
+                        }
                     },
                     "then": {
                         "type": "CreateToken",
@@ -1256,8 +1267,15 @@
         ],
         "staticAbilities": [
             {
-                "type": "GrantKeyword",
-                "keyword": "REMOVE_COUNTER_TO_UNTAP"
+                "type": "GrantStaticAbility",
+                "ability": {
+                    "type": "GrantKeyword",
+                    "keyword": "REMOVE_COUNTER_TO_UNTAP",
+                    "filter": {
+                        "baseFilter": "permanent",
+                        "scope": "Self"
+                    }
+                }
             }
         ],
         "auraTarget": {
@@ -6957,7 +6975,15 @@
                     "type": "GrantKeyword",
                     "keyword": "MENACE"
                 },
-                "condition": "EnchantedCreatureIsLegendary"
+                "condition": {
+                    "type": "EntityMatches",
+                    "entity": "EquippedCreature",
+                    "filter": {
+                        "cardPredicates": [
+                            "IsLegendary"
+                        ]
+                    }
+                }
             }
         ]
     },
@@ -8762,15 +8788,13 @@
             "amount": {
                 "type": "Add",
                 "left": {
-                    "type": "Count",
+                    "type": "AggregateBattlefield",
                     "player": "You",
-                    "zone": "Battlefield",
                     "filter": "creature"
                 },
                 "right": {
-                    "type": "Count",
+                    "type": "AggregateBattlefield",
                     "player": "You",
-                    "zone": "Battlefield",
                     "filter": "Food"
                 }
             },
@@ -8848,9 +8872,8 @@
                 "effect": {
                     "type": "CreateToken",
                     "count": {
-                        "type": "Count",
+                        "type": "AggregateBattlefield",
                         "player": "You",
-                        "zone": "Battlefield",
                         "filter": "creature Human"
                     },
                     "power": 1,
@@ -9213,11 +9236,15 @@
                     "selection": {
                         "type": "ChooseExactly",
                         "count": {
-                            "type": "IfPositive",
-                            "amount": {
+                            "type": "Max",
+                            "left": {
+                                "type": "Fixed",
+                                "amount": 0
+                            },
+                            "right": {
                                 "type": "Subtract",
                                 "left": {
-                                    "type": "Count",
+                                    "type": "AggregateZone",
                                     "player": {
                                         "type": "ControllerOf",
                                         "targetDescription": "target creature"
@@ -10910,7 +10937,7 @@
         "power": {
             "type": "Dynamic",
             "source": {
-                "type": "Count",
+                "type": "AggregateZone",
                 "player": "You",
                 "zone": "Hand"
             }
@@ -11759,7 +11786,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "creature"
+                                "group": {
+                                    "baseFilter": "creature"
+                                }
                             },
                             "storeAs": "gathered0"
                         },
@@ -12478,11 +12507,13 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsCreature",
-                                        "IsNonlegendary"
-                                    ]
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsCreature",
+                                            "IsNonlegendary"
+                                        ]
+                                    }
                                 }
                             },
                             "storeAs": "destroyAll_gathered"
@@ -12510,7 +12541,7 @@
                     "body": {
                         "type": "LoseLife",
                         "amount": {
-                            "type": "Count",
+                            "type": "AggregateZone",
                             "player": "You",
                             "zone": "Graveyard",
                             "filter": "creature"
@@ -12773,7 +12804,7 @@
                                     {
                                         "type": "LoseLife",
                                         "amount": {
-                                            "type": "ManaValueSumOfCollection",
+                                            "type": "SumOfCollection",
                                             "collectionName": "milled"
                                         },
                                         "target": {
@@ -13027,7 +13058,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "Food",
+                                "group": {
+                                    "baseFilter": "Food"
+                                },
                                 "player": "You"
                             },
                             "storeAs": "gathered0"
@@ -15534,9 +15567,8 @@
                 "effect": {
                     "type": "DrawCards",
                     "count": {
-                        "type": "Count",
+                        "type": "AggregateBattlefield",
                         "player": "TargetOpponent",
-                        "zone": "Battlefield",
                         "filter": "creature tapped"
                     }
                 },
@@ -17781,7 +17813,9 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": "creature pow>=3"
+                        "group": {
+                            "baseFilter": "creature pow>=3"
+                        }
                     },
                     "storeAs": "destroyAll_gathered"
                 },
@@ -17983,7 +18017,7 @@
                         {
                             "type": "Amass",
                             "amount": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": {
                                     "type": "BoundVariable",
                                     "name": "t0"
@@ -18032,7 +18066,10 @@
                     "to": "Battlefield"
                 },
                 "effect": "GrantPlayerProtection",
-                "interveningIf": "WasCast"
+                "interveningIf": {
+                    "type": "WasCast",
+                    "caster": "You"
+                }
             },
             {
                 "id": "The One Ring:2",
@@ -18778,60 +18815,6 @@
     "colorIdentityOverride": [
         "WHITE"
     ]
-}
-
-// Trailblazer's Boots
-{
-    "name": "Trailblazer's Boots",
-    "manaCost": "{2}",
-    "typeLine": "Artifact — Equipment",
-    "oracleText": "Equipped creature has nonbasic landwalk. (It can't be blocked as long as defending player controls a nonbasic land.)\nEquip {2}",
-    "script": {
-        "activatedAbilities": [
-            {
-                "id": "Trailblazer's Boots:1",
-                "cost": {
-                    "type": "CostAtomWrapper",
-                    "atom": {
-                        "type": "AtomMana",
-                        "cost": "{2}"
-                    }
-                },
-                "effect": {
-                    "type": "AttachEquipment",
-                    "target": {
-                        "type": "BoundVariable",
-                        "name": "creature you control"
-                    }
-                },
-                "targetRequirements": [
-                    {
-                        "type": "TargetObject",
-                        "filter": {
-                            "baseFilter": "creature ctrl:you"
-                        },
-                        "id": "creature you control"
-                    }
-                ],
-                "timing": "SorcerySpeed",
-                "isEquipAbility": true
-            }
-        ],
-        "staticAbilities": [
-            {
-                "type": "GrantKeyword",
-                "keyword": "NONBASIC_LANDWALK"
-            }
-        ]
-    },
-    "equipCost": "{2}",
-    "metadata": {
-        "collectorNumber": "398",
-        "rarity": "RARE",
-        "artist": "Alexander Gering",
-        "flavorText": "\"Not idly do the leaves of Lórien fall.\"\n—Aragorn",
-        "imageUri": "https://cards.scryfall.io/normal/front/3/6/36ee958c-ae8c-49bd-9d85-0128ca19901c.jpg?1778748786"
-    }
 }
 
 // Treason of Isengard

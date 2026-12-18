@@ -33,6 +33,7 @@ export type GameAction =
   | ConcedeAction
   | UnlockRoomDoorAction
   | IgnoreStaticEffectAction
+  | StopDelayedTriggerAction
 
 // =============================================================================
 // Priority Actions
@@ -172,8 +173,8 @@ export interface CastSpellAction {
   readonly additionalManaForCounters?: number
   /**
    * The opponent promised this spell's gift additional cost (Bloomburrow gift — CR 702.174a), or
-   * absent when the gift wasn't promised. The server emits a `CastWithGift` variant of the normal
-   * cast per opponent; the client just plays the variant the player picked.
+   * absent when no recipient has been chosen. Permanents offer CastWithGift variants. Promised
+   * instant and sorcery modes prompt for a recipient during casting when needed.
    */
   readonly giftRecipient?: EntityId
   /**
@@ -275,6 +276,8 @@ export interface CycleCardAction {
    * cycling to cards in hand (Rhet-Tomb Mystic). Echoed back from the server's legal action.
    */
   readonly grantedBy?: EntityId
+  /** The permanents chosen for a "Cycling—Sacrifice a land" cost (Edge of Autumn). */
+  readonly costPayment?: AdditionalCostPayment
 }
 
 export interface TypecycleCardAction {
@@ -282,6 +285,13 @@ export interface TypecycleCardAction {
   readonly playerId: EntityId
   readonly cardId: EntityId
   readonly paymentStrategy?: PaymentStrategy
+  /**
+   * Which of the card's typecycling abilities (0-based, printed order) — a card may print several
+   * (swampcycling and mountaincycling). Echoed back from the server's legal action.
+   */
+  readonly variantIndex?: number
+  /** The permanent granting the typecycling ability (Homing Sliver); omitted for a printed one. */
+  readonly grantedBy?: EntityId
 }
 
 /**
@@ -329,6 +339,11 @@ export interface SuspendCardFromHandAction {
   readonly playerId: EntityId
   readonly cardId: EntityId
   readonly paymentStrategy?: PaymentStrategy
+  /**
+   * Chosen X for a "Suspend X—{X}…" cost (Aeon Chronicler), set by the xSelection pipeline phase.
+   * Omitted for a fixed suspend; if omitted on an X cost the engine raises its own ChooseNumber decision.
+   */
+  readonly xValue?: number
 }
 
 // =============================================================================
@@ -481,6 +496,14 @@ export interface IgnoreStaticEffectAction {
   readonly type: 'IgnoreStaticEffect'
   readonly playerId: EntityId
   readonly sourceId: EntityId
+  readonly paymentStrategy?: PaymentStrategy
+}
+
+/** Pay a waiting delayed trigger's stop cost so it never triggers (CR 116.2c, Quenchable Fire). */
+export interface StopDelayedTriggerAction {
+  readonly type: 'StopDelayedTrigger'
+  readonly playerId: EntityId
+  readonly delayedTriggerId: string
   readonly paymentStrategy?: PaymentStrategy
 }
 

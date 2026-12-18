@@ -1,10 +1,12 @@
 package com.wingedsheep.sdk.scripting.effects
 
 import com.wingedsheep.sdk.core.Keyword
+import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.scripting.Duration
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.text.TextReplacer
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -209,7 +211,7 @@ data class BecomeArtifactEffect(
 
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
         val newAbility = grantedAbility?.applyTextReplacement(replacer)
-        val newStatics = grantedStaticAbilities.map { it.applyTextReplacement(replacer) }
+        val newStatics = grantedStaticAbilities.applyTextReplacement(replacer)
         return if (newAbility !== grantedAbility || newStatics != grantedStaticAbilities) {
             copy(grantedAbility = newAbility, grantedStaticAbilities = newStatics)
         } else this
@@ -230,7 +232,8 @@ data class BecomeArtifactEffect(
  * This is the one-shot, fixed-set companion to expressing the same effect *continuously* through
  * [com.wingedsheep.sdk.scripting.GrantCardType] + [com.wingedsheep.sdk.scripting.LoseAllAbilities] +
  * [com.wingedsheep.sdk.scripting.SetBasePowerToughnessDynamicStatic] group statics on a permanent
- * (which take the same [DynamicAmount] P/T). Use the statics for the while-on-battlefield behavior;
+ * (which take the same [DynamicAmount] P/T), bundled in one
+ * [com.wingedsheep.sdk.scripting.CompositeStaticAbility] so every layer reaches the same objects. Use the statics for the while-on-battlefield behavior;
  * use this effect for the "this effect continues until end of turn" linger when the permanent that
  * generated those statics leaves — Titania's Song: "Each noncreature artifact ... becomes an
  * artifact creature with power and toughness each equal to its mana value. If this enchantment
@@ -520,8 +523,9 @@ data class AttachTargetEquipmentToCreatureEffect(
 }
 
 /**
- * Attach an Aura or Equipment that is already on the battlefield to **another** permanent that the
- * effect's controller chooses at resolution — the new host is not a target. Models "Attach target
+ * Attach an Aura or Equipment that is already on the battlefield to **another** permanent, or
+ * a card in [hostZone], that the effect's controller chooses at resolution — the new host is not a
+ * target. Models "Attach target
  * Aura attached to a creature to another creature" (Autumn-Tail, Kitsune Sage; Crown of the Ages)
  * and "Attach it to another permanent it can enchant" (Aura Graft).
  *
@@ -530,17 +534,40 @@ data class AttachTargetEquipmentToCreatureEffect(
  * currently attached to is excluded ("another"). With no such host the effect does nothing and the
  * attachment stays where it is (CR 701.3b). Hexproof and shroud don't matter: the host isn't targeted.
  *
- * @property attachment The Aura or Equipment to move (e.g. the ability's target).
- * @property hostFilter Which permanents are eligible new hosts, before the legality check.
+ * With [from] set, the effect moves **every** attachment in that pipeline collection onto **one**
+ * chosen host instead of moving [attachment] — "attach all Auras enchanting target permanent to
+ * another permanent with the same controller" (Glamer Spinners). The host must be one that *every*
+ * attachment could legally be attached to and none is attached to already; with no such host none
+ * of them move (the Glamer Spinners ruling), and an empty collection does nothing.
+ *
+ * With [hostZone] set to another zone the new host is a **card** there, in any player's zone, instead
+ * of a permanent — "attach this Aura to another instant card in a graveyard" (Spellweaver Volute).
+ * Only an Aura whose enchant ability names cards in that zone can go there (CR 702.5a), and an Aura
+ * attached to nothing may be attached too: its old host left as an earlier part of the same effect.
+ *
+ * @property attachment The Aura or Equipment to move (e.g. the ability's target). Ignored when
+ *   [from] is set.
+ * @property hostFilter Which objects are eligible new hosts, before the legality check.
+ * @property from Pipeline collection of attachments that all move onto the single chosen host, or
+ *   null to move only [attachment].
+ * @property hostZone The zone the new host is chosen from.
  */
 @SerialName("AttachToChosenHost")
 @Serializable
 data class AttachToChosenHostEffect(
     val attachment: EffectTarget = EffectTarget.ContextTarget(0),
-    val hostFilter: GameObjectFilter = GameObjectFilter.Creature
+    val hostFilter: GameObjectFilter = GameObjectFilter.Creature,
+    val from: String? = null,
+    val hostZone: Zone = Zone.BATTLEFIELD
 ) : Effect {
+    /** What the host is, as printed: "creature", "instant card in a graveyard". */
+    val hostDescription: String
+        get() = if (hostZone == Zone.BATTLEFIELD) hostFilter.description
+            else "${hostFilter.description} card in ${hostZone.displayName}"
+
     override val description: String =
-        "Attach ${attachment.description} to another ${hostFilter.description}"
+        if (from != null) "Attach all those attachments to another $hostDescription"
+        else "Attach ${attachment.description} to another $hostDescription"
 }
 
 /**

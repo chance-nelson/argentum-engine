@@ -18,6 +18,7 @@ import com.wingedsheep.engine.state.components.battlefield.PhasedOutComponent
 import com.wingedsheep.engine.state.components.battlefield.TappedComponent
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.ControllerComponent
+import com.wingedsheep.engine.state.components.stack.SpellOnStackComponent
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.Duration
 
@@ -44,9 +45,10 @@ import com.wingedsheep.sdk.scripting.Duration
  * - [Duration.WhileSourceAttachedToAffected]: keeps only affected objects the source Aura/Equipment
  *   is still attached to — it leaving, detaching, or moving to another host all end it.
  * - [Duration.WhileAffectedTapped]: drops any affected object that is no longer tapped.
+ * - [Duration.WhileAffectedEnchanted]: drops any affected object that no longer has an Aura attached.
  * - [Duration.WhileAffectedHasCounter]: drops any affected object that no longer carries the counter.
  * - [Duration.WhileControlledByController]: drops any affected object the effect's controller no
- *   longer controls.
+ *   longer controls — a permanent, or a spell still on the stack (the one gate that watches those).
  * - [Duration.WhileYouControlSource]: ends when the source leaves the battlefield OR its
  *   projected controller is no longer the effect's controller. Drops the entire effect (not
  *   per-affected) — the source-controller half is binary, the source either is or isn't yours.
@@ -226,6 +228,8 @@ class EndedDurationExpiryCheck : StateBasedActionCheck {
             if (!windowed) return@filterNot false
             val sourceId = permission.sourceId ?: return@filterNot true
             if (!battlefield.contains(sourceId)) return@filterNot true
+            // Back on the battlefield, but as a new object (CR 400.7): the window is over.
+            if (permission.sourceObject?.let(state::isCurrentObject) == false) return@filterNot true
             // Only the "for as long as **you** control it" window reads the controller. The
             // battlefield-only window (Shared Fate) must not, because its grantees are usually
             // other players — reading the controller there would revoke every opponent's grant
@@ -369,9 +373,16 @@ class EndedDurationExpiryCheck : StateBasedActionCheck {
                     }
                 }
 
+                // A spell counts too: suspend's haste ends when its caster loses control of "the spell
+                // or the permanent it becomes" (CR 702.62a).
                 Duration.WhileControlledByController ->
                     all.filterTo(LinkedHashSet()) { id ->
-                        !state.getBattlefield().contains(id) || projected.getController(id) == floating.controllerId
+                        when {
+                            state.getBattlefield().contains(id) -> projected.getController(id) == floating.controllerId
+                            id in state.stack ->
+                                state.getEntity(id)?.get<SpellOnStackComponent>()?.casterId == floating.controllerId
+                            else -> true
+                        }
                     }
 
                 is Duration.WhileYouControlSource -> {
@@ -414,6 +425,14 @@ class EndedDurationExpiryCheck : StateBasedActionCheck {
                             state.getEntity(id)?.has<TappedComponent>() == true
                     }
                 }
+
+                Duration.WhileAffectedEnchanted ->
+                    // "for as long as that creature is enchanted" (Rootwater Matriarch) — keep only
+                    // affected entities that still have an Aura attached (CR 611.2b). One-way, and
+                    // entities that left the battlefield are reaped by zone-change cleanup.
+                    all.filterTo(LinkedHashSet()) { id ->
+                        !state.getBattlefield().contains(id) || GrantDurationGate.isEnchanted(state, id)
+                    }
 
                 else -> all
             }

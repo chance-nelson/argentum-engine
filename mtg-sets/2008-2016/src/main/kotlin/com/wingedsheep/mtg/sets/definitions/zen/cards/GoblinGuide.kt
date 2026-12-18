@@ -1,6 +1,7 @@
 package com.wingedsheep.mtg.sets.definitions.zen.cards
 
 import com.wingedsheep.sdk.core.Keyword
+import com.wingedsheep.sdk.dsl.DynamicAmounts
 import com.wingedsheep.sdk.dsl.Effects
 import com.wingedsheep.sdk.dsl.Triggers
 import com.wingedsheep.sdk.dsl.card
@@ -18,18 +19,8 @@ import com.wingedsheep.sdk.scripting.references.Player
  * Whenever this creature attacks, defending player reveals the top card of their library. If it's a
  * land card, that player puts it into their hand.
  *
- * Feral Deceiver's second ability is the same read — a non-destructive pipeline gather of the top
- * card with `revealed = true`, so the card is shown to every player without ever leaving the
- * library, and the branch is a [GameObjectFilter.Land] test on what was revealed. Coiling Oracle
- * supplies the split that follows a reveal: [filterSplit] keeps the match in one slot and the rest
- * in another, and only the match moves.
- *
- * The rest is the only thing that differs, and it is the whole point of the card. Nothing is done
- * to a non-land: it stays on top, revealed and then unrevealed as the ability ends, because the
- * text asks for a reveal rather than a mill. The land goes to **its own player's** hand —
- * `Player.DefendingPlayer` on both the gather and the hand — so a trampled-over opponent digests
- * their own topdeck, and the attacker never touches their library. With the library empty the
- * reveal finds nothing, the filter matches nothing, and the ability does nothing.
+ * The defending player's top card is gathered and revealed; only a land is moved (to that player's
+ * hand) — a nonland card stays where it is, on top of their library.
  */
 val GoblinGuide = card("Goblin Guide") {
     manaCost = "{R}"
@@ -46,10 +37,13 @@ val GoblinGuide = card("Goblin Guide") {
     triggeredAbility {
         trigger = Triggers.self.attacks()
         effect = Effects.Pipeline {
-            val revealed = gather(CardSource.TopOfLibrary(1, Player.DefendingPlayer), revealed = true)
-            val (lands, notLands) = filterSplit(revealed, GameObjectFilter.Land)
-            toHand(lands, player = Player.DefendingPlayer, revealed = true)
+            val top = gather(CardSource.TopOfLibrary(DynamicAmounts.fixed(1), Player.DefendingPlayer))
+            reveal(top)
+            val (lands, _) = filterSplit(top, GameObjectFilter.Land)
+            toHand(lands, Player.DefendingPlayer)
         }
+        description = "Whenever this creature attacks, defending player reveals the top card of their " +
+            "library. If it's a land card, that player puts it into their hand."
     }
 
     metadata {

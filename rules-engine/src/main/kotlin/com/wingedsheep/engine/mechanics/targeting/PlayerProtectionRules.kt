@@ -63,8 +63,8 @@ object PlayerProtectionRules {
 
     /**
      * True if [playerId] has "hexproof from [quality]" (CR 702.11d, [PlayerHexproofFromComponent])
-     * against the source [sourceId] controlled by [casterId] — Veil of Summer. Hexproof never
-     * stops the player's own spells and abilities, and an unknown source matches no quality.
+     * against the source [sourceId] controlled by [casterId] — Veil of Summer. Only an
+     * opponent's spells and abilities are stopped, and an unknown source matches no quality.
      */
     fun hasHexproofFromSource(
         state: GameState,
@@ -74,7 +74,7 @@ object PlayerProtectionRules {
         predicateEvaluator: PredicateEvaluator
     ): Boolean {
         val grants = state.getEntity(playerId)?.get<PlayerHexproofFromComponent>()?.grants ?: return false
-        if (casterId == null || casterId == playerId || sourceId == null) return false
+        if (casterId == null || sourceId == null || !state.isOpponentOf(casterId, playerId)) return false
         return grants.any { scopeMatchesSource(state, playerId, it.scope, sourceId, casterId) } &&
             // CR 702.11e: "as though it didn't have hexproof" reaches "hexproof from [quality]" too.
             !HexproofSuppression.isPlayerSuppressedForCaster(state, playerId, casterId, predicateEvaluator = predicateEvaluator)
@@ -156,8 +156,8 @@ object PlayerProtectionRules {
             ProtectionScope.RingBearers -> if (sourceSnapshot != null) sourceSnapshot.wasRingBearer else SourceKindProtection.isRingBearer(state, sourceId)
             is ProtectionScope.ManaValueParity ->
                 (if (sourceSnapshot != null) sourceSnapshot.manaValue else SourceKindProtection.manaValue(state, sourceId))?.let(scope.parity::matches) == true
-            is ProtectionScope.ManaValueOtherThan ->
-                (if (sourceSnapshot != null) sourceSnapshot.manaValue else SourceKindProtection.manaValue(state, sourceId))?.let { it != scope.value } == true
+            is ProtectionScope.ManaValue ->
+                (if (sourceSnapshot != null) sourceSnapshot.manaValue else SourceKindProtection.manaValue(state, sourceId))?.let(scope::matches) == true
             // An ability kind is a property of the targeting spell-or-ability, not of the source
             // object this reading is given; no player-protection grant names one.
             ProtectionScope.ActivatedAbilities, ProtectionScope.TriggeredAbilities -> false
@@ -169,10 +169,14 @@ object PlayerProtectionRules {
             // elsewhere — and never a face-down source, which has no name (CR 708.2a).
             is ProtectionScope.ChosenCardName -> {
                 val chosen = ProtectionKeywords.chosenCardName(granter, scope.slot) ?: return false
-                val faceDown = if (sourceSnapshot != null) sourceSnapshot.wasFaceDown else if (onBattlefield) projected.isFaceDown(sourceId)
-                    else state.getEntity(sourceId)?.has<FaceDownComponent>() == true
-                val name = if (sourceSnapshot != null) sourceSnapshot.name else (if (onBattlefield) projected.getName(sourceId) else null) ?: card?.name
-                !faceDown && name.equals(chosen, ignoreCase = true)
+                val name = when {
+                    sourceSnapshot != null -> sourceSnapshot.name.takeUnless { sourceSnapshot.wasFaceDown }
+                    onBattlefield && projected.isFaceDown(sourceId) -> null
+                    else -> state.getEntity(sourceId)?.let {
+                        com.wingedsheep.engine.mechanics.ObjectNames.of(it, projected.getName(sourceId).takeIf { onBattlefield })
+                    }
+                }
+                com.wingedsheep.engine.mechanics.ObjectNames.share(name, chosen)
             }
         }
     }

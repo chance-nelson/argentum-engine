@@ -6,6 +6,7 @@ import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
 import com.wingedsheep.sdk.scripting.predicates.StatePredicate
 import com.wingedsheep.sdk.scripting.text.TextReplaceable
 import com.wingedsheep.sdk.scripting.text.TextReplacer
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 import kotlinx.serialization.Serializable
 
 /**
@@ -66,8 +67,7 @@ data class GameObjectFilter(
      *
      * Reads the predicates in [orderedCardPredicates] order, the same order [description] renders
      * them in, so the article always agrees with the word it precedes: "**an** Elf creature", not
-     * "a Elf creature". The only consumer pairs the two directly (`CostAtom`'s
-     * "from <article> <description> you control").
+     * "a Elf creature". Category choices and cost prompts pair the two directly.
      */
     val indefiniteArticle: String
         get() {
@@ -254,6 +254,9 @@ data class GameObjectFilter(
         val NonbasicLand = GameObjectFilter(
             cardPredicates = listOf(CardPredicate.IsLand, CardPredicate.Not(CardPredicate.IsBasicLand))
         )
+        private val basicLandTypes = Subtype.ALL_BASIC_LAND_TYPES.map { CardPredicate.HasBasicLandType(it) }
+        internal val BasicLandTypeCategories = basicLandTypes.map { Any.withCardPredicate(it) }
+
         /**
          * A land with one of the five basic land types (CR 205.3i) — Boseiju, Who Endures' "a
          * land card with a basic land type". Deliberately *not* [BasicLand]: a shockland
@@ -262,21 +265,14 @@ data class GameObjectFilter(
         val LandWithBasicLandType = GameObjectFilter(
             cardPredicates = listOf(
                 CardPredicate.IsLand,
-                CardPredicate.Or(
-                    listOf(
-                        CardPredicate.HasBasicLandType(Subtype.PLAINS.value),
-                        CardPredicate.HasBasicLandType(Subtype.ISLAND.value),
-                        CardPredicate.HasBasicLandType(Subtype.SWAMP.value),
-                        CardPredicate.HasBasicLandType(Subtype.MOUNTAIN.value),
-                        CardPredicate.HasBasicLandType(Subtype.FOREST.value),
-                    )
-                )
+                CardPredicate.Or(basicLandTypes)
             )
         )
         val Artifact = GameObjectFilter(cardPredicates = listOf(CardPredicate.IsArtifact))
         val Enchantment = GameObjectFilter(cardPredicates = listOf(CardPredicate.IsEnchantment))
         val Planeswalker = GameObjectFilter(cardPredicates = listOf(CardPredicate.IsPlaneswalker))
         val Battle = GameObjectFilter(cardPredicates = listOf(CardPredicate.IsBattle))
+        internal val PermanentTypeCategories = listOf(Artifact, Creature, Enchantment, Land, Planeswalker, Battle)
         val Instant = GameObjectFilter(cardPredicates = listOf(CardPredicate.IsInstant))
         val Sorcery = GameObjectFilter(cardPredicates = listOf(CardPredicate.IsSorcery))
         val Kindred = GameObjectFilter(cardPredicates = listOf(CardPredicate.IsKindred))
@@ -450,15 +446,21 @@ data class GameObjectFilter(
                 "('${controllerPredicate?.description}' vs '${other.controllerPredicate?.description}'). " +
                 "Compose them explicitly with withControllerPredicate(ControllerPredicate.And(...))."
         }
-        require(other.anyOf.isEmpty()) {
-            "Cannot AND a filter whose right-hand side carries an anyOf union " +
-                "('${other.description}') — the union branches would be silently dropped. " +
-                "Restructure so the union is the left-hand side, or distribute the AND over the branches."
+        // A node holds one union. For (A or B) and (C or D), share the right
+        // union beneath each left branch, keeping both sets of common gates here.
+        val branches = when {
+            anyOf.isEmpty() -> other.anyOf
+            other.anyOf.isEmpty() -> anyOf
+            else -> {
+                val right = GameObjectFilter(anyOf = other.anyOf)
+                anyOf.map { it and right }
+            }
         }
         return copy(
             cardPredicates = cardPredicates + other.cardPredicates,
             statePredicates = statePredicates + other.statePredicates,
-            controllerPredicate = controllerPredicate ?: other.controllerPredicate
+            controllerPredicate = controllerPredicate ?: other.controllerPredicate,
+            anyOf = branches
         )
     }
 
@@ -496,18 +498,9 @@ data class GameObjectFilter(
     }
 
     override fun applyTextReplacement(replacer: TextReplacer): GameObjectFilter {
-        var changed = false
-        val newPredicates = cardPredicates.map {
-            val new = it.applyTextReplacement(replacer)
-            if (new !== it) changed = true
-            new
-        }
-        val newAnyOf = anyOf.map {
-            val new = it.applyTextReplacement(replacer)
-            if (new !== it) changed = true
-            new
-        }
-        return if (changed) copy(cardPredicates = newPredicates, anyOf = newAnyOf) else this
+        val newPredicates = cardPredicates.applyTextReplacement(replacer)
+        val newAnyOf = anyOf.applyTextReplacement(replacer)
+        return if (newPredicates !== cardPredicates || newAnyOf !== anyOf) copy(cardPredicates = newPredicates, anyOf = newAnyOf) else this
     }
 }
 

@@ -101,6 +101,48 @@ class SetArchetypesTest : StringSpec({
         synergies.archetypes.map { it.colors.toSet() } shouldContainExactly ALL_COLOR_PAIRS.toList()
     }
 
+    "Conflux exposes its five shard archetypes, none tribal" {
+        val synergies = requireNotNull(SetArchetypes.getForSet("con"))
+
+        synergies.setName shouldBe "Conflux"
+        synergies.archetypes.map { it.name } shouldContainExactly listOf(
+            "Bant Exalted",
+            "Esper Artifacts",
+            "Grixis Control",
+            "Jund Sacrifice",
+            "Naya Domain",
+        )
+        synergies.archetypes.map { it.colors.toSet() } shouldContainExactly listOf(
+            setOf(Color.GREEN, Color.WHITE, Color.BLUE),
+            setOf(Color.WHITE, Color.BLUE, Color.BLACK),
+            setOf(Color.BLUE, Color.BLACK, Color.RED),
+            setOf(Color.BLACK, Color.RED, Color.GREEN),
+            setOf(Color.RED, Color.GREEN, Color.WHITE),
+        )
+        synergies.archetypes.all { it.creatureTypes.isEmpty() } shouldBe true
+    }
+
+    "Alara Reborn exposes its five shard archetypes, none tribal" {
+        val synergies = requireNotNull(SetArchetypes.getForSet("arb"))
+
+        synergies.setName shouldBe "Alara Reborn"
+        synergies.archetypes.map { it.name } shouldContainExactly listOf(
+            "Bant Exalted",
+            "Esper Artifacts",
+            "Grixis Control",
+            "Jund Cascade",
+            "Naya Giants",
+        )
+        synergies.archetypes.map { it.colors.toSet() } shouldContainExactly listOf(
+            setOf(Color.GREEN, Color.WHITE, Color.BLUE),
+            setOf(Color.WHITE, Color.BLUE, Color.BLACK),
+            setOf(Color.BLUE, Color.BLACK, Color.RED),
+            setOf(Color.BLACK, Color.RED, Color.GREEN),
+            setOf(Color.RED, Color.GREEN, Color.WHITE),
+        )
+        synergies.archetypes.all { it.creatureTypes.isEmpty() } shouldBe true
+    }
+
     "Fate Reforged exposes its five clan wedge archetypes, none tribal" {
         val synergies = requireNotNull(SetArchetypes.getForSet("frf"))
 
@@ -747,6 +789,123 @@ class SetArchetypesTest : StringSpec({
             "Rakdos Spectacle" to setOf(Color.BLACK, Color.RED),
             "Gruul Riot" to setOf(Color.RED, Color.GREEN),
             "Simic Adapt" to setOf(Color.GREEN, Color.BLUE),
+        )
+        synergies.archetypes.all { it.creatureTypes.isEmpty() } shouldBe true
+    }
+
+    "Shards of Alara exposes one archetype per shard" {
+        val synergies = SetArchetypes.getForSet("ALA")!!
+
+        synergies.setName shouldBe "Shards of Alara"
+        synergies.archetypes.associate { it.name to it.colors.toSet() } shouldBe mapOf(
+            "Bant Exalted" to setOf(Color.GREEN, Color.WHITE, Color.BLUE),
+            "Esper Artifacts" to setOf(Color.WHITE, Color.BLUE, Color.BLACK),
+            "Grixis Unearth" to setOf(Color.BLUE, Color.BLACK, Color.RED),
+            "Jund Devour" to setOf(Color.BLACK, Color.RED, Color.GREEN),
+            "Naya Big Creatures" to setOf(Color.RED, Color.GREEN, Color.WHITE),
+        )
+        synergies.archetypes.all { it.creatureTypes.isEmpty() } shouldBe true
+    }
+
+    "Future Sight has no gold signposts, so it models six colour pairs from its mechanics" {
+        val synergies = SetArchetypes.getForSet("FUT")!!
+
+        synergies.setName shouldBe "Future Sight"
+        synergies.archetypes.associate { it.name to it.colors.toSet() } shouldBe mapOf(
+            "Shadow" to setOf(Color.WHITE, Color.BLACK),
+            "Hellbent" to setOf(Color.BLACK, Color.RED),
+            "Skies" to setOf(Color.WHITE, Color.BLUE),
+            "Saproling Swarm" to setOf(Color.GREEN, Color.WHITE),
+            "Storm and Suspend" to setOf(Color.BLUE, Color.RED),
+            "Sliver Hive" to setOf(Color.RED, Color.GREEN),
+        )
+    }
+
+    "Planar Chaos exposes its five enemy-pair Sliver signpost archetypes" {
+        val synergies = SetArchetypes.getForSet("PLC")!!
+
+        synergies.setName shouldBe "Planar Chaos"
+        synergies.archetypes.associate { it.name to it.colors.toSet() } shouldBe mapOf(
+            "Sliver Beatdown" to setOf(Color.RED, Color.WHITE),
+            "Rebels" to setOf(Color.WHITE, Color.BLACK),
+            "Saproling Attrition" to setOf(Color.BLACK, Color.GREEN),
+            "Suspend Value" to setOf(Color.GREEN, Color.BLUE),
+            "Time Counters" to setOf(Color.BLUE, Color.RED),
+        )
+    }
+
+    "Morningtide exposes its seven class-tribal archetypes" {
+        val synergies = SetArchetypes.getForSet("MOR")!!
+
+        synergies.setName shouldBe "Morningtide"
+        synergies.archetypes.associate { it.name to it.colors.toSet() } shouldBe mapOf(
+            "Kithkin Soldiers" to setOf(Color.WHITE, Color.GREEN),
+            "Merfolk Wizards" to setOf(Color.WHITE, Color.BLUE),
+            "Faerie Rogues" to setOf(Color.BLUE, Color.BLACK),
+            "Goblin Rogues" to setOf(Color.BLACK, Color.RED),
+            "Treefolk Shamans" to setOf(Color.BLACK, Color.GREEN),
+            "Warriors" to setOf(Color.RED, Color.GREEN),
+            "Elemental Shamans" to setOf(Color.BLUE, Color.RED),
+        )
+        synergies.archetypes.all { it.creatureTypes.isNotEmpty() } shouldBe true
+    }
+
+    "Shadowmoor exposes one archetype per allied colour pair" {
+        val synergies = SetArchetypes.getForSet("SHM")!!
+
+        synergies.setName shouldBe "Shadowmoor"
+        synergies.archetypes.associate { it.name to it.colors.toSet() } shouldBe mapOf(
+            "White-Blue Fliers" to setOf(Color.WHITE, Color.BLUE),
+            "Blue-Black Evasion" to setOf(Color.BLUE, Color.BLACK),
+            "Black-Red Wither" to setOf(Color.BLACK, Color.RED),
+            "Red-Green Aggro" to setOf(Color.RED, Color.GREEN),
+            "Green-White Persist" to setOf(Color.GREEN, Color.WHITE),
+        )
+        synergies.archetypes.all { it.creatureTypes.isEmpty() } shouldBe true
+    }
+
+    "Eventide exposes one archetype per enemy colour pair" {
+        val synergies = SetArchetypes.getForSet("EVE")!!
+
+        synergies.setName shouldBe "Eventide"
+        synergies.archetypes.associate { it.name to it.colors.toSet() } shouldBe mapOf(
+            "White-Black Persist" to setOf(Color.WHITE, Color.BLACK),
+            "Blue-Red Spells" to setOf(Color.BLUE, Color.RED),
+            "Black-Green Counters" to setOf(Color.BLACK, Color.GREEN),
+            "Red-White Aggro" to setOf(Color.RED, Color.WHITE),
+            "Green-Blue Tempo" to setOf(Color.GREEN, Color.BLUE),
+        )
+        synergies.archetypes.all { it.creatureTypes.isEmpty() } shouldBe true
+    }
+
+    "Tenth Edition models its colour pairs as core-set archetypes" {
+        val synergies = SetArchetypes.getForSet("10E")!!
+
+        synergies.setName shouldBe "Tenth Edition"
+        synergies.archetypes.associate { it.name to it.colors.toSet() } shouldBe mapOf(
+            "Fliers" to setOf(Color.WHITE, Color.BLUE),
+            "Control" to setOf(Color.BLUE, Color.BLACK),
+            "Aggro" to setOf(Color.BLACK, Color.RED),
+            "Big Creatures" to setOf(Color.RED, Color.GREEN),
+            "Auras" to setOf(Color.GREEN, Color.WHITE),
+            "Burn Tempo" to setOf(Color.BLUE, Color.RED),
+            "Graveyard Value" to setOf(Color.BLACK, Color.GREEN),
+        )
+        synergies.archetypes.all { it.creatureTypes.isEmpty() } shouldBe true
+    }
+
+    "Magic 2010 models its colour pairs as core-set archetypes" {
+        val synergies = SetArchetypes.getForSet("M10")!!
+
+        synergies.setName shouldBe "Magic 2010"
+        synergies.archetypes.associate { it.name to it.colors.toSet() } shouldBe mapOf(
+            "Fliers" to setOf(Color.WHITE, Color.BLUE),
+            "Control" to setOf(Color.BLUE, Color.BLACK),
+            "Aggro" to setOf(Color.BLACK, Color.RED),
+            "Big Creatures" to setOf(Color.RED, Color.GREEN),
+            "Go Wide" to setOf(Color.GREEN, Color.WHITE),
+            "Burn Tempo" to setOf(Color.BLUE, Color.RED),
+            "Graveyard Value" to setOf(Color.BLACK, Color.GREEN),
         )
         synergies.archetypes.all { it.creatureTypes.isEmpty() } shouldBe true
     }

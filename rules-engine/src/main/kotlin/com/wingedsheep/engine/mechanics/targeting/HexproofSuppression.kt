@@ -1,15 +1,15 @@
 package com.wingedsheep.engine.mechanics.targeting
 
+import com.wingedsheep.engine.mechanics.matchesStaticGroup
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.engine.state.GameState
-import com.wingedsheep.engine.mechanics.durations.GrantDurationGate
 import com.wingedsheep.engine.state.components.battlefield.SuppressesHexproofForGroupComponent
+import com.wingedsheep.engine.state.components.identity.ControllerComponent
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.SuppressHexproofForGroup
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
-import com.wingedsheep.sdk.scripting.filters.unified.Scope
 import com.wingedsheep.sdk.scripting.references.Player
 
 /**
@@ -24,6 +24,26 @@ import com.wingedsheep.sdk.scripting.references.Player
  * Hexproof bypass is per-caster: only suppressors controlled by [casterId] grant the bypass.
  */
 object HexproofSuppression {
+
+    /**
+     * Whether hexproof on [targetId], plain or "from [quality]", stops [casterId]'s spells and
+     * abilities: only an opponent of its controller is stopped (CR 702.11b), so neither that player nor
+     * their teammates are, and a suppressor [casterId] controls lifts it. The caller checks that
+     * [targetId] has the hexproof; every permanent-targeting reader asks this for the rest.
+     */
+    fun hexproofStops(
+        state: GameState,
+        projected: ProjectedState,
+        targetId: EntityId,
+        casterId: EntityId,
+        predicateEvaluator: PredicateEvaluator
+    ): Boolean {
+        val controller = projected.getController(targetId)
+            ?: state.getEntity(targetId)?.get<ControllerComponent>()?.playerId
+            ?: return false
+        return state.isOpponentOf(casterId, controller) &&
+            !isSuppressedForCaster(state, projected, targetId, casterId, predicateEvaluator)
+    }
 
     /**
      * One live "as though they didn't have hexproof" grant: whose spells and abilities it frees
@@ -54,36 +74,28 @@ object HexproofSuppression {
                 ?.get<SuppressesHexproofForGroupComponent>() ?: return@mapNotNull null
             Suppressor(suppressorId, casterId, component.filters, component.players)
         }
-        if (state.grantedStaticAbilities.isEmpty()) return printed
-        val granted = state.grantedStaticAbilities.asSequence().mapNotNull { grant ->
+        if (projected.liveStaticGrants.isEmpty()) return printed
+        val granted = projected.liveStaticGrants.asSequence().mapNotNull { grant ->
             val ability = grant.ability as? SuppressHexproofForGroup ?: return@mapNotNull null
             val holder = grant.entityId
             val isPlayer = holder in state.turnOrder
-            if (!isPlayer && (holder !in battlefield || projected.hasLostAllAbilities(holder))) return@mapNotNull null
+            if (!isPlayer && holder !in battlefield) return@mapNotNull null
             val you = if (isPlayer) holder else projected.getController(holder)
             if (you != casterId) return@mapNotNull null
-            if (!GrantDurationGate.holds(state, holder, grant.sourceId, grant.duration)) return@mapNotNull null
             Suppressor(holder, you, listOf(ability.filter), listOfNotNull(ability.players))
         }
         return printed + granted
     }
 
-    fun isSuppressedForCaster(
+    private fun isSuppressedForCaster(
         state: GameState,
         projected: ProjectedState,
         targetId: EntityId,
         casterId: EntityId,
         predicateEvaluator: PredicateEvaluator
     ): Boolean = suppressorsFor(state, projected, casterId).any { suppressor ->
-        val ctx = PredicateContext(controllerId = suppressor.youId, sourceId = suppressor.holderId)
-        suppressor.filters.any { groupFilter ->
-            when {
-                groupFilter.scope !is Scope.Battlefield -> false
-                groupFilter.excludeSelf && targetId == suppressor.holderId -> false
-                else -> predicateEvaluator.matches(
-                    state, projected, targetId, groupFilter.baseFilter, ctx
-                )
-            }
+        suppressor.filters.any { group ->
+            predicateEvaluator.matchesStaticGroup(state, projected, suppressor.holderId, targetId, group, suppressor.youId)
         }
     }
 

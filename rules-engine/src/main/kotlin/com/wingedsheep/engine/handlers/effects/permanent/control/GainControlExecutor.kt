@@ -149,6 +149,7 @@ class GainControlExecutor : EffectExecutor<GainControlEffect> {
         Duration.WhileAffectedAttachedToSource,
         Duration.WhileControlledByController,
         Duration.WhileAffectedTapped,
+        Duration.WhileAffectedEnchanted,
         is Duration.WhileAffectedHasCounter -> true
         else -> false
     }
@@ -197,7 +198,9 @@ class GainControlExecutor : EffectExecutor<GainControlEffect> {
             spell: SpellOnStackComponent,
             newControllerId: EntityId
         ): GameState = state.updateEntity(spellId) { container ->
-            val updated = container.with(spell.copy(casterId = newControllerId))
+            val updated = container.with(
+                spell.copy(casterId = newControllerId, originalCasterId = spell.castBy)
+            )
             if (updated.has<ControllerComponent>()) updated.with(ControllerComponent(newControllerId)) else updated
         }
     }

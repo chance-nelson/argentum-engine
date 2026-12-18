@@ -107,9 +107,12 @@ data object CastFromHandComponent : Component
  * Marks a permanent that entered the battlefield by resolving as a cast spell, from whatever zone
  * it was cast — including the command zone, which has no zone-specific marker. "If you cast it" /
  * "if it wasn't cast" (Preston, the Vanisher) read this rather than OR-ing the per-zone markers.
+ *
+ * [castBy] is the player who cast it, who needn't be the player it entered under: the spell may
+ * have changed control on the stack (Commandeer). Null only in states saved before it was recorded.
  */
 @Serializable
-data object WasCastComponent : Component
+data class WasCastComponent(val castBy: EntityId? = null) : Component
 
 /**
  * Marks a permanent as having been cast from a graveyard (e.g., flashback, encore,
@@ -123,8 +126,8 @@ data object CastFromGraveyardComponent : Component
 /**
  * Marks a permanent as having been cast from a library (e.g. an ongoing "you may cast … from
  * the top of your library" permission). Added when a spell resolves with castFromZone == LIBRARY.
- * Used by riders that care whether an entering creature was cast from the library (e.g. Mikey &
- * Don: "if you cast a creature spell this way, it enters with an additional +1/+1 counter").
+ * Read by "if you cast it from your library" conditions. A permission's own "if you cast a spell
+ * this way" is its `castThisWayRider`, frozen onto the spell, not this mark.
  */
 @Serializable
 data object CastFromLibraryComponent : Component
@@ -708,6 +711,17 @@ data class LastKnownPermanentComponent(
 data object EnteredThisTurnComponent : Component
 
 /**
+ * The turn ([turn] = `GameState.turnNumber`) this permanent entered the battlefield, for entries
+ * before the current turn. `TurnManager.startTurn` stamps it from [EnteredThisTurnComponent] as each
+ * turn ends — so every entry path that sets the marker is covered — and it is stripped when the
+ * permanent leaves the battlefield (CR 400.7). Read through
+ * `PermanentEntryTracker.enteredOnTurn`, which answers the current turn from the marker. Backs
+ * `StatePredicate.EnteredSinceYourLastTurnEnded` (Premature Burial).
+ */
+@Serializable
+data class EnteredOnTurnComponent(val turn: Int) : Component
+
+/**
  * Permanent was exerted (CR 701.43a) — it won't untap during its controller's next untap step.
  *
  * Unlike a stun counter (CR 122.1d), which is only consumed when it actually prevents an untap,
@@ -1153,7 +1167,8 @@ data class DamageSourceLki(
         // `or` wraps a multi-predicate branch (Creature.withSubtype(...)) in an And.
         is com.wingedsheep.sdk.scripting.predicates.CardPredicate.And -> predicate.predicates.all(::matchesCard)
         is com.wingedsheep.sdk.scripting.predicates.CardPredicate.HasSubtype -> predicate.subtype in sourceSubtypes
-        is com.wingedsheep.sdk.scripting.predicates.CardPredicate.NameEquals -> predicate.name == sourceName
+        is com.wingedsheep.sdk.scripting.predicates.CardPredicate.NameEquals ->
+            com.wingedsheep.engine.mechanics.ObjectNames.share(predicate.name, sourceName)
         else -> false
     }
 }
@@ -1392,16 +1407,18 @@ data class GrantsCantLoseGameFromLifeComponent(
 ) : Component, ControllerGrantMarker
 
 /**
- * Marks a permanent as granting "all damage is dealt to you as though its source had infect" to
- * its controller ([com.wingedsheep.sdk.scripting.DamageToYouAsThoughInfect], Phyrexian Unlife).
- * Read by the damage-to-player result through
- * [com.wingedsheep.engine.handlers.effects.DamageUtils.playerDealtDamageAsThoughInfect]; damage to
- * permanents is unaffected. Controller-scoped, not team-wide. Leaves with the permanent.
+ * Marks a permanent as making damage be dealt as though its source had [keyword]
+ * ([com.wingedsheep.sdk.scripting.DamageAsThoughSourceHad]): to its controller only
+ * ([recipients] YOU, Phyrexian Unlife) or to everything (ALL, Everlasting Torment). Read through
+ * [com.wingedsheep.engine.handlers.effects.DamageUtils.dealtDamageAsThough] by the damage results
+ * to players and creatures. Leaves with the permanent.
  *
  * See [ControllerGrantMarker] for why [condition] travels on the marker.
  */
 @Serializable
-data class GrantsDamageToYouAsThoughInfectComponent(
+data class GrantsDamageAsThoughSourceHadComponent(
+    val keyword: com.wingedsheep.sdk.core.Keyword,
+    val recipients: com.wingedsheep.sdk.scripting.AsThoughDamageRecipients,
     override val condition: Condition? = null
 ) : Component, ControllerGrantMarker
 
@@ -2000,3 +2017,21 @@ data object MayCastFromGraveyardUsedThisTurnComponent : Component
 data class CastFromTopOfLibraryUsesThisTurnComponent(
     val uses: Int = 1
 ) : Component
+
+/**
+ * The permanents this permanent devoured as it entered (CR 702.82b: "the number of creatures the
+ * permanent devoured" is the number sacrificed this way), each as it last existed on the
+ * battlefield — read by [com.wingedsheep.sdk.scripting.values.EntityNumericProperty.DevouredCount]
+ * for Marrow Chomper's "you gain 2 life for each creature it devoured", and through its filter for
+ * Voracious Dragon's "twice the number of Goblins it devoured". Absent means it devoured nothing.
+ *
+ * A fact about this object only: stripped when it leaves the battlefield and re-enters as a new
+ * object (CR 400.7), but re-attached off the battlefield as last-known information so an enters
+ * trigger that resolves after its source died still reads the count (CR 608.2h).
+ */
+@Serializable
+data class DevouredComponent(
+    val devoured: List<com.wingedsheep.engine.state.components.stack.EntitySnapshot>,
+) : Component {
+    val count: Int get() = devoured.size
+}

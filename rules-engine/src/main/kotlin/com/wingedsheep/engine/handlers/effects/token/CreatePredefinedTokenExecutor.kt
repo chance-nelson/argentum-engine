@@ -79,7 +79,8 @@ class CreatePredefinedTokenExecutor(
         // replacement; a batch already redirected its whole event.
         val tokenControllerId = if (TokenCreationBatch.active(context)) wouldBeControllerId
         else when (val redirect = TokenCreationReplacementHelper.redirectController(
-            state, wouldBeControllerId, context, rootEffect, amountEvaluator.predicates
+            state, wouldBeControllerId, prospectiveToken(cardDef, effect, wouldBeControllerId),
+            context, rootEffect, amountEvaluator.predicates
         )) {
             is TokenControllerRedirect.Resolved -> redirect.controllerId
             is TokenControllerRedirect.Ask -> return redirect.result
@@ -163,6 +164,7 @@ class CreatePredefinedTokenExecutor(
                 name = effect.tokenType,
                 manaCost = cardDef.manaCost,
                 typeLine = cardDef.typeLine,
+                oracleText = cardDef.oracleText,
                 baseStats = cardDef.creatureStats,
                 baseKeywords = cardDef.keywords,
                 // A token has no mana cost unless its creator defines one (CR 202.1b) — the
@@ -283,6 +285,7 @@ class CreatePredefinedTokenExecutor(
         name = effect.tokenType,
         manaCost = cardDef.manaCost,
         typeLine = cardDef.typeLine,
+        oracleText = cardDef.oracleText,
         baseStats = cardDef.creatureStats,
         baseKeywords = cardDef.keywords,
         colors = cardDef.colorIdentityOverride ?: cardDef.colors,

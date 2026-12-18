@@ -1,6 +1,7 @@
 package com.wingedsheep.ai.audit
 
 import com.wingedsheep.engine.mechanics.targeting.UntargetableByRules
+import com.wingedsheep.sdk.scripting.KeywordAbility
 import com.wingedsheep.sdk.scripting.CantBeTargetedBy
 import com.wingedsheep.ai.draftsim.DraftsimData
 import com.wingedsheep.ai.engine.AiProfile
@@ -8,6 +9,7 @@ import com.wingedsheep.ai.engine.LimitedCardRater
 import com.wingedsheep.ai.engine.advisor.CardAdvisorRegistry
 import com.wingedsheep.ai.engine.evaluation.BoardPresence
 import com.wingedsheep.ai.engine.evaluation.StatRelevance
+import com.wingedsheep.ai.engine.knowledge.ChosenBody
 import com.wingedsheep.ai.engine.knowledge.CardIntent
 import com.wingedsheep.ai.engine.knowledge.CardIntentAnalyzer
 import com.wingedsheep.ai.engine.knowledge.IntentTag
@@ -152,8 +154,11 @@ object AiCardRating {
                         else -> 0
                     }
                 }
-            val power = card.creatureStats?.basePower?.plus(entryCounters)
-            val toughness = card.creatureStats?.baseToughness?.plus(entryCounters)
+            // A body chosen as it enters (Primal Clay) is written into the permanent, so in play the
+            // evaluator reads the option, keywords included.
+            val chosen = ChosenBody.of(card)
+            val power = (chosen?.power ?: card.creatureStats?.basePower)?.plus(entryCounters)
+            val toughness = (chosen?.toughness ?: card.creatureStats?.baseToughness)?.plus(entryCounters)
             // "This creature gets +X/+X, where X is …" (Nighthowler, Eidolon of Countless Battles — a
             // printed 0/0): the body is the bonus, known only in play, where the evaluator reads
             // projected P/T. A self-penalty keeps the printed body as its ceiling.
@@ -200,9 +205,18 @@ object AiCardRating {
                 add(Part("Power", body(power, 0, none), statDetail(power, 1.0, StatRelevance.POWER_KNEE)))
                 add(Part("Toughness", body(0, toughness, none), statDetail(toughness, 0.4, StatRelevance.TOUGHNESS_KNEE)))
                 val base = body(power, toughness, none)
-                for (keyword in card.keywords.sortedBy { it.name }) {
+                for (keyword in (card.keywords + chosen?.keywords.orEmpty()).sortedBy { it.name }) {
                     val v = body(power, toughness, setOf(keyword.name)) - base
                     if (v != 0.0) add(Part(keyword.displayName, v))
+                }
+                // Printed protection ("protection from black", "… from mana value 3 or greater")
+                // projects as its scoped PROTECTION_FROM_* keyword, which the body prices once.
+                // "Protection from each opponent" carries its own Keyword, priced by the loop above.
+                val protections = card.keywordAbilities.filterIsInstance<KeywordAbility.Protection>()
+                    .filter { it.keyword == null }
+                if (protections.isNotEmpty()) {
+                    val v = body(power, toughness, setOf(Keyword.PROTECTION.name)) - base
+                    if (v != 0.0) add(Part(protections.first().description, v))
                 }
                 // Printed flags project as keywords too ("can't be blocked" is evasion the body prices).
                 for (flag in card.flags.sortedBy { it.name }) {
@@ -370,7 +384,9 @@ object AiCardRating {
         IntentTag.PREVENTION_LOCK to "Stops damage being prevented",
         IntentTag.DRAW_LOCK to "Caps opponents' card draw",
         IntentTag.CAST_CAP to "Caps how many spells opponents cast each turn",
+        IntentTag.UNTAP_LOCK to "Caps how many permanents each player untaps",
         IntentTag.TOKEN_THEFT to "Takes opponents' tokens",
+        IntentTag.ENTRY_THEFT to "Takes the creatures opponents put onto the battlefield",
         IntentTag.DISCARD_SHIELD to "Keeps cards an effect discards",
         IntentTag.GAME_WIN to "Wins the game outright",
         IntentTag.GAME_END_DENIAL to "Can't win / opponents can't lose while out",
@@ -380,8 +396,13 @@ object AiCardRating {
         IntentTag.FREE_SPELL to "Casts spells for free",
         IntentTag.HIDDEN_INFO to "Shows hidden information",
         IntentTag.OFF_TURN_PLAY to "Plays on opponents' turns",
+        IntentTag.MANA_DENIAL to "Denies an opponent's mana",
+        IntentTag.NO_HAND_SIZE_LIMIT to "Lifts its controller's maximum hand size",
+        IntentTag.BORROWED_ABILITIES to "Borrows activated abilities from other cards",
+        IntentTag.RECOLOR to "Rewrites colors or card types across the board",
+        IntentTag.SYMMETRIC_RULE to "Changes a rule for every player alike",
         IntentTag.SPELL_TAX to "Taxes opponents' spells",
-        IntentTag.OWN_SPELL_TAX to "Taxes its controller's own spells",
+        IntentTag.OWN_SPELL_TAX to "Taxes or restricts its controller's own spells",
         IntentTag.COMBAT_RESTRICTION to "Combat restriction",
         IntentTag.EXTRA_BLOCKING to "Blocks more attackers",
     )

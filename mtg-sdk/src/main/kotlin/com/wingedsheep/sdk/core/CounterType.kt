@@ -304,6 +304,13 @@ value class CounterType(val name: String) {
         val AWAKENING = CounterType("AWAKENING")
 
         /**
+         * Bribery counter (CON — Gwafa Hazid, Profiteer). A pure marker with no inherent rule: the
+         * card's own static (`CantAttack` / `CantBlock` over creatures `withCounter(BRIBERY)`) keeps
+         * every marked creature out of combat, whoever's Gwafa put it there, while Gwafa is in play.
+         */
+        val BRIBERY = CounterType("BRIBERY")
+
+        /**
          * Incarnation counter (M21 — Nine Lives). A pure marker with no inherent rule: Nine Lives
          * puts one on itself each time it prevents damage to you, and its state trigger exiles it at
          * nine or more.
@@ -655,6 +662,12 @@ value class CounterType(val name: String) {
          * ([com.wingedsheep.sdk.dsl.Costs.RemoveCounterFromSelf]).
          */
         val PRESSURE = CounterType("PRESSURE")
+
+        /**
+         * Tower counter (EVE — Helix Pinnacle). Passive tally with no rule of its own: `{X}` adds X of
+         * them, and an intervening-if upkeep trigger wins the game at 100 or more.
+         */
+        val TOWER = CounterType("TOWER")
 
         /**
          * Age counter (CR 702.24, cumulative upkeep). Each upkeep the cumulative upkeep trigger puts one on
@@ -1049,6 +1062,13 @@ value class CounterType(val name: String) {
         val BLAZE = CounterType("BLAZE")
 
         /**
+         * Eon counter (ZEN — Magosi, the Waterveil). Passive store with no inherent rule: the land's
+         * "{U}, {T}: Put an eon counter on this land. Skip your next turn." banks one, and removing one
+         * (with returning the land to hand) is the cost of its extra-turn ability.
+         */
+        val EON = CounterType("EON")
+
+        /**
          * Filibuster counter (RTR — Azor's Elocutors). Passive tally with no inherent rule: the
          * creature's upkeep trigger adds one and wins the game at five, and each source that deals
          * damage to its controller removes one.
@@ -1184,6 +1204,7 @@ value class CounterType(val name: String) {
             HUNGER,
             PETRIFICATION,
             PRESSURE,
+            TOWER,
             AGE,
             SLIME,
             OIL,
@@ -1242,8 +1263,10 @@ value class CounterType(val name: String) {
             CRYSTAL,
             MANIFESTATION,
             BLAZE,
+            EON,
             FILIBUSTER,
             EYEBALL,
+            BRIBERY,
         )
 
         /**

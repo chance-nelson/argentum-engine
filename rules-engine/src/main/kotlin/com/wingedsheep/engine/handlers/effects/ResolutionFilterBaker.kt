@@ -67,7 +67,7 @@ object ResolutionFilterBaker {
     ): GroupFilter {
         val baked = bake(filter.baseFilter, context, state, amounts)
         val withBase = if (baked == filter.baseFilter) filter else filter.copy(baseFilter = baked)
-        return bakeExclusions(withBase, context)
+        return bakeExclusions(withBase, context, state)
     }
 
     /**
@@ -76,15 +76,15 @@ object ResolutionFilterBaker {
      * they are pinned to its id in [GroupFilter.excludedEntities]. A flag whose object this context
      * doesn't have stays symbolic.
      */
-    private fun bakeExclusions(filter: GroupFilter, context: EffectContext): GroupFilter {
+    internal fun bakeExclusions(filter: GroupFilter, context: EffectContext, state: GameState): GroupFilter {
         val target = if (filter.excludeTarget) {
-            when (val first = context.targets.firstOrNull()) {
+            when (val first = context.positionalTarget(0)) {
                 is ChosenTarget.Permanent -> first.entityId
                 is ChosenTarget.Card -> first.cardId
                 else -> null
             }
         } else null
-        val triggering = if (filter.excludeTriggeringEntity) context.triggeringEntityId else null
+        val triggering = if (filter.excludeTriggeringEntity) context.resolveTarget(EffectTarget.TriggeringEntity, state) else null
         if (target == null && triggering == null) return filter
         return filter.copy(
             excludeTarget = filter.excludeTarget && target == null,
@@ -166,7 +166,8 @@ object ResolutionFilterBaker {
         is EffectTarget.ContextTarget, is EffectTarget.BoundVariable, is EffectTarget.PipelineTarget,
         EffectTarget.TriggeringEntity, EffectTarget.TargetingSource, EffectTarget.DamageSource,
         EffectTarget.DamageRecipient, is EffectTarget.DiscardedAsCost, is EffectTarget.RevealedAsCost,
-        is EffectTarget.SacrificedAsCost, is EffectTarget.ExiledAsCost, is EffectTarget.TappedAsCost -> true
+        is EffectTarget.SacrificedAsCost, is EffectTarget.ExiledAsCost, is EffectTarget.TappedAsCost,
+        is EffectTarget.SourceOfAbility -> true
         else -> false
     }
 

@@ -458,7 +458,8 @@
                             "creatureTypes": [
                                 "Hero"
                             ],
-                            "imageUri": "https://cards.scryfall.io/normal/front/d/0/d0657ce1-bf75-4007-ac1b-0623eb263357.jpg?1748704030"
+                            "imageUri": "https://cards.scryfall.io/normal/front/d/0/d0657ce1-bf75-4007-ac1b-0623eb263357.jpg?1748704030",
+                            "templateSource": "KEYWORD"
                         },
                         {
                             "type": "AttachEquipment",
@@ -733,7 +734,9 @@
                                         "type": "GatherCards",
                                         "source": {
                                             "type": "BattlefieldMatching",
-                                            "filter": "creature nontoken",
+                                            "group": {
+                                                "baseFilter": "creature nontoken"
+                                            },
                                             "player": "You"
                                         },
                                         "storeAs": "gathered1"
@@ -790,7 +793,7 @@
                             "type": "StoreNumber",
                             "name": "number7",
                             "amount": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": "You",
                                 "zone": "Graveyard",
                                 "filter": "instant|sorcery"
@@ -1440,7 +1443,9 @@
                                         "type": "GatherCards",
                                         "source": {
                                             "type": "BattlefieldMatching",
-                                            "filter": "creature",
+                                            "group": {
+                                                "baseFilter": "creature"
+                                            },
                                             "player": "You"
                                         },
                                         "storeAs": "gathered4"
@@ -2514,7 +2519,9 @@
                                         "type": "GatherCards",
                                         "source": {
                                             "type": "BattlefieldMatching",
-                                            "filter": "creature",
+                                            "group": {
+                                                "baseFilter": "creature"
+                                            },
                                             "player": "You"
                                         },
                                         "storeAs": "gathered1"
@@ -2966,7 +2973,11 @@
                     "type": "Gated",
                     "gate": {
                         "type": "Gate.WhenCondition",
-                        "condition": "WasCastFromHand"
+                        "condition": {
+                            "type": "WasCast",
+                            "zone": "Hand",
+                            "zoneOwner": "You"
+                        }
                     },
                     "then": {
                         "type": "CreateToken",

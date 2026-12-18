@@ -858,6 +858,7 @@ function processStateUpdate(
       minPerTarget: decision.minPerTarget,
       ...(decision.maxPerTarget ? { maxPerTarget: decision.maxPerTarget } : {}),
       ...(decision.allowPartial ? { allowPartial: decision.allowPartial } : {}),
+      ...(decision.preventsDamage ? { preventsDamage: true } : {}),
       distribution: initial,
     })
   } else if (!decision && get().distributeState) {
@@ -1106,6 +1107,7 @@ export function createGameplayHandlers(set: SetState, get: GetState): Pick<Messa
           message: msg.message,
           gameId: msg.gameId,
           ...(msg.ante ? { ante: msg.ante } : {}),
+          ...(msg.canPlayAgain ? { canPlayAgain: true } : {}),
         },
         ...CLEARED_ANIMATIONS,
       })

@@ -117,6 +117,22 @@ sealed interface Player {
         override val description: String = "each other player"
     }
 
+    /**
+     * Each of your teammates still in the game, in turn order — "each of your teammates" (Imperial
+     * Mask). Never includes you, and names nobody when you have no teammates, so every two-player and
+     * free-for-all game makes it empty.
+     *
+     * The closest neighbours don't take the axis: [EachOtherPlayer] is your teammates *and* your
+     * opponents, and [EachOpponent] is never a teammate (CR 102.3). Like both, a
+     * plural reference: it fans out in effect, loop and counting slots and has no single-player
+     * resolution.
+     */
+    @SerialName("EachTeammate")
+    @Serializable
+    data object EachTeammate : Player {
+        override val description: String = "each of your teammates"
+    }
+
     /** All players */
     @SerialName("Each")
     @Serializable
@@ -444,8 +460,8 @@ sealed interface Player {
      * `controllerId` set to that candidate, so `You` inside the loop means "the player being
      * tested". A comparison against the ability's *own* controller then has no reference left to
      * reach for — the shape of "for each opponent who has more cards in hand **than you**"
-     * (Wojek Investigator), which is `CountPlayersWith(EachOpponent, Compare(Count(You, HAND),
-     * GT, Count(ControllerOfSource, HAND)))`.
+     * (Wojek Investigator), which is `CountPlayersWith(EachOpponent, Compare(DynamicAmounts.count(You, HAND),
+     * GT, DynamicAmounts.count(ControllerOfSource, HAND)))`.
      *
      * Outside such a loop, prefer [You]. Note the pairing with [OwnerOfSource]: that one reads the
      * source's *owner* (right when control and ownership diverge and the card says "its owner");
@@ -545,6 +561,15 @@ sealed interface Player {
         override val description: String = "the granting permanent's controller"
     }
 
+    /** A list-only reference needs a player loop when each player receives a separate effect. */
+    val isPlural: Boolean
+        get() = when (this) {
+            Each, EachOpponent, EachOtherPlayer, EachDefendingPlayer, EachAttackedPlayer,
+            EachTargetedPlayer, ActivePlayerFirst, EachStartingWithYou, EachStartingWithNextOpponent,
+            OwnersOfLinkedExile, is InCollection -> true
+            else -> false
+        }
+
     // =============================================================================
     // Possessive Forms (for descriptions)
     // =============================================================================
@@ -570,6 +595,7 @@ sealed interface Player {
             EachStartingWithNextOpponent -> "each player's"
             EachOpponent -> "each opponent's"
             EachOtherPlayer -> "each other player's"
+            EachTeammate -> "each of your teammates'"
             Any -> "a player's"
             is ContextPlayer -> "that player's"
             is BoundVariable -> "$description's"

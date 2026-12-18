@@ -241,7 +241,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -411,7 +412,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -444,7 +446,11 @@
                 "condition": {
                     "type": "All",
                     "conditions": [
-                        "WasCastFromHand",
+                        {
+                            "type": "WasCast",
+                            "zone": "Hand",
+                            "zoneOwner": "You"
+                        },
                         {
                             "type": "Compare",
                             "left": {
@@ -689,7 +695,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -750,7 +757,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -2482,8 +2490,8 @@
 // Commit // Memory
 {
     "name": "Commit // Memory",
-    "manaCost": "",
-    "typeLine": "Instant",
+    "manaCost": "{3}{U}{4}{U}{U}",
+    "typeLine": "Instant Sorcery",
     "oracleText": "Put target spell or nonland permanent into its owner's library second from the top.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nEach player shuffles their hand and graveyard into their library, then draws seven cards.",
     "metadata": {
         "collectorNumber": "211",
@@ -2609,8 +2617,7 @@
                 }
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Companion of the Trials
@@ -3188,7 +3195,7 @@
 // Cut // Ribbons
 {
     "name": "Cut // Ribbons",
-    "manaCost": "",
+    "manaCost": "{1}{R}{X}{B}{B}",
     "typeLine": "Sorcery",
     "oracleText": "Cut deals 4 damage to target creature.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nEach opponent loses X life.",
     "metadata": {
@@ -3264,8 +3271,7 @@
                 }
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Decimator Beetle
@@ -3702,8 +3708,8 @@
 // Destined // Lead
 {
     "name": "Destined // Lead",
-    "manaCost": "",
-    "typeLine": "Instant",
+    "manaCost": "{1}{B}{3}{G}",
+    "typeLine": "Instant Sorcery",
     "oracleText": "Target creature gets +1/+0 and gains indestructible until end of turn.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nAll creatures able to block target creature this turn do so.",
     "metadata": {
         "collectorNumber": "217",
@@ -3811,8 +3817,7 @@
                 ]
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Devoted Crop-Mate
@@ -4237,7 +4242,7 @@
                         "condition": {
                             "type": "Compare",
                             "left": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": "You",
                                 "zone": "Hand"
                             },
@@ -4291,7 +4296,7 @@
 // Dusk // Dawn
 {
     "name": "Dusk // Dawn",
-    "manaCost": "",
+    "manaCost": "{2}{W}{W}{3}{W}{W}",
     "typeLine": "Sorcery",
     "oracleText": "Destroy all creatures with power 3 or greater.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nReturn all creature cards with power 2 or less from your graveyard to your hand.",
     "metadata": {
@@ -4332,7 +4337,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "creature pow>=3"
+                                "group": {
+                                    "baseFilter": "creature pow>=3"
+                                }
                             },
                             "storeAs": "destroyAll_gathered"
                         },
@@ -4382,8 +4389,7 @@
                 }
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Edifice of Authority
@@ -4489,7 +4495,8 @@
                                 "type": "BoundVariable",
                                 "name": "t1"
                             },
-                            "duration": "UntilYourNextTurn"
+                            "duration": "UntilYourNextTurn",
+                            "gainsAbility": false
                         }
                     ]
                 },
@@ -4759,7 +4766,7 @@
         "power": {
             "type": "Dynamic",
             "source": {
-                "type": "Count",
+                "type": "AggregateZone",
                 "player": "You",
                 "zone": "Graveyard",
                 "filter": "instant|sorcery"
@@ -4868,8 +4875,8 @@
 // Failure // Comply
 {
     "name": "Failure // Comply",
-    "manaCost": "",
-    "typeLine": "Instant",
+    "manaCost": "{1}{U}{W}",
+    "typeLine": "Instant Sorcery",
     "oracleText": "Return target spell to its owner's hand.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nChoose a card name. Until your next turn, your opponents can't cast spells with the chosen name.",
     "metadata": {
         "collectorNumber": "221",
@@ -4974,8 +4981,7 @@
                 }
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Faith of the Devoted
@@ -5586,7 +5592,7 @@
                         "condition": {
                             "type": "Compare",
                             "left": {
-                                "type": "Count",
+                                "type": "AggregateZone",
                                 "player": "You",
                                 "zone": "Graveyard",
                                 "filter": "creature"
@@ -6525,7 +6531,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -6718,7 +6725,7 @@
                 "powerBonus": {
                     "type": "Multiply",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
@@ -6727,7 +6734,7 @@
                 "toughnessBonus": {
                     "type": "Multiply",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
@@ -7170,7 +7177,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
@@ -7186,7 +7193,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
@@ -7505,7 +7512,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -7546,8 +7554,8 @@
 // Heaven // Earth
 {
     "name": "Heaven // Earth",
-    "manaCost": "",
-    "typeLine": "Instant",
+    "manaCost": "{X}{G}{X}{R}{R}",
+    "typeLine": "Instant Sorcery",
     "oracleText": "Heaven deals X damage to each creature with flying.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nEarth deals X damage to each creature without flying.",
     "metadata": {
         "collectorNumber": "224",
@@ -7630,8 +7638,7 @@
                 }
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Hekma Sentinels
@@ -7875,7 +7882,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -8220,7 +8228,7 @@
 // Insult // Injury
 {
     "name": "Insult // Injury",
-    "manaCost": "",
+    "manaCost": "{2}{R}{2}{R}",
     "typeLine": "Sorcery",
     "oracleText": "Damage can't be prevented this turn. If a source you control would deal damage this turn, it deals double that damage instead.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nInjury deals 2 damage to target creature and 2 damage to target player or planeswalker.",
     "metadata": {
@@ -8334,8 +8342,7 @@
                 ]
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Irrigated Farmland
@@ -8406,7 +8413,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "land",
+                                "group": {
+                                    "baseFilter": "land"
+                                },
                                 "player": "You"
                             },
                             "storeAs": "gathered1"
@@ -8443,7 +8452,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
@@ -8459,7 +8468,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
@@ -8644,7 +8653,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -9270,14 +9280,16 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsCreature",
-                                        {
-                                            "type": "NotSubtype",
-                                            "subtype": "Zombie"
-                                        }
-                                    ]
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsCreature",
+                                            {
+                                                "type": "NotSubtype",
+                                                "subtype": "Zombie"
+                                            }
+                                        ]
+                                    }
                                 }
                             },
                             "storeAs": "destroyAll_gathered"
@@ -9893,7 +9905,7 @@
 // Mouth // Feed
 {
     "name": "Mouth // Feed",
-    "manaCost": "",
+    "manaCost": "{2}{G}{3}{G}",
     "typeLine": "Sorcery",
     "oracleText": "Create a 3/3 green Hippo creature token.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nDraw a card for each creature you control with power 3 or greater.",
     "metadata": {
@@ -9960,8 +9972,7 @@
                 }
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Naga Oracle
@@ -10234,7 +10245,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
@@ -10329,7 +10340,7 @@
 // Never // Return
 {
     "name": "Never // Return",
-    "manaCost": "",
+    "manaCost": "{1}{B}{B}{3}{B}",
     "typeLine": "Sorcery",
     "oracleText": "Destroy target creature or planeswalker.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nExile target card from a graveyard. Create a 2/2 black Zombie creature token.",
     "metadata": {
@@ -10430,8 +10441,7 @@
                 ]
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // New Perspectives
@@ -10464,7 +10474,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
@@ -10961,7 +10971,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -11042,8 +11053,8 @@
 // Onward // Victory
 {
     "name": "Onward // Victory",
-    "manaCost": "",
-    "typeLine": "Instant",
+    "manaCost": "{2}{R}{2}{W}",
+    "typeLine": "Instant Sorcery",
     "oracleText": "Target creature gets +X/+0 until end of turn, where X is its power.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nTarget creature gains double strike until end of turn.",
     "metadata": {
         "collectorNumber": "218",
@@ -11135,8 +11146,7 @@
                 ]
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Open into Wonder
@@ -11696,8 +11706,8 @@
 // Prepare // Fight
 {
     "name": "Prepare // Fight",
-    "manaCost": "",
-    "typeLine": "Instant",
+    "manaCost": "{1}{W}{3}{G}",
+    "typeLine": "Instant Sorcery",
     "oracleText": "Untap target creature. It gets +2/+2 and gains lifelink until end of turn.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nTarget creature you control fights target creature an opponent controls.",
     "metadata": {
         "collectorNumber": "220",
@@ -11824,8 +11834,7 @@
                 ]
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Protection of the Hekma
@@ -12188,7 +12197,7 @@
 // Rags // Riches
 {
     "name": "Rags // Riches",
-    "manaCost": "",
+    "manaCost": "{2}{B}{B}{5}{U}{U}",
     "typeLine": "Sorcery",
     "oracleText": "All creatures get -2/-2 until end of turn.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nEach opponent chooses a creature they control. You gain control of those creatures.",
     "metadata": {
@@ -12287,7 +12296,9 @@
                                         "type": "GatherCards",
                                         "source": {
                                             "type": "BattlefieldMatching",
-                                            "filter": "creature",
+                                            "group": {
+                                                "baseFilter": "creature"
+                                            },
                                             "player": "You"
                                         },
                                         "storeAs": "gathered1"
@@ -12328,15 +12339,14 @@
                 }
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Reduce // Rubble
 {
     "name": "Reduce // Rubble",
-    "manaCost": "",
-    "typeLine": "Instant",
+    "manaCost": "{2}{U}{2}{R}",
+    "typeLine": "Instant Sorcery",
     "oracleText": "Counter target spell unless its controller pays {3}.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nUp to three target lands don't untap during their controller's next untap step.",
     "metadata": {
         "collectorNumber": "216",
@@ -12432,8 +12442,7 @@
                 ]
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Regal Caracal
@@ -12792,7 +12801,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard"
                     },
@@ -12943,7 +12952,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -13884,8 +13894,16 @@
         ],
         "replacementEffects": [
             {
-                "type": "ReplaceDamageWithCounters",
-                "counterType": "MINUS_ONE_MINUS_ONE",
+                "type": "ReplaceDamageWith",
+                "replacementEffect": {
+                    "type": "AddDynamicCounters",
+                    "counterType": "MINUS_ONE_MINUS_ONE",
+                    "amount": {
+                        "type": "ContextProperty",
+                        "key": "WOULD_BE_DAMAGE_AMOUNT"
+                    },
+                    "target": "TriggeringEntity"
+                },
                 "appliesTo": {
                     "type": "DamageEvent",
                     "recipient": {
@@ -13896,8 +13914,7 @@
                         "controllerPredicate": "ControlledByYou"
                     },
                     "damageType": "DamageNonCombat"
-                },
-                "counterRecipient": "DamagedPermanent"
+                }
             }
         ]
     },
@@ -14106,8 +14123,8 @@
 // Spring // Mind
 {
     "name": "Spring // Mind",
-    "manaCost": "",
-    "typeLine": "Sorcery",
+    "manaCost": "{2}{G}{4}{U}{U}",
+    "typeLine": "Sorcery Instant",
     "oracleText": "Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nDraw two cards.",
     "metadata": {
         "collectorNumber": "219",
@@ -14209,15 +14226,14 @@
                 }
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Start // Finish
 {
     "name": "Start // Finish",
-    "manaCost": "",
-    "typeLine": "Instant",
+    "manaCost": "{2}{W}{2}{B}",
+    "typeLine": "Instant Sorcery",
     "oracleText": "Create two 1/1 white Warrior creature tokens with vigilance.\n//\nAftermath (Cast this spell only from your graveyard. Then exile it.)\nAs an additional cost to cast this spell, sacrifice a creature.\nDestroy target creature.",
     "metadata": {
         "collectorNumber": "215",
@@ -14305,8 +14321,7 @@
                 ]
             }
         }
-    ],
-    "hasNoManaCost": true
+    ]
 }
 
 // Stinging Shot
@@ -14811,7 +14826,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -14961,7 +14977,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -15028,7 +15045,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Hand"
                     },
@@ -15599,7 +15616,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -15749,7 +15767,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -15949,7 +15968,8 @@
                         "Zombie"
                     ],
                     "noManaCost": true,
-                    "embalmed": true
+                    "embalmed": true,
+                    "templateSource": "KEYWORD"
                 },
                 "timing": "SorcerySpeed",
                 "activateFromZone": "Graveyard",
@@ -16263,7 +16283,7 @@
                 "effect": {
                     "type": "DealDamage",
                     "amount": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "instant|sorcery"

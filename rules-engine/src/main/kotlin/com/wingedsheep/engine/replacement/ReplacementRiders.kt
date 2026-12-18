@@ -8,6 +8,7 @@ import com.wingedsheep.engine.event.TriggerContext
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PipelineState
 import com.wingedsheep.engine.handlers.effects.EnteringAttackChoice
+import com.wingedsheep.engine.handlers.effects.TurnedFaceUpChoice
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.stack.ChosenTarget
 import com.wingedsheep.sdk.model.EntityId
@@ -19,7 +20,8 @@ import kotlinx.serialization.Serializable
  * The owed rest of one application of a replacement effect whose printed text goes on to *do*
  * something — [com.wingedsheep.sdk.scripting.PreventDamage.onPrevented] ("You gain life equal to
  * the damage prevented this way"), [com.wingedsheep.sdk.scripting.PreventDamageByRemovingCounter.onRemoved]
- * ("then give each player a rad counter for each +1/+1 counter removed this way") and
+ * ("then give each player a rad counter for each +1/+1 counter removed this way"),
+ * [com.wingedsheep.sdk.scripting.ReplaceDamageWith.replacementEffect] ("sacrifice that many permanents instead") and
  * [ExileCounteredSpellInstead.then] ("and you may play that
  * card without paying its mana cost").
  *
@@ -28,6 +30,11 @@ import kotlinx.serialization.Serializable
  * @property subjectId what the replacement acted on: the permanent or player the damage would have
  *   been dealt to ("that creature"), or the card exiled instead of countered ("that card")
  * @property amount how much damage this application prevented; 0 where nothing is counted
+ * @property damageSourceId the source of the damage a prevention rider prevented ("the source" /
+ *   "that source" in its rest), read by [com.wingedsheep.sdk.scripting.targets.EffectTarget.ControllerOfDamageSource]
+ *   and [com.wingedsheep.sdk.scripting.targets.EffectTarget.DamageSource]; null elsewhere
+ * @property damageSourceControllerId that source's controller when the damage was prevented — its
+ *   last-known controller if it has since left (CR 608.2h)
  * @property countersRemoved how many counters this application removed
  *   ([com.wingedsheep.sdk.scripting.PreventDamageByRemovingCounter.onRemoved]); 0 elsewhere
  * @property replacesLifeReduction this rider is a [com.wingedsheep.sdk.scripting.ReplaceLifeReductionToZero]
@@ -42,7 +49,7 @@ import kotlinx.serialization.Serializable
  *   rest moving it ([com.wingedsheep.engine.mechanics.sba.player.GameLossSourceChoiceCheck]), so
  *   "this creature" in the rest names an object that is gone (CR 400.7) and does nothing
  * @property effect the rest of the replacement as a card effect; `null` exactly when the rest is
- *   engine-side ([chooseEnteringAttackTarget])
+ *   engine-side ([chooseEnteringAttackTarget], [turnedFaceUpChoice])
  * @property chooseEnteringAttackTarget the rest is CR 508.4's choice of what [subjectId], a creature
  *   that just entered tapped and attacking through a global replacement, is attacking
  *   ([com.wingedsheep.engine.handlers.effects.EnteringAttackChoice]); asked of [controllerId]
@@ -51,6 +58,8 @@ import kotlinx.serialization.Serializable
  * @property namedTargets the same targets by the name the card bound them to (`target(...)`)
  * @property boundObjects the battlefield objects among [targets] and [namedTargets] with the identity they had when
  *   the replacement was created: one that has since become a new object names nothing (CR 400.7)
+ * @property turnedFaceUpChoice the rest is the choice [subjectId] makes as it's turned face up
+ *   ([com.wingedsheep.engine.handlers.effects.TurnedFaceUpChoice]); asked of [controllerId]
  */
 @Serializable
 data class PendingReplacementRider(
@@ -59,8 +68,10 @@ data class PendingReplacementRider(
     val controllerId: EntityId,
     val subjectId: EntityId,
     val amount: Int = 0,
-    /** The damage that reached a prevention rider's prevention, before it prevented any (null = [amount]). */
+    /** The damage that reached a damage rider's replacement — before a prevention prevented any, or all of it for an "instead" ([com.wingedsheep.sdk.scripting.ReplaceDamageWith]) (null = [amount]). */
     val wouldBeAmount: Int? = null,
+    val damageSourceId: EntityId? = null,
+    val damageSourceControllerId: EntityId? = null,
     val countersRemoved: Int = 0,
     val replacesLifeReduction: Boolean = false,
     val replacesGameLoss: Boolean = false,
@@ -71,10 +82,13 @@ data class PendingReplacementRider(
     val targets: List<ChosenTarget> = emptyList(),
     val namedTargets: Map<String, ChosenTarget> = emptyMap(),
     val boundObjects: List<CapturedObjectBinding> = emptyList(),
+    val turnedFaceUpChoice: com.wingedsheep.sdk.scripting.ReplacementEffect? = null,
+    /** A turned-face-up copy choice's [com.wingedsheep.engine.core.TurnFaceUpEvent], held until it's answered ([TurnedFaceUpChoice.park]). */
+    val heldTurnUp: com.wingedsheep.engine.core.TurnFaceUpEvent? = null,
 ) {
     init {
-        require((effect == null) == chooseEnteringAttackTarget) {
-            "A replacement rider carries either a card effect or the engine-side entering-attack choice"
+        require(listOf(effect != null, chooseEnteringAttackTarget, turnedFaceUpChoice != null).count { it } == 1) {
+            "A replacement rider carries exactly one of a card effect, the entering-attack choice or a turned-face-up choice"
         }
     }
 }
@@ -110,8 +124,11 @@ object ReplacementRiders {
             if (remaining.isNotEmpty()) current = current.pushContinuation(
                 com.wingedsheep.engine.core.ReplacementRidersContinuation(remaining))
             val previousChain = current.activeReplacementChain
+            val turnedFaceUpChoice = rider.turnedFaceUpChoice
             val result = if (rider.chooseEnteringAttackTarget) {
                 EnteringAttackChoice.ask(current, rider.subjectId, rider.controllerId)
+            } else if (turnedFaceUpChoice != null) {
+                TurnedFaceUpChoice.ask(current, rider.subjectId, rider.controllerId, turnedFaceUpChoice, rider.heldTurnUp)
             } else execute(current.copy(activeReplacementChain = rider.replacementChain ?: previousChain),
                 checkNotNull(rider.effect), contextFor(current, rider))
             events += result.events
@@ -141,6 +158,8 @@ object ReplacementRiders {
                 triggeringEntityId = rider.subjectId,
                 damageAmount = rider.amount,
                 wouldBeDamageAmount = rider.wouldBeAmount,
+                damageSourceId = rider.damageSourceId,
+                damageSourceControllerId = rider.damageSourceControllerId,
                 counterCount = rider.countersRemoved.takeIf { it > 0 }
             ),
             pipeline = PipelineState(
@@ -148,6 +167,7 @@ object ReplacementRiders {
                 namedTargets = rider.namedTargets.mapNotNull { (name, target) -> live(state, rider, target)?.let { name to it } }.toMap(),
             ),
             programOrigin = com.wingedsheep.engine.handlers.effects.composite.EffectProgramInterpreter.startedBy(ReplacementRiders::class),
+            withinReplacedEvent = true,
             targets = aligned.filterNotNull(),
             alignedTargets = aligned,
         )

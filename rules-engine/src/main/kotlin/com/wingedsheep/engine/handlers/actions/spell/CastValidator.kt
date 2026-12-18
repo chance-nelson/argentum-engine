@@ -107,6 +107,7 @@ import com.wingedsheep.sdk.core.ManaCost
 import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.dsl.Patterns
+import com.wingedsheep.sdk.dsl.giftForModes
 import com.wingedsheep.sdk.dsl.giftKeyword
 import com.wingedsheep.sdk.model.CardDefinition
 import com.wingedsheep.sdk.model.EntityId
@@ -130,12 +131,12 @@ import com.wingedsheep.sdk.scripting.TriggerBinding
 import com.wingedsheep.sdk.scripting.TriggeredAbility
 import com.wingedsheep.sdk.scripting.costs.CostAtom
 import com.wingedsheep.sdk.scripting.costs.PermanentCostAction
-import com.wingedsheep.sdk.scripting.effects.DividedDamageEffect
 import com.wingedsheep.sdk.scripting.effects.ModalEffect
 import com.wingedsheep.sdk.scripting.effects.StormCopyEffect
 import com.wingedsheep.sdk.scripting.predicates.CardPredicate
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 import kotlin.reflect.KClass
 
 /**
@@ -264,6 +265,9 @@ internal class CastValidator(
             if (!state.canPayLife(action.playerId, life, LifePaymentPurpose.CAST_SPELL)) return "Cannot pay optional life cost"
         }
         if (action.castFaceDown) return validateFaceDownCast(state, action, cardDef, duringResolution)
+        // A land is played, never cast (CR 305.1 / 305.9). Judged on the face being cast, so the spell side of
+        // a land card (an Adventure, a modal double-faced card) still is castable.
+        if (castTypeLine(action, cardComponent, cardDef, source).isLand) return "A land can't be cast"
         if (!duringResolution) validateTiming(state, action, cardComponent, cardDef, source)?.let { return it }
         validateAlternativeCostSelections(state, action, cardDef)?.let { return it }
         validateAnnouncements(state, action, cardDef)?.let { return it }
@@ -291,7 +295,10 @@ internal class CastValidator(
         val playerId = action.playerId
         val cardId = action.cardId
         val routes: List<Pair<CastSourceRoute, () -> Boolean>> = listOf(
-            CastSourceRoute.HAND to { cardId in state.getZone(ZoneKey(playerId, Zone.HAND)) },
+            CastSourceRoute.HAND to {
+                cardId in state.getZone(ZoneKey(playerId, Zone.HAND)) ||
+                    com.wingedsheep.engine.legalactions.utils.HandPlayGrants.isInOpenHand(state, playerId, cardId)
+            },
             CastSourceRoute.TOP_OF_LIBRARY to { zoneResolver.isOnTopOfLibraryWithPermission(state, playerId, cardId) },
             CastSourceRoute.EXILE_PERMISSION to { zoneResolver.isInExileWithPlayPermission(state, playerId, cardId) },
             CastSourceRoute.SELF_ZONE_PERMISSION to { zoneResolver.hasMayCastSelfFromZonePermission(state, playerId, cardId, action) },
@@ -343,7 +350,7 @@ internal class CastValidator(
                 action.useAlternativeCost && action.altAllows(AlternativeCostType.SNEAK) &&
                     cardComponent.typeLine.isCreature &&
                     cardId in state.getGraveyard(playerId) &&
-                    SneakWindow.graveyardSneakGrantCost(state, playerId, cardRegistry) != null
+                    SneakWindow.graveyardSneakGrantCost(state, playerId, cardRegistry, cardId) != null
             },
         )
         val route = routes.firstOrNull { (_, applies) -> applies() }?.first
@@ -391,7 +398,7 @@ internal class CastValidator(
         // opponent, so the recipient must be an opponent of the caster and the card must actually
         // have gift.
         action.giftRecipient?.let { recipient ->
-            if (cardDef?.giftKeyword() == null) {
+            if (action.castFaceDown || (cardDef?.giftKeyword() == null && cardDef?.giftForModes(action.chosenModes) == null)) {
                 return "${cardComponent.name} has no gift cost to promise"
             }
             if (recipient !in state.getOpponents(action.playerId)) {
@@ -401,7 +408,10 @@ internal class CastValidator(
 
         // Memory Vessel: "they can't play cards from their hand" — hand-scoped, so casts from
         // exile/graveyard granted by a may-play permission still resolve.
-        if (source.inHand && state.getEntity(action.playerId)?.has<PlayerCantPlayFromHandComponent>() == true) {
+        // Another player's hand opened by a PlayFromHandOf (Sen Triplets) is not "their hand".
+        if (source.inHand && action.cardId in state.getHand(action.playerId) &&
+            state.getEntity(action.playerId)?.has<PlayerCantPlayFromHandComponent>() == true
+        ) {
             return "You can't play cards from your hand"
         }
 
@@ -490,14 +500,17 @@ internal class CastValidator(
 
     /**
      * Face-down casting — morph (CR 702.37a) or disguise (CR 702.168a). Both are "cast this card
-     * face down as a 2/2 for {3}" at sorcery speed; the mode only decides what the resulting
-     * permanent looks like and costs to turn up. Nothing printed on the card applies, so this is the
-     * whole check.
+     * face down as a 2/2 for {3}" at sorcery speed, unless an effect lets the player cast a spell
+     * with the face-down characteristics as though it had flash (CR 708.4: Vedalken Orrery, Scout's
+     * Warning); the mode only decides what the resulting permanent looks like and costs to turn up.
+     * Nothing printed on the card applies, so this is the whole check.
      */
     private fun validateFaceDownCast(state: GameState, action: CastSpell, cardDef: CardDefinition?, duringResolution: Boolean): String? {
-        val castableFaceDown = cardDef?.keywordAbilities?.any {
-            it is KeywordAbility.Morph || it is KeywordAbility.Disguise
-        } == true
+        // A graveyard card that lost its abilities (Yixlid Jailer) has no morph to cast it with.
+        val castableFaceDown = !state.projectedState.hasLostAbilitiesInGraveyard(action.cardId) &&
+            cardDef?.keywordAbilities?.any {
+                it is KeywordAbility.Morph || it is KeywordAbility.Disguise
+            } == true
         // An effect may allow casting any card face down (Illusionary Mask), through a permission
         // naming the card; without one, only morph and disguise do (CR 702.37d / 702.168a).
         val permittedFaceDown = state.mayPlayPermissions.any {
@@ -506,7 +519,9 @@ internal class CastValidator(
         if (!castableFaceDown && !permittedFaceDown) {
             return "This card cannot be cast face down (no morph or disguise ability)"
         }
-        if (!duringResolution && !turnManager.canPlaySorcerySpeed(state, action.playerId)) {
+        if (!duringResolution && !turnManager.canPlaySorcerySpeed(state, action.playerId) &&
+            !zoneResolver.hasGrantedFlash(state, action.cardId, action.playerId, castFaceDown = true)
+        ) {
             return "You can only cast face-down creatures at sorcery speed"
         }
         // "Cast it face down without paying its mana cost": the face-down {3} is waived too — but
@@ -514,6 +529,16 @@ internal class CastValidator(
         if (permittedFaceDown && zoneResolver.hasPlayWithoutPayingCost(state, action.playerId, action.cardId)) return null
         return castCostPayer.validateManaPayment(state, action, costCalculator.calculateFaceDownCost(state, action.playerId))
     }
+
+    /** The type line of the face this action casts: the chosen face, a transformed cast's back, or the card's own. */
+    private fun castTypeLine(
+        action: CastSpell,
+        cardComponent: CardComponent,
+        cardDef: CardDefinition?,
+        source: CastSource,
+    ) = action.faceIndex?.let { cardDef?.cardFaces?.getOrNull(it)?.typeLine }
+        ?: source.transformedFace?.typeLine
+        ?: cardComponent.typeLine
 
     /**
      * Timing (CR 307.1 / 304.1 / 702.8a). For Adventure / split faces the face's type line decides
@@ -528,19 +553,17 @@ internal class CastValidator(
         source: CastSource,
     ): String? {
         val transformedFace = source.transformedFace
-        val effectiveTypeLine = action.faceIndex
-            ?.let { cardDef?.cardFaces?.getOrNull(it)?.typeLine }
-            ?: transformedFace?.typeLine
-            ?: cardComponent.typeLine
+        val effectiveTypeLine = castTypeLine(action, cardComponent, cardDef, source)
         if (effectiveTypeLine.isInstant) return null
-        // Printed flash comes off the same face as the type line above, for the same reason:
-        // CR 712.11c evaluates only the face being cast, so a modal DFC whose *front* has flash
-        // grants none to a sorcery-speed back. `transformedFace` is null for an ordinary cast, which
-        // leaves this reading the card's own keywords. A *granted* flash below is a property of the
-        // card object, not of a face, so it is unaffected.
-        val faceKeywords = action.faceIndex?.let { cardDef?.cardFaces?.getOrNull(it)?.keywords }
-            ?: transformedFace?.keywords ?: cardDef?.keywords ?: emptySet()
-        val grantedFlash = faceKeywords.contains(Keyword.FLASH) || zoneResolver.hasGrantedFlash(state, action.cardId, action.playerId, action.xValue)
+        // Printed and granted flash are judged on the same face as the type line above: CR 712.8c
+        // evaluates only the face being cast, so a modal DFC whose *front* has flash, or is a
+        // creature under a grant over creature spells, gives none to a sorcery-speed back. Null for
+        // an ordinary cast, which reads the card's own characteristics.
+        val castAs = action.faceIndex
+            ?.let { index -> cardDef?.cardFaces?.getOrNull(index)?.let { costCalculator.faceCharacteristics(cardDef, it) } }
+            ?: transformedFace
+        val grantedFlash = com.wingedsheep.engine.mechanics.FlashTypeGrants.hasPrintedFlash(state, action.cardId, castAs ?: cardDef) ||
+            zoneResolver.hasGrantedFlash(state, action.cardId, action.playerId, action.xValue, castAs = castAs)
         // A from-exile may-play permission with an "as though it had flash" rider (Azula, Cunning
         // Usurper) lets a non-instant exiled card be cast at instant speed (CR 702.8).
         val mayPlayFlash = state.activeMayPlayFor(action.cardId, action.playerId, conditionEvaluator, cardRegistry)
@@ -556,7 +579,13 @@ internal class CastValidator(
         val grantedAltCostFlash = action.useAlternativeCost && cardDef != null &&
             action.alternativeCostType == AlternativeCostType.GRANTED &&
             costCalculator.findAlternativeCastingCosts(state, action.playerId, cardDef).firstOrNull()?.asThoughFlash == true
-        if (!grantedFlash && !mayPlayFlash && !flashTimingKicker && !grantedAltCostFlash &&
+        // The card's own alternative cost with a flash rider (Qasali Ambusher: "you may cast this
+        // creature without paying its mana cost and as though it had flash"). Explicit
+        // `SELF_ALTERNATIVE` only, for the same reason as the granted rider above.
+        val selfAltCostFlash = action.useAlternativeCost && cardDef != null &&
+            action.alternativeCostType == AlternativeCostType.SELF_ALTERNATIVE &&
+            cardDef.script.selfAlternativeCost?.asThoughFlash == true
+        if (!grantedFlash && !mayPlayFlash && !flashTimingKicker && !grantedAltCostFlash && !selfAltCostFlash &&
             !isCastingForSneak(state, action, cardDef) &&
             !turnManager.canPlaySorcerySpeed(state, action.playerId)
         ) {
@@ -742,10 +771,18 @@ internal class CastValidator(
      * ([CastCostPayer.owedAdditionalCosts]) — against the submitted payment (CR 601.2h).
      */
     private fun validateOwedCosts(state: GameState, action: CastSpell, cardDef: CardDefinition?): String? =
-        validateAdditionalCosts(state, castCostPayer.owedAdditionalCosts(state, action, cardDef), action)
+        validateAdditionalCosts(
+            state, castCostPayer.owedAdditionalCosts(state, action, cardDef), action,
+            leg = com.wingedsheep.engine.mechanics.cost.spell.CostLegs.announced(action, cardDef),
+        )
 
     /** The first reason the submitted payment can't pay [additionalCosts] (CR 601.2h), or null. */
-    private fun validateAdditionalCosts(state: GameState, additionalCosts: List<AdditionalCost>, action: CastSpell): String? {
+    private fun validateAdditionalCosts(
+        state: GameState,
+        additionalCosts: List<AdditionalCost>,
+        action: CastSpell,
+        leg: com.wingedsheep.engine.mechanics.cost.spell.CostLeg?,
+    ): String? {
         SpellCosts.validateChoiceDeclarations(additionalCosts, action.additionalCostChoices)?.let { return it }
         // Missing named branches are announced by execute() before targets or payment.
         val announcedCosts = SpellCosts.flattenComposites(additionalCosts).filterNot {
@@ -753,8 +790,10 @@ internal class CastValidator(
         }
         val check = SpellCostCheck(state, action, costHandler, predicateEvaluator)
         val reduced = SpellCosts.reduceAlternatives(announcedCosts, state, action.playerId,
-            action.additionalCostPayment, costHandler, action.additionalCostChoices)
-        reduced.firstNotNullOfOrNull { SpellCosts.validate(check, it) }?.let { return it }
+            action.additionalCostPayment, costHandler, action.additionalCostChoices, leg)
+        SpellCosts.sharedPaymentError(reduced, action.additionalCostPayment)?.let { return it }
+        val shares = SpellCosts.shares(check, reduced)
+        reduced.withIndex().firstNotNullOfOrNull { (i, cost) -> SpellCosts.validate(check.sharing(shares[i]), cost) }?.let { return it }
         val totalLife = reduced.sumOf { SpellCosts.lifeToPay(check, it) }
         if (!state.canPayLife(action.playerId, totalLife, LifePaymentPurpose.CAST_SPELL)) return "Cannot pay combined additional life costs"
         return null
@@ -948,7 +987,7 @@ internal class CastValidator(
             // this spell. They sit after the main spell's own requirements, so the flat target list
             // splits into the main slice followed by one slice per spliced card.
             addAll(SpliceCasts.targetRequirementsFor(state, action.splicedCardIds, cardRegistry))
-        }.map { req -> castText?.let { req.applyTextReplacement(it) } ?: req }
+        }.applyTextReplacement(castText)
         if (targetRequirements.isEmpty()) return null
         // An off-battlefield SetColors (Mycosynth Lattice) recolors the spell being cast.
         val sourceColors = state.projectedState.offBattlefieldColors(action.cardId)
@@ -1049,7 +1088,7 @@ internal class CastValidator(
 
     /**
      * A spell that divides among its targets announces the division as it is cast (CR 601.2d) —
-     * required for divided damage among two or more targets: the distribution names exactly the chosen targets, sums to the amount divided, and
+     * required for divided damage or damage prevention among two or more targets: the distribution names exactly the chosen targets, sums to the amount divided, and
      * gives each at least the division's floor (1 for damage, the effect's `minPerTarget` for
      * counters). The kicked or cleaved effect is the one divided when that variant is cast. A
      * `dynamicTotal` is evaluated with the announced X — the same value the stack object carries to
@@ -1068,13 +1107,13 @@ internal class CastValidator(
         if (division == null) {
             return if (distribution != null) "This spell does not divide anything among its targets" else null
         }
-        val isDamage = division is DividedDamageEffect
-        val unit = if (isDamage) "damage" else "counters"
+        val required = AnnouncedDivision.mustBeAnnouncedAtCast(division)
+        val unit = AnnouncedDivision.unit(division) ?: "damage"
         val dividedTargets = dividedTargets(state, action, cardDef, division, source.transformedFace)
         if (distribution == null) {
             // A counter division submitted without a split divides at resolution, as an activation's does.
-            return if (isDamage && dividedTargets.size > 1) {
-                "Damage distribution required for this spell when targeting multiple creatures"
+            return if (required && dividedTargets.size > 1) {
+                "This spell must divide its $unit when it has multiple targets"
             } else null
         }
         if (distribution.keys != dividedTargets.map { it.toEntityId() }.toSet()) {
@@ -1271,9 +1310,19 @@ internal class CastValidator(
             cardId = action.cardId,
             controllerId = action.playerId,
             declaredCostSlot = action.declaredCostSlot,
-            blightPaid = action.additionalCostPayment?.blightTargets?.isNotEmpty() == true,
+            // A resolution-time cast that announced its blight half names the creature only after
+            // its modes are chosen; the announcement is what commits it to paying (CR 601.2b).
+            blightPaid = action.additionalCostPayment?.blightTargets?.isNotEmpty() == true ||
+                announcedLegBlights(state, action),
             conditionEvaluator = conditionEvaluator
         )
         return range.first to range.last
+    }
+
+    private fun announcedLegBlights(state: GameState, action: CastSpell): Boolean {
+        if (action.costLeg == null) return false
+        val cardDef = state.getEntity(action.cardId)?.get<CardComponent>()
+            ?.let { cardRegistry.getCard(it.cardDefinitionId) }
+        return com.wingedsheep.engine.mechanics.cost.spell.CostLegs.announced(action, cardDef)?.blight != null
     }
 }

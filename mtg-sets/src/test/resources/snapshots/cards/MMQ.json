@@ -1468,6 +1468,46 @@
     ]
 }
 
+// Cho-Manno, Revolutionary
+{
+    "name": "Cho-Manno, Revolutionary",
+    "manaCost": "{2}{W}{W}",
+    "typeLine": "Legendary Creature — Human Rebel",
+    "oracleText": "Prevent all damage that would be dealt to Cho-Manno.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "script": {
+        "replacementEffects": [
+            {
+                "type": "PreventDamage",
+                "appliesTo": {
+                    "type": "DamageEvent",
+                    "recipient": {
+                        "type": "RecipientObject",
+                        "filter": {
+                            "statePredicates": [
+                                "IsSource"
+                            ]
+                        }
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "11",
+        "rarity": "RARE",
+        "artist": "Greg Hildebrandt & Tim Hildebrandt",
+        "flavorText": "\"Mercadia's masks can no longer hide the truth. Our day has come at last.\"\n—Cho-Manno",
+        "imageUri": "https://cards.scryfall.io/normal/front/3/d/3dc51393-de63-4ce3-ab02-c695e4448018.jpg?1783945983"
+    },
+    "colorIdentityOverride": [
+        "WHITE"
+    ]
+}
+
 // Cinder Elemental
 {
     "name": "Cinder Elemental",
@@ -2086,6 +2126,37 @@
     ]
 }
 
+// Dehydration
+{
+    "name": "Dehydration",
+    "manaCost": "{3}{U}",
+    "typeLine": "Enchantment — Aura",
+    "oracleText": "Enchant creature\nEnchanted creature doesn't untap during its controller's untap step.",
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "GrantKeyword",
+                "keyword": "DOESNT_UNTAP"
+            }
+        ],
+        "auraTarget": {
+            "type": "TargetObject",
+            "filter": {
+                "baseFilter": "creature"
+            }
+        }
+    },
+    "metadata": {
+        "collectorNumber": "73",
+        "artist": "Val Mayerik",
+        "flavorText": "\"You say Saprazzo is a city built on water? I hope they have enough to wash the dust from my throat.\"\n—Sisay",
+        "imageUri": "https://cards.scryfall.io/normal/front/2/c/2c9e4043-e7a6-4c68-aa03-ef2f88e46451.jpg?1783945968"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
 // Devout Witness
 {
     "name": "Devout Witness",
@@ -2411,16 +2482,18 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": {
-                            "cardPredicates": [
-                                "IsCreature",
-                                {
-                                    "type": "CompareNumericProperty",
-                                    "property": "MANA_VALUE",
-                                    "operator": "LTE",
-                                    "amount": "XValue"
-                                }
-                            ]
+                        "group": {
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsCreature",
+                                    {
+                                        "type": "CompareNumericProperty",
+                                        "property": "MANA_VALUE",
+                                        "operator": "LTE",
+                                        "amount": "XValue"
+                                    }
+                                ]
+                            }
                         }
                     },
                     "storeAs": "destroyAll_gathered"
@@ -2552,7 +2625,7 @@
         "spellEffect": {
             "type": "ModifyStats",
             "powerModifier": {
-                "type": "Count",
+                "type": "AggregateZone",
                 "player": "You",
                 "zone": "Graveyard",
                 "filter": "creature"
@@ -2695,6 +2768,45 @@
     ]
 }
 
+// Gush
+{
+    "name": "Gush",
+    "manaCost": "{4}{U}",
+    "typeLine": "Instant",
+    "oracleText": "You may return two Islands you control to their owner's hand rather than pay this spell's mana cost.\nDraw two cards.",
+    "script": {
+        "spellEffect": {
+            "type": "DrawCards",
+            "count": {
+                "type": "Fixed",
+                "amount": 2
+            }
+        },
+        "selfAlternativeCost": {
+            "manaCost": "{0}",
+            "additionalCosts": [
+                {
+                    "type": "AdditionalAtom",
+                    "atom": {
+                        "type": "AtomReturnToHand",
+                        "filter": "land Island",
+                        "count": 2
+                    }
+                }
+            ]
+        }
+    },
+    "metadata": {
+        "collectorNumber": "82",
+        "artist": "Kev Walker",
+        "flavorText": "Don't trust your secrets to the sea.",
+        "imageUri": "https://cards.scryfall.io/normal/front/e/7/e755bbef-bf34-49c0-ae72-d70e3599de52.jpg?1783945965"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
 // Hammer Mage
 {
     "name": "Hammer Mage",
@@ -2733,16 +2845,18 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsArtifact",
-                                        {
-                                            "type": "CompareNumericProperty",
-                                            "property": "MANA_VALUE",
-                                            "operator": "LTE",
-                                            "amount": "XValue"
-                                        }
-                                    ]
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsArtifact",
+                                            {
+                                                "type": "CompareNumericProperty",
+                                                "property": "MANA_VALUE",
+                                                "operator": "LTE",
+                                                "amount": "XValue"
+                                            }
+                                        ]
+                                    }
                                 }
                             },
                             "storeAs": "destroyAll_gathered"
@@ -3096,6 +3210,81 @@
         "artist": "Heather Hudson",
         "flavorText": "\"If I says it's a troll, it's a troll. Goblins is always right in Mercadia.\"\n—Squee",
         "imageUri": "https://cards.scryfall.io/normal/front/7/f/7f2a6d10-054e-4d6f-aeb7-4204f02490c7.jpg"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
+// Hunted Wumpus
+{
+    "name": "Hunted Wumpus",
+    "manaCost": "{3}{G}",
+    "typeLine": "Creature — Beast",
+    "oracleText": "When this creature enters, each other player may put a creature card from their hand onto the battlefield.",
+    "creatureStats": {
+        "power": 6,
+        "toughness": 6
+    },
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Hunted Wumpus:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "to": "Battlefield"
+                },
+                "effect": {
+                    "type": "ForEach",
+                    "space": {
+                        "type": "IterationSpace.Players",
+                        "players": "EachOtherPlayer"
+                    },
+                    "body": {
+                        "type": "Composite",
+                        "effects": [
+                            {
+                                "type": "GatherCards",
+                                "source": {
+                                    "type": "FromZone",
+                                    "zone": "Hand",
+                                    "filter": "creature"
+                                },
+                                "storeAs": "put_candidates"
+                            },
+                            {
+                                "type": "SelectFromCollection",
+                                "from": "put_candidates",
+                                "selection": {
+                                    "type": "ChooseUpTo",
+                                    "count": {
+                                        "type": "Fixed",
+                                        "amount": 1
+                                    }
+                                },
+                                "storeSelected": "putting",
+                                "prompt": "You may put a creature card from your hand onto the battlefield"
+                            },
+                            {
+                                "type": "MoveCollection",
+                                "from": "putting",
+                                "destination": {
+                                    "type": "ToZone",
+                                    "zone": "Battlefield"
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "253",
+        "rarity": "UNCOMMON",
+        "artist": "Brian Snõddy",
+        "flavorText": "Just one can feed a dozen people for a month.",
+        "imageUri": "https://cards.scryfall.io/normal/front/b/2/b21c8b2d-ef0f-4839-acfc-20fd248c62cf.jpg?1783945924"
     },
     "colorIdentityOverride": [
         "GREEN"
@@ -3646,6 +3835,72 @@
             }
         ]
     }
+}
+
+// Midnight Ritual
+{
+    "name": "Midnight Ritual",
+    "manaCost": "{X}{2}{B}",
+    "typeLine": "Sorcery",
+    "oracleText": "Exile X target creature cards from your graveyard. For each creature card exiled this way, create a 2/2 black Zombie creature token.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "GatherCards",
+                    "source": "ChosenTargets",
+                    "storeAs": "gathered0"
+                },
+                {
+                    "type": "MoveCollection",
+                    "from": "gathered0",
+                    "destination": {
+                        "type": "ToZone",
+                        "zone": "Exile"
+                    },
+                    "storeMovedAs": "moved1"
+                },
+                {
+                    "type": "CreateToken",
+                    "count": {
+                        "type": "VariableReference",
+                        "variableName": "moved1_count"
+                    },
+                    "power": 2,
+                    "toughness": 2,
+                    "colors": [
+                        "BLACK"
+                    ],
+                    "creatureTypes": [
+                        "Zombie"
+                    ]
+                }
+            ]
+        },
+        "targetRequirements": [
+            {
+                "type": "TargetObject",
+                "filter": {
+                    "baseFilter": "creature own:you",
+                    "zone": "Graveyard"
+                },
+                "id": "t0",
+                "dynamicMaxCount": "XValue",
+                "dynamicMinCount": "XValue"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "146",
+        "rarity": "RARE",
+        "artist": "Jeff Easley",
+        "flavorText": "Bury old friends deeply, lest they return bearing worms.",
+        "imageUri": "https://cards.scryfall.io/normal/front/0/e/0e98c4f7-b0f4-48c6-b502-3dc5802d827f.jpg?1783945950"
+    },
+    "colorIdentityOverride": [
+        "BLACK"
+    ]
 }
 
 // Misdirection
@@ -5567,6 +5822,56 @@
     },
     "colorIdentityOverride": [
         "BLUE"
+    ]
+}
+
+// Story Circle
+{
+    "name": "Story Circle",
+    "manaCost": "{1}{W}{W}",
+    "typeLine": "Enchantment",
+    "oracleText": "As this enchantment enters, choose a color.\n{W}: The next time a source of your choice of the chosen color would deal damage to you this turn, prevent that damage.",
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Story Circle:1",
+                "cost": {
+                    "type": "CostAtomWrapper",
+                    "atom": {
+                        "type": "AtomMana",
+                        "cost": "{W}"
+                    }
+                },
+                "effect": {
+                    "type": "PreventDamageShield",
+                    "sourceFilter": {
+                        "type": "PreventFromChosen",
+                        "eligible": {
+                            "cardPredicates": [
+                                "HasChosenColor"
+                            ]
+                        }
+                    },
+                    "nextInstanceOnly": true
+                },
+                "descriptionOverride": "{W}: The next time a source of your choice of the chosen color would deal damage to you this turn, prevent that damage."
+            }
+        ],
+        "replacementEffects": [
+            {
+                "type": "EntersWithChoice",
+                "choiceType": "COLOR"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "51",
+        "rarity": "UNCOMMON",
+        "artist": "Bradley Williams",
+        "imageUri": "https://cards.scryfall.io/normal/front/6/7/675378bb-7dc1-4bc8-b026-27e6e8e72e18.jpg?1783945973"
+    },
+    "colorIdentityOverride": [
+        "WHITE"
     ]
 }
 

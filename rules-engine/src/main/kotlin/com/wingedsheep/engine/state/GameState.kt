@@ -17,6 +17,8 @@ import com.wingedsheep.sdk.core.Format
 import com.wingedsheep.sdk.core.Phase
 import com.wingedsheep.sdk.core.Step
 import com.wingedsheep.sdk.core.TypeLine
+import com.wingedsheep.engine.state.components.battlefield.AttachedToComponent
+import com.wingedsheep.engine.state.components.battlefield.AttachmentsComponent
 import com.wingedsheep.engine.state.components.battlefield.LinkedExileComponent
 import com.wingedsheep.engine.state.components.battlefield.GraveyardEntryTurnComponent
 import com.wingedsheep.engine.state.components.battlefield.PhasedOutComponent
@@ -182,6 +184,14 @@ data class GameState(
     /** Replacement effects granted to entities temporarily (e.g., Forgotten Cellar's "exile instead of graveyard this turn") */
     val grantedReplacementEffects: List<GrantedReplacementEffect> = emptyList(),
 
+    /**
+     * The optional replacements ("you may … instead") the action being processed has asked about
+     * and the answers given — see [com.wingedsheep.engine.replacement.OptionalReplacements]. Empty
+     * between actions.
+     */
+    val replacementChoices: com.wingedsheep.engine.replacement.ReplacementChoices =
+        com.wingedsheep.engine.replacement.ReplacementChoices.NONE,
+
     /** Cast-keyword abilities granted to card entities temporarily (e.g., Songcrafter Mage grants Harmonize) */
     val grantedKeywordAbilities: List<GrantedKeywordAbility> = emptyList(),
 
@@ -194,9 +204,11 @@ data class GameState(
     /**
      * Triggered abilities that have triggered but are not on the stack yet (CR 603.3): they wait
      * until the next time a player would receive priority. Only [com.wingedsheep.engine.core.Settler]
-     * fills and drains this. It detects triggers once per action at the engine boundary, parks them
+     * drains this. It detects triggers once per action at the engine boundary, parks them
      * here while a decision is pending, and puts them on the stack when the game settles. Nothing
-     * else detects triggers from events, so no trigger is detected twice.
+     * else detects triggers from events, so no trigger is detected twice. State triggers (CR 603.8)
+     * also join between the instructions of a resolution, from
+     * [com.wingedsheep.engine.event.StateTriggerPoller].
      */
     val pendingTriggers: List<com.wingedsheep.engine.event.PendingTrigger> = emptyList(),
 
@@ -336,6 +348,16 @@ data class GameState(
      * Reset to false at every turn boundary.
      */
     val damageCantBePreventedThisTurn: Boolean = false,
+
+    /**
+     * Whether this turn's untap step is skipped for the whole active team — the "skip the untap step
+     * of that turn" rider of an extra turn (Savor the Moment), set by `TurnManager` as that turn
+     * begins, before its untap step. Read by `skipsUntapStep` as a standing skip for this turn only:
+     * a pending "skip your next untap step" applying too is the player's choice (CR 616.1), and a
+     * kept one waits for the next untap step that isn't skipped (CR 614.10a). Reset to false at
+     * every turn boundary.
+     */
+    val untapStepSkippedThisTurn: Boolean = false,
 
     /**
      * Whether the current turn began as an extra turn (CR 500.7). Set by `TurnManager` as a turn
@@ -833,6 +855,11 @@ data class GameState(
         var newState = enterObjectZone(key, entityId).copy(zones = zones + (key to current + entityId))
         if (newState.nextObjectGeneration != nextObjectGeneration) {
             newState = newState.forgetMayPlayGrants(entityId)
+            if (key.zoneType != Zone.BATTLEFIELD &&
+                objectIdentities[entityId]?.logicalZone?.zoneType == Zone.STACK
+            ) {
+                newState = newState.forgetSpellEffects(entityId)
+            }
         }
         if (key.zoneType != Zone.BATTLEFIELD && key.zoneType != Zone.STACK) {
             val container = newState.getEntity(entityId)
@@ -900,10 +927,27 @@ data class GameState(
                 objectIdentities = objectIdentities + (entityId to old.copy(logicalZone = key))
             )
         }
-        return copy(
+        val unenchanted = if (old == null || old.logicalZone.zoneType == Zone.BATTLEFIELD) this
+            else unattachFromDepartedCard(entityId)
+        return unenchanted.copy(
             objectIdentities = objectIdentities + (entityId to ObjectIdentity(nextObjectGeneration, key, old?.generation)),
             nextObjectGeneration = nextObjectGeneration + 1
         )
+    }
+
+    /**
+     * An enchanted card off the battlefield (Spellweaver Volute, Animate Dead) that changes zones is a
+     * new object (CR 400.7), so the Auras on it become unattached (CR 701.3d). `ZoneTransitionService`
+     * has already done that, with its event, for the moves it makes; this covers the paths that
+     * bypass it, such as casting the card from the graveyard or exiling it to pay a cost. A
+     * permanent's attachments are judged by the CR 704.5m/n state-based actions instead.
+     */
+    private fun unattachFromDepartedCard(cardId: EntityId): GameState {
+        val attachedIds = getEntity(cardId)?.get<AttachmentsComponent>()?.attachedIds ?: return this
+        return attachedIds.fold(updateEntity(cardId) { it.without<AttachmentsComponent>() }) { state, auraId ->
+            if (state.getEntity(auraId)?.get<AttachedToComponent>()?.targetId != cardId) state
+            else state.updateEntity(auraId) { it.without<AttachedToComponent>() }
+        }
     }
 
     /**
@@ -955,6 +999,24 @@ data class GameState(
     private fun forgetMayPlayGrants(cardId: EntityId): GameState =
         if (mayPlayPermissions.none { cardId in it.cardIds }) this
         else removeMayPlayPermissionsForCard(cardId)
+
+    /**
+     * A spell that leaves the stack for anywhere but the battlefield — countered, fizzled, exiled,
+     * returned to hand — is a new object there, so a continuous effect that reached it as a spell
+     * (suspend's haste) ends (CR 400.7). Only a permanent spell resolving keeps them (CR 400.7a).
+     * A permanent's own exit is handled by `ZoneMovementUtils.removeFloatingEffectsTargeting`.
+     */
+    private fun forgetSpellEffects(spellId: EntityId): GameState {
+        if (floatingEffects.none { spellId in it.effect.affectedEntities }) return this
+        return copy(floatingEffects = floatingEffects.mapNotNull { floating ->
+            val affected = floating.effect.affectedEntities
+            when {
+                spellId !in affected -> floating
+                affected.size == 1 -> null
+                else -> floating.copy(effect = floating.effect.copy(affectedEntities = affected - spellId))
+            }
+        })
+    }
 
     /** A card leaving exile loses every old link, even if the same entity later returns to exile. */
     private fun forgetExileLinks(cardId: EntityId): GameState {
@@ -1146,6 +1208,12 @@ data class GameState(
      * "each other player" is not "each opponent" in a team game (CR 102.3).
      */
     fun getOtherPlayers(playerId: EntityId): List<EntityId> = activePlayers.filter { it != playerId }
+
+    /**
+     * [playerId]'s teammates still in the game, in turn order — `Player.EachTeammate`. Empty in
+     * non-team formats. [teammatesOf] is the same set with players who have lost or left kept in.
+     */
+    fun getTeammates(playerId: EntityId): List<EntityId> = teamActivePlayers(playerId).filter { it != playerId }
 
     /**
      * Whether [playerId] is an opponent of [ofPlayerId] (CR 102.3) — the predicate form of
@@ -1649,7 +1717,7 @@ data class GameState(
             resolutionControls = resolutionControls.filterNot {
                 it.resolvingObject.entityId == entityId && !isResolving(it.resolvingObject)
             },
-        ).withoutObjectGrants(entityId)
+        ).withoutObjectGrants(entityId).withoutObjectKeywordGrants(entityId)
 
     /**
      * Drop the triggered, state-triggered and activated abilities granted to [entityId] — the
@@ -1671,12 +1739,18 @@ data class GameState(
             grantedReplacementEffects = grantedReplacementEffects.filterNot { it.isSelfScopedTo(entityId) }
         )
 
-    /** A zone change ends the individual escape grant even though the physical card keeps its id. */
-    fun withoutEscapeGrants(entityId: EntityId): GameState =
-        if (grantedKeywordAbilities.none { it.entityId == entityId && it.ability is com.wingedsheep.sdk.scripting.KeywordAbility.Escape }) this
-        else copy(grantedKeywordAbilities = grantedKeywordAbilities.filterNot {
-            it.entityId == entityId && it.ability is com.wingedsheep.sdk.scripting.KeywordAbility.Escape
-        })
+    /**
+     * Drop the keyword abilities granted to [entityId] that end with its zone change even though the
+     * physical card keeps its id: an individual escape grant, and the offspring a spell gained as it
+     * was cast. The other cast keywords stay readable on the spell cast with them.
+     */
+    fun withoutObjectKeywordGrants(entityId: EntityId): GameState {
+        fun ends(grant: GrantedKeywordAbility) = grant.entityId == entityId &&
+            (grant.ability is com.wingedsheep.sdk.scripting.KeywordAbility.Escape ||
+                grant.ability is com.wingedsheep.sdk.scripting.KeywordAbility.OptionalAdditionalCost)
+        return if (grantedKeywordAbilities.none(::ends)) this
+        else copy(grantedKeywordAbilities = grantedKeywordAbilities.filterNot(::ends))
+    }
 
     // =========================================================================
     // Convenience Zone Accessors
@@ -1719,6 +1793,23 @@ data class GameState(
      * memoized like [emblemStaticHolders]. Emblems are never registered in a zone, so replacement
      * read sites that walk the battlefield consult this list beside it.
      */
+    /**
+     * Whether any battlefield permanent hands out a replacement effect through a
+     * [com.wingedsheep.sdk.scripting.GrantReplacementEffect] static — read off base components, so
+     * the replacement read sites skip the projection lookup for granted ones in the common case
+     * where nothing grants any.
+     */
+    val hasReplacementEffectGrants: Boolean by lazy {
+        fun com.wingedsheep.engine.mechanics.layers.ContinuousEffectData.grantsReplacement(): Boolean =
+            modification is com.wingedsheep.engine.mechanics.layers.Modification.GrantReplacementEffect ||
+                (modification as? com.wingedsheep.engine.mechanics.layers.Modification.GrantStaticAbility)
+                    ?.holderEffects?.any { it.grantsReplacement() } == true
+        getBattlefield().any { id ->
+            entities[id]?.get<com.wingedsheep.engine.mechanics.layers.ContinuousEffectSourceComponent>()
+                ?.effects?.any { it.grantsReplacement() } == true
+        }
+    }
+
     val emblemReplacementHolders: List<EntityId> by lazy {
         val result = ArrayList<EntityId>()
         for ((id, container) in entities) {
@@ -1730,7 +1821,9 @@ data class GameState(
     }
 
     /**
-     * The printed replacement effects [entityId] currently has, or null when it has none in force.
+     * The replacement effects [entityId] currently has, or null when it has none in force: its
+     * printed ones plus any a [com.wingedsheep.sdk.scripting.GrantReplacementEffect] gives it
+     * (projected, Layer 6).
      * A permanent that has lost all abilities (Humility, Infinite Coursework) or is face down
      * (CR 708.2) keeps its [com.wingedsheep.engine.state.components.battlefield.ReplacementEffectSourceComponent]
      * in base state, but none of its replacement abilities apply — so every read site that walks
@@ -1741,9 +1834,17 @@ data class GameState(
     fun activeReplacementSource(entityId: EntityId): com.wingedsheep.engine.state.components.battlefield.ReplacementEffectSourceComponent? {
         val component = getEntity(entityId)
             ?.get<com.wingedsheep.engine.state.components.battlefield.ReplacementEffectSourceComponent>()
-            ?: return null
-        if (projectedState.hasLostAllAbilities(entityId) || projectedState.isFaceDown(entityId)) return null
-        return component
+        if (component == null && !hasReplacementEffectGrants) return null
+        val printed = component?.takeUnless {
+            projectedState.hasLostAllAbilities(entityId) || projectedState.isFaceDown(entityId)
+        }
+        // A granted replacement survives a face-down holder and a removal applied before it in
+        // Layer 6 (CR 613.7) — the projection already cleared the grants a later removal took.
+        val granted = if (hasReplacementEffectGrants) projectedState.getGrantedReplacementEffects(entityId) else emptyList()
+        if (granted.isEmpty()) return printed
+        return com.wingedsheep.engine.state.components.battlefield.ReplacementEffectSourceComponent(
+            (printed?.replacementEffects ?: emptyList()) + granted
+        )
     }
 
     private val cachedBattlefield: List<EntityId> by lazy {

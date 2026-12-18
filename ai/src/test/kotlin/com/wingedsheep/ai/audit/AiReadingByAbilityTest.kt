@@ -9,7 +9,6 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
-import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -69,15 +68,15 @@ class AiReadingByAbilityTest : FunSpec({
     }
 
     test("combat and timing gaps are placed on the activated ability that has them") {
-        // "{1}: This creature can't be blocked this turn except by creatures with haste."
-        val reading = AiReadingAudit.read(card("Gingerbrute"))
+        // "{T}: Another target creature you control gains protection from the card type of your
+        // choice until end of turn."
+        val reading = AiReadingAudit.read(card("Pippin, Guard of the Citadel"))
         val activated = reading.abilities.filter { it.ability.kind == AbilityKind.ACTIVATED }
-        activated shouldHaveSize 2
-        val ability = activated.first()
+        val ability = activated.single { a -> a.findings.any { it.check == Check.COMBAT } }
         ability.readFully shouldBe false
         ability.ability.title shouldBe "Activated ability ${ability.ability.number}"
-        ability.findings.filter { it.check == Check.COMBAT && !it.read }.map { it.effectType } shouldBe listOf("GrantCantBeBlockedExceptByEffect")
-        ability.findings.filter { it.check == Check.TIMING && !it.read }.map { it.effectType } shouldBe listOf("GrantCantBeBlockedExceptByEffect")
+        ability.findings.filter { it.check == Check.COMBAT && !it.read }.map { it.effectType } shouldBe listOf("GrantProtectionFromChosenCardTypeEffect")
+        ability.findings.filter { it.check == Check.TIMING && !it.read }.map { it.effectType } shouldBe listOf("GrantProtectionFromChosenCardTypeEffect")
         ability.findings.first { it.check == Check.TIMING && !it.read }.reason shouldBe "no timing for this until-end-of-turn effect"
     }
 
@@ -127,6 +126,14 @@ class AiReadingByAbilityTest : FunSpec({
         AiReadingAudit.read(card("Way of the Necromancer")).readFully shouldBe true
     }
 
+    test("a marker counter on each permanent of ours needs no intent") {
+        // "Put a spore counter on each Fungus you control": fuel for the Fungi's own spore abilities.
+        val sporesower = AiReadingAudit.read(card("Sporesower Thallid"))
+        sporesower.readFully shouldBe true
+        sporesower.abilities.single { it.ability.kind == AbilityKind.TRIGGERED }
+            .findings.single { it.check == Check.INTENT }.reason shouldContain "needs no intent"
+    }
+
     test("a permanent untapping itself, or a chosen target our side can fill, needs no intent") {
         val monolith = AiReadingAudit.read(card("Basalt Monolith"))
         monolith.readFully shouldBe true
@@ -145,12 +152,12 @@ class AiReadingByAbilityTest : FunSpec({
         AiReadingAudit.audit(card("Dizzy Spell")).map { it.key }.filter { "ModifyStatsEffect" in it } shouldBe emptyList()
     }
 
-    test("an upkeep cost its controller pays or sacrifices for needs no intent, but an opponent's tax on our draw stays flagged") {
+    test("an upkeep cost its controller pays or sacrifices for needs no intent, and an opponent's tax on our draw reads as the draw") {
         val djinn = AiReadingAudit.read(card("Drifting Djinn"))
         djinn.readFully shouldBe true
         djinn.abilities.single { it.ability.kind == AbilityKind.TRIGGERED }
             .findings.single { it.check == Check.INTENT }.reason shouldContain "needs no intent"
-        AiReadingAudit.audit(card("Rhystic Study")).map { it.key } shouldBe listOf("intent: PayOrSufferEffect")
+        AiReadingAudit.audit(card("Rhystic Study")).map { it.key } shouldBe emptyList()
     }
 
     test("setting a player's life total needs no intent, like the gain or loss it is") {
@@ -184,6 +191,8 @@ class AiReadingByAbilityTest : FunSpec({
     test("a return to hand chosen among its controller's own permanents needs no intent, and a bounce that reaches others reads as removal") {
         AiReadingAudit.read(card("Azorius Chancery")).readFully shouldBe true
         AiReadingAudit.read(card("Whitemane Lion")).readFully shouldBe true
+        // "Put a creature you control on top of its owner's library": the same own-side drawback, sent to the library.
+        AiReadingAudit.read(card("Nulltread Gargantuan")).readFully shouldBe true
         // "Return all attacking creatures to their owner's hand": a bounce-all, read as a sweeper.
         AiReadingAudit.audit(card("Aetherize")).map { it.key } shouldNotContain "intent: Pipeline(BattlefieldMatching→hand)"
         CardIntentAnalyzer.analyze(card("Aetherize")).tags shouldContain IntentTag.SWEEPER

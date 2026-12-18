@@ -58,7 +58,10 @@ interface ObjectFilterBuilder<out Self> {
     /** Exclude a color */
     fun notColor(color: Color) = withCardPredicate(CardPredicate.NotColor(color))
 
-    /** Match the color chosen during the current effect's resolution (e.g. via ChooseColorThen). */
+    /**
+     * Match the color chosen during the current effect's resolution (e.g. via ChooseColorThen); in a
+     * static ability or a prevention shield's source filter, the color the source chose as it entered.
+     */
     fun withChosenColor() = withCardPredicate(CardPredicate.HasChosenColor)
 
     /** Restrict to monocolored objects (exactly one color). Colorless objects do not match. */
@@ -118,6 +121,15 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun targetsMatching(subfilter: GameObjectFilter) =
         withCardPredicate(CardPredicate.TargetsMatching(subfilter))
+
+    /**
+     * Restrict to spells/abilities on the stack whose every target is one and the same object, and
+     * that object matches [subfilter]: `targetsOnly(GameObjectFilter.Creature)` is "target spell
+     * that targets only a single creature" (Muck Drubb), `targetsOnly(GameObjectFilter.Permanent.sourceItself())`
+     * "… that targets only this creature" (Torchling). See [CardPredicate.TargetsMatching.only].
+     */
+    fun targetsOnly(subfilter: GameObjectFilter) =
+        withCardPredicate(CardPredicate.TargetsMatching(subfilter, only = true))
 
     /**
      * Restrict to spells/abilities on the stack that target at least one player [player] names —
@@ -1052,6 +1064,9 @@ interface ObjectFilterBuilder<out Self> {
 
     /** Must have entered the battlefield this turn */
     fun enteredThisTurn() = withStatePredicate(StatePredicate.EnteredThisTurn())
+
+    /** Entered the battlefield since your last turn ended (Premature Burial). */
+    fun enteredSinceYourLastTurnEnded() = withStatePredicate(StatePredicate.EnteredSinceYourLastTurnEnded)
     fun activatedThisTurn() = withStatePredicate(StatePredicate.ActivatedThisTurn)
 
     /**

@@ -196,7 +196,9 @@ abstract class ScenarioTestBase : FunSpec() {
             val cardId = createCard(cardName, playerId)
 
             // Add to battlefield
-            state = state.addToZone(ZoneKey(playerId, Zone.BATTLEFIELD), cardId)
+            // Stamped like a real entry (CR 613.7d), so what happens later sorts after its statics.
+            state = com.wingedsheep.engine.mechanics.layers.LayerTimestamps.renew(
+                state.addToZone(ZoneKey(playerId, Zone.BATTLEFIELD), cardId), cardId)
 
             // Update card entity with battlefield-specific components
             var container = state.getEntity(cardId)!!
@@ -1125,14 +1127,14 @@ abstract class ScenarioTestBase : FunSpec() {
          * The player pays the typecycling cost, discards the card, and searches their
          * library for a card of the specified type.
          */
-        fun typecycleCard(playerNumber: Int, cardName: String): ExecutionResult {
+        fun typecycleCard(playerNumber: Int, cardName: String, variantIndex: Int = 0): ExecutionResult {
             val playerId = if (playerNumber == 1) player1Id else player2Id
             val hand = state.getHand(playerId)
             val cardId = hand.find { entityId ->
                 state.getEntity(entityId)?.get<CardComponent>()?.name == cardName
             } ?: error("Card '$cardName' not found in player $playerNumber's hand")
 
-            return execute(TypecycleCard(playerId, cardId))
+            return execute(TypecycleCard(playerId, cardId, variantIndex = variantIndex))
         }
 
         /**

@@ -31,6 +31,30 @@ data class ShuffleLibraryEffect(
 }
 
 /**
+ * A player reorders their graveyard as they choose — "then reorder your graveyard as you choose"
+ * (Fossil Find). The cards stay put (no zone change, no new objects); only their order changes.
+ *
+ * Graveyard order is something the game tracks only when a card in it reads that order (Nether
+ * Shadow, see `CardDefinition.readsGraveyardOrder`), so the engine asks for the new order only then,
+ * and only when the graveyard holds two or more cards that aren't all copies of one card — every
+ * other answer leaves an indistinguishable graveyard.
+ *
+ * Closest neighbours: [ShuffleLibraryEffect] (reorders a zone in place, but at random) and
+ * `MoveCollectionEffect` with `CardOrder.ControllerChooses` (chooses the order of cards *arriving*
+ * in a zone, which would make every card a new object here).
+ */
+@SerialName("ReorderGraveyard")
+@Serializable
+data class ReorderGraveyardEffect(
+    val target: EffectTarget = EffectTarget.Controller
+) : Effect {
+    override val description: String = when (target) {
+        EffectTarget.Controller -> "Reorder your graveyard as you choose"
+        else -> "${target.description.replaceFirstChar { it.uppercase() }} reorders their graveyard as they choose"
+    }
+}
+
+/**
  * Emit a `ScriedEvent` after a scry pipeline finishes resolving. Appended internally
  * by [com.wingedsheep.sdk.dsl.LibraryPatterns.scry] so that "Whenever you scry"
  * triggers (`Triggers.you.scries()`) fire exactly once
@@ -415,6 +439,10 @@ data class ExileLibraryUntilManaValueEffect(
  * and paid (the card's mana value doesn't change). Stamped on the card for this one cast only and
  * removed if the cast never initiates. A free cast has nothing to reduce, so it needs a price.
  *
+ * **Split cards.** A split card is cast as one half (CR 709.3). If no earlier
+ * [SelectionMode.ChooseSpell] picked the face, the caster is asked which half, among those that
+ * could be cast; with none castable nothing is cast.
+ *
  * **Casting it face down.** Set [castFaceDown] for "you may cast that card face down as a 2/2
  * creature spell without paying its mana cost" (Illusionary Mask). The spell is a face-down spell
  * exactly as a morph cast makes one (CR 708.2, 708.4: a nameless, colorless 2/2 creature spell with no
@@ -591,24 +619,13 @@ data class PlayFromCollectionWithoutPayingCostEffect(
  * **Capping the number of casts.** [maxCasts] bounds the loop for the "you may cast **up to N**
  * spells from among them" wording (Doom Reigns Supreme — "up to two"). It is a ceiling, never a
  * floor: the controller may still stop early, and the loop also ends when the collection runs
- * out. `null` (the default) is the uncapped "any number" form. The remaining budget is carried
- * through each loop iteration by the engine's continuation, so a cast that pauses for
- * targets / X / modes resumes with the count already spent. The budget is spent on a cast that
- * *initiates*, not on the pick: choosing a card whose required target has no legal choice
- * (CR 601.2c) casts nothing and leaves the count untouched, though that card is out of the pool
- * for the rest of the loop.
- *
- * **[maxCasts] is only wired for the free form.** No printed card pairs "up to N" with "paying
- * their mana costs", so the facade ([com.wingedsheep.sdk.dsl.Effects.CastUpToNFromCollectionWithoutPayingCost])
- * only offers the `payManaCost = false` combination. The raw constructor does allow both together,
- * but the engine's "did the cast initiate" precondition asks only about legal targets — not about
- * whether the controller can afford the cost — so a pick that is abandoned for want of mana would
- * still spend one of the N. Don't author that combination without wiring the affordability check
- * to match.
+ * out. `null` (the default) is the uncapped "any number" form.
+ * Both limits use the single-spell cast record, even across a pause for targets or modes.
+ * An unsuccessful pick leaves the pool without spending either allowance.
  *
  * **Capping the total mana value.** [maxTotalManaValue] is the "any number of spells with **total
  * mana value N or less** from among them" wording (Uldaros Theorix). It is a budget, spent by the
- * mana value of each spell whose cast *initiates* (the same precondition as [maxCasts]): each
+ * mana value of each spell whose cast *initiates*: each
  * iteration offers only the cards whose mana value still fits in what is left, and the loop ends
  * once nothing fits. A free cast has X = 0 (CR 107.3b), so a card's mana value off the stack is the
  * mana value it is cast with. Like [maxCasts], it is only wired for the free form.

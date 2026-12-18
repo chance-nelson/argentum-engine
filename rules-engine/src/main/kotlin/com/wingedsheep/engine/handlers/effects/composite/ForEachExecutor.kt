@@ -48,7 +48,7 @@ import com.wingedsheep.engine.core.Outcome
  * - Targets: the current target becomes the context's only target (`ContextTarget(0)`),
  *   storedCollections wiped.
  * - Players: `controllerId` rebound to the current player
- *   relative to them, storedCollections wiped.
+ *   relative to them, storedCollections wiped except the space's `readsCollections`.
  * - TargetsOf / Collection / Group: the current entity bound, with its identity, as the context's
  *   iteration object — what `EffectTarget.IterationEntity` names (`Self` stays the source);
  *   outer collections preserved.
@@ -72,7 +72,8 @@ class ForEachExecutor(
     ): EffectResult {
         val items = enumerateItems(state, effect.space, context)
         if (items.isEmpty()) {
-            return EffectResult.success(state)
+            val empty = effect.collectCollections.values.associateWith { emptyList<EntityId>() }
+            return EffectResult(state = state, updatedCollections = empty)
         }
 
         // Group with noRegenerate: mark every matched entity before any iteration
@@ -129,8 +130,15 @@ class ForEachExecutor(
             IterationSpace.Targets -> move.target == EffectTarget.ContextTarget(0)
             else -> false
         }
+        // Start a fresh aggregate on entry only. A paused loop resumes in processItems
+        // with earlier players' picks intact.
+        val outputs = effect.collectCollections.values
+        val pipeline = loopContext.pipeline
+        val fresh = if (outputs.any { it in pipeline.storedCollections }) {
+            loopContext.copy(pipeline = pipeline.copy(storedCollections = pipeline.storedCollections - outputs))
+        } else loopContext
         return processItems(currentState, effect, items,
-            if (simultaneousMove) loopContext.copy(deferGraveyardOrdering = true) else loopContext)
+            if (simultaneousMove) fresh.copy(deferGraveyardOrdering = true) else fresh)
     }
 
     /**
@@ -254,7 +262,9 @@ class ForEachExecutor(
         }
 
         is IterationSpace.Players ->
-            resolvePlayers(space.players, state, context).map { ForEachItem.OfPlayer(it) }
+            space.readsCollections.toSet().let { kept ->
+                resolvePlayers(space.players, state, context).map { ForEachItem.OfPlayer(it, keptCollections = kept) }
+            }
 
         is IterationSpace.Collection ->
             context.pipeline.storedCollections[space.collection].orEmpty()
@@ -326,7 +336,10 @@ class ForEachExecutor(
             // controller (e.g. an activating-player-relative duration) can read it.
             effectControllerId = outerContext.effectControllerId ?: outerContext.controllerId,
             pipeline = outerContext.pipeline.copy(
-                storedCollections = if (item.keepCollections) outerContext.pipeline.storedCollections else emptyMap(),
+                storedCollections = when (val kept = item.keptCollections) {
+                    null -> outerContext.pipeline.storedCollections
+                    else -> outerContext.pipeline.storedCollections.filterKeys { it in kept }
+                },
                 storedNumbers = outerContext.pipeline.storedNumbers + item.boundNumbers
             )
         )
@@ -351,8 +364,12 @@ class ForEachExecutor(
             Player.EachStartingWithYou -> state.turnOrderStartingWith(context.controllerId)
             Player.EachStartingWithNextOpponent -> state.turnOrderStartingWithNextOpponent(context.controllerId)
             Player.You -> listOf(context.controllerId)
-            Player.EachOpponent -> state.getOpponents(context.controllerId)
-            Player.EachOtherPlayer -> state.getOtherPlayers(context.controllerId)
+            Player.EachOpponent -> {
+                val opponents = state.getOpponents(context.controllerId)
+                state.apnapOrder.filter { it in opponents }
+            }
+            Player.EachOtherPlayer -> state.apnapOrder.filterNot { it == context.controllerId }
+            Player.EachTeammate -> state.getTeammates(context.controllerId)
             // Distinct owners of the cards still in the source's linked-exile pile. Resolve to
             // exactly those owners (empty when the pile is empty) — never the activePlayers
             // fallback below, so "the exiled card's owner does X" does nothing when nothing was

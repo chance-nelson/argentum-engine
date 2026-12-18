@@ -1,7 +1,6 @@
 package com.wingedsheep.engine.mechanics.layers
 
 import com.wingedsheep.engine.state.Component
-import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.GameObjectFilter
@@ -161,30 +160,6 @@ sealed interface AffectsFilter {
      */
     @Serializable
     data object ChosenCreature : AffectsFilter {
-    }
-
-    /**
-     * All creatures that have a specific counter type.
-     * Used for Aurification: "Each creature with a gold counter on it..."
-     */
-    @Serializable
-    data class CreaturesWithCounter(val counterType: CounterType) : AffectsFilter {
-    }
-
-    /**
-     * All creatures you control that have a specific counter type.
-     * Used for outlast lords: "Each creature you control with a +1/+1 counter on it has reach."
-     */
-    @Serializable
-    data class OwnCreaturesWithCounter(val counterType: CounterType) : AffectsFilter {
-    }
-
-    /**
-     * All lands that have a specific counter type.
-     * Used for Eluge: "Each land with a flood counter on it is an Island."
-     */
-    @Serializable
-    data class LandsWithCounter(val counterType: CounterType) : AffectsFilter {
     }
 
     /**
@@ -557,10 +532,13 @@ sealed interface Modification {
     /**
      * Adds the chosen color (resolved dynamically from source's CastChoicesComponent).
      * Used for Shimmerwilds Growth: "Enchanted land is the chosen color."
-     * If the source has no chosen color, no modification is applied.
+     * If the source has no chosen color, no modification is applied. [offBattlefield] carries a
+     * `GrantChosenColor` static's reach past the battlefield (Painter's Servant); as with
+     * [ChangeColor] it isn't read by [EffectApplicator] — [StateProjector] resolves it into the
+     * off-battlefield color overlay, as an additive rule.
      */
     @Serializable
-    data object AddChosenColor : Modification {
+    data class AddChosenColor(val offBattlefield: OffBattlefieldReach? = null) : Modification {
         override val layer get() = Layer.COLOR
     }
 
@@ -585,6 +563,19 @@ sealed interface Modification {
     ) : Modification {
         override val layer get() = Layer.ABILITY
     }
+
+    /**
+     * The affected permanent has [replacement] as an ability of its own — a
+     * [com.wingedsheep.sdk.scripting.GrantReplacementEffect]. Recorded in
+     * [MutableProjectedValues.replacementEffects]; every replacement reader meets it through
+     * [com.wingedsheep.engine.state.GameState.activeReplacementSource].
+     */
+    @Serializable
+    data class GrantReplacementEffect(
+        val replacement: com.wingedsheep.sdk.scripting.ReplacementEffect
+    ) : Modification {
+        override val layer get() = Layer.ABILITY
+    }
     /**
      * [prohibitsGain] is "can't have or gain [keyword]": besides removing the keyword where it
      * applies, it records the keyword in [MutableProjectedValues.prohibitedKeywords], so no grant
@@ -605,9 +596,34 @@ sealed interface Modification {
      * keyword, static, triggered and non-mana activated ability goes, but the object's mana
      * abilities (CR 605.1a) stay — read through
      * [com.wingedsheep.engine.mechanics.layers.ProjectedState.hasLostManaAbilities].
+     *
+     * [rulesTextOnly] is the ability half of a land-type-setting effect (CR 305.7): the land loses
+     * the abilities generated from its rules text (and its old land types' mana abilities), but
+     * keeps the Layer 6 grants of other effects whatever their timestamps — a "target land gains
+     * indestructible until end of turn" that resolved before a Blood Moon entered survives it. The
+     * projector realises it by collecting such a removal at [RULES_TEXT_REMOVAL_TIMESTAMP], so it
+     * applies first in Layer 6, and the timestamp-aware readers
+     * ([com.wingedsheep.engine.mechanics.layers.ProjectedState.abilityGrantLost]) see every
+     * grant as gained after it.
      */
     @Serializable
-    data class RemoveAllAbilities(val exceptManaAbilities: Boolean = false) : Modification {
+    data class RemoveAllAbilities(
+        val exceptManaAbilities: Boolean = false,
+        val rulesTextOnly: Boolean = false,
+    ) : Modification {
+        override val layer get() = Layer.ABILITY
+    }
+
+    /**
+     * "Cards in graveyards lose all abilities" (Yixlid Jailer). A card in a graveyard has no
+     * projection entry to clear, so this marks the effect's own source instead
+     * ([com.wingedsheep.engine.mechanics.layers.ProjectedValues.removesGraveyardAbilitiesAt]), and
+     * [com.wingedsheep.engine.mechanics.layers.ProjectedState.hasLostAbilitiesInGraveyard] answers
+     * for the cards. Kept apart from [RemoveAllAbilities], whose sources are exempt from losing
+     * their own abilities: this one never takes an ability from its source, so Humility ends it.
+     */
+    @Serializable
+    data object RemoveGraveyardAbilities : Modification {
         override val layer get() = Layer.ABILITY
     }
 
@@ -618,6 +634,24 @@ sealed interface Modification {
      */
     @Serializable
     data object GrantExileOnDeathAbility : Modification {
+        override val layer get() = Layer.ABILITY
+    }
+
+    /**
+     * The affected object has a granted ability the layers don't carry: a triggered or activated
+     * ability that its own subsystem reads off the granting static (`GrantTriggeredAbility`,
+     * `GrantActivatedAbility`, `HasAllActivatedAbilitiesOfCards`). It only records that the ability is
+     * there, for "creatures with no abilities" ([ProjectedValues.hasUnprojectedAbility]).
+     *
+     * [donated] is set when the abilities come from a donor pool; an empty pool gives none. [isManaAbility]
+     * marks a granted mana ability, which "loses all abilities except mana abilities" leaves; a donor
+     * pool's is read off its cards.
+     */
+    @Serializable
+    data class GrantUnprojectedAbility(
+        val donated: com.wingedsheep.sdk.scripting.HasAllActivatedAbilitiesOfCards? = null,
+        val isManaAbility: Boolean = false,
+    ) : Modification {
         override val layer get() = Layer.ABILITY
     }
 
@@ -981,6 +1015,8 @@ internal data class MutableProjectedValues(
     /** See [com.wingedsheep.engine.mechanics.layers.ProjectedValues.grantedKeywordInstances]. */
     val grantedKeywordInstances: MutableMap<String, Int> = mutableMapOf(),
     val staticAbilities: MutableList<com.wingedsheep.sdk.scripting.StaticAbility> = mutableListOf(),
+    /** See [com.wingedsheep.engine.mechanics.layers.ProjectedValues.replacementEffects]. */
+    val replacementEffects: MutableList<com.wingedsheep.sdk.scripting.ReplacementEffect> = mutableListOf(),
     /** Parallel to [staticAbilities]: the source of the effect that gave each entry. */
     val staticAbilitySourceIds: MutableList<EntityId> = mutableListOf(),
     val enchantmentRestrictions: MutableList<ActiveEnchantmentRestriction> = mutableListOf(),
@@ -1014,9 +1050,23 @@ internal data class MutableProjectedValues(
     var keepsManaAbilities: Boolean = false,
     /** See [com.wingedsheep.engine.mechanics.layers.ProjectedValues.lostAllAbilitiesTimestamp]. */
     var lostAllAbilitiesTimestamp: Long? = null,
+    /** See [com.wingedsheep.engine.mechanics.layers.ProjectedValues.lostManaAbilitiesTimestamp]. */
+    var lostManaAbilitiesTimestamp: Long? = null,
+    /** See [com.wingedsheep.engine.mechanics.layers.ProjectedValues.removesGraveyardAbilitiesAt]. */
+    var removesGraveyardAbilitiesAt: Long? = null,
     var hasExileOnDeathAbility: Boolean = false,
+    /** See [Modification.GrantUnprojectedAbility]. */
+    var hasUnprojectedAbility: Boolean = false,
+    /** [hasUnprojectedAbility] for a mana ability: what is left of it after a removal that spares those. */
+    var hasUnprojectedManaAbility: Boolean = false,
     /** See [com.wingedsheep.engine.mechanics.layers.ProjectedValues.basicLandTypesSetByEffect]. */
     var basicLandTypesSetByEffect: Boolean = false,
+    /**
+     * Set once a Layer 4 effect makes this a basic land type, which takes away the abilities its
+     * rules text gives it (CR 305.7). Projection-only: [TypeLayerPass] drops a type-changing static
+     * of this permanent that hasn't applied yet. Layer 6 removes the rest of its abilities.
+     */
+    var lostRulesTextToLandType: Boolean = false,
     /**
      * Card types a Layer 4 effect removed this pass ([Modification.RemoveType]). Projection-only
      * bookkeeping for CR 205.1a: once Layer 4 is done, a removed creature type takes its creature
@@ -1025,5 +1075,36 @@ internal data class MutableProjectedValues(
     val removedCardTypes: MutableSet<String> = mutableSetOf()
 )
 
+/** Whether this gives the affected object an ability in Layer 6, so it is gone once its source or the object loses them. */
+internal fun Modification.isAbilityGrant(): Boolean = this is Modification.GrantKeyword ||
+    this is Modification.GrantStaticAbility || this is Modification.GrantUnprojectedAbility ||
+    this is Modification.GrantReplacementEffect
+
+/**
+ * Whether this changes a rule of the game rather than a characteristic: what may, can't or must
+ * attack or block, or be turned face up. Such an effect applies once every characteristic is settled
+ * (CR 613.11), so a static's is gone with the ability whatever the timestamps. "Can't attack" is one
+ * too, but is deferred apart.
+ */
+internal fun Modification.isRulesEffect(): Boolean = when (this) {
+    is Modification.SetCantBlock, is Modification.SetCantBeBlocked, is Modification.SetLethalDamageByPower,
+    is Modification.SetAttacksWithoutTapping, is Modification.SetCantBeTurnedFaceUp,
+    is Modification.SetMustAttack, is Modification.SetMustAttackPlayer, is Modification.SetMustAttackOtherThan,
+    is Modification.SetMustAttackDefender, is Modification.SetMustBlock, is Modification.CanBlockAdditional,
+    is Modification.CantBeBlockedExceptBy, is Modification.CanOnlyBlockCreaturesWith -> true
+    else -> false
+}
+
 /** Whether this is a "can't have or gain [keyword]" prohibition ([Modification.RemoveKeyword.prohibitsGain]). */
 internal fun Modification.isKeywordProhibition(): Boolean = this is Modification.RemoveKeyword && prohibitsGain
+
+/**
+ * The Layer-6 timestamp a CR 305.7 rules-text ability removal
+ * ([Modification.RemoveAllAbilities] with `rulesTextOnly`) is collected at: earlier than any
+ * real timestamp, so it applies before every ability grant and none of them counts as undone by it.
+ */
+const val RULES_TEXT_REMOVAL_TIMESTAMP: Long = Long.MIN_VALUE
+
+/** [timestamp], or [RULES_TEXT_REMOVAL_TIMESTAMP] when this is a CR 305.7 rules-text removal. */
+internal fun Modification.collectionTimestamp(timestamp: Long): Long =
+    if (this is Modification.RemoveAllAbilities && rulesTextOnly) RULES_TEXT_REMOVAL_TIMESTAMP else timestamp

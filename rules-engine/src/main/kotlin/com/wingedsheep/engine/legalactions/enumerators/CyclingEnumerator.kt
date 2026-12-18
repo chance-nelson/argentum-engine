@@ -2,12 +2,16 @@ package com.wingedsheep.engine.legalactions.enumerators
 
 import com.wingedsheep.engine.core.CycleCard
 import com.wingedsheep.engine.core.TypecycleCard
+import com.wingedsheep.engine.handlers.costs.CostAtomAmounts
 import com.wingedsheep.engine.legalactions.ActionEnumerator
+import com.wingedsheep.engine.legalactions.AdditionalCostData
 import com.wingedsheep.engine.legalactions.EnumerationContext
 import com.wingedsheep.engine.legalactions.LegalAction
 import com.wingedsheep.engine.mechanics.CyclingGrants
+import com.wingedsheep.engine.state.LifePaymentPurpose
 import com.wingedsheep.engine.state.components.identity.CardComponent
-import com.wingedsheep.sdk.scripting.KeywordAbility
+import com.wingedsheep.sdk.model.EntityId
+import com.wingedsheep.sdk.scripting.costs.CostAtom
 
 /**
  * Enumerates cycling and typecycling actions for cards in hand.
@@ -25,6 +29,8 @@ class CyclingEnumerator : ActionEnumerator {
         if (context.cyclingPrevented) return result
 
         val hand = state.getHand(playerId)
+        if (hand.isEmpty()) return result
+        val handGrants = CyclingGrants.handGrants(state, playerId, context.cardRegistry, context.predicateEvaluator)
         for (cardId in hand) {
             val cardComponent = state.getEntity(cardId)?.get<CardComponent>() ?: continue
             val cardDef = context.cardRegistry.getCard(cardComponent.name) ?: continue
@@ -34,15 +40,19 @@ class CyclingEnumerator : ActionEnumerator {
             // "sources" (Pithing Needle) forbids it.
             if (context.castPermissionUtils.isActivationForbidden(state, cardId, playerId)) continue
 
-            val typedCycling = cardDef.keywordAbilities.filterIsInstance<KeywordAbility.Cycling>()
-                .firstOrNull { it.searchFilter != null }
+            // Every typecycling ability is its own activated ability (Igneous Pouncer prints
+            // swampcycling and mountaincycling; Homing Sliver grants slivercycling), so each gets its
+            // own action.
+            val typedCyclings = CyclingGrants.typecyclingOptions(
+                state, cardId, cardDef, handGrants, context.predicateEvaluator
+            )
 
             // Printed cycling plus any granted to this card in hand (Rhet-Tomb Mystic): one action
             // per distinct cost, since each is its own activated ability the player may choose.
             val plainOptions = CyclingGrants.plainCyclingOptions(
-                state, cardId, cardDef, playerId, context.cardRegistry, context.predicateEvaluator
+                state, cardId, cardDef, handGrants, context.predicateEvaluator
             )
-            for (plainCycling in plainOptions) {
+            for ((plainCycling, grantedBy) in plainOptions) {
                 // An `{X}` cycling cost (Webstrike Elite's "Cycling {X}{G}{G}") is affordable as
                 // soon as its fixed part is payable — X = 0 is always a legal announcement (CR
                 // 107.3a). Substituting X = 0 gives that baseline for both the check and the
@@ -57,8 +67,15 @@ class CyclingEnumerator : ActionEnumerator {
                     context.castPermissionUtils.cyclingBaseCost(plainCycling.cost, 0, state, playerId),
                     state, cardId, playerId
                 )
-                val canAfford = context.manaSolver.canPay(state, playerId, baseCost, precomputedSources = context.availableManaSources)
-                val autoTapPreview = if (context.skipAutoTapPreview) null else {
+                // "Cycling—Pay 2 life" / "Cycling—Sacrifice a land" (Street Wraith, Edge of Autumn),
+                // waived along with the mana under a free-cycling grant.
+                val nonManaCost = context.castPermissionUtils.cyclingNonManaCost(plainCycling.nonManaCost, state, playerId)
+                val sacrificeTargets = (nonManaCost as? CostAtom.Sacrifice)?.let {
+                    context.costUtils.findAbilitySacrificeTargets(state, playerId, it.filter, sourceId = cardId)
+                }.orEmpty()
+                val canAfford = canPayNonMana(context, cardId, nonManaCost, sacrificeTargets) &&
+                    context.manaSolver.canPay(state, playerId, baseCost, precomputedSources = context.availableManaSources)
+                val autoTapPreview = if (context.skipAutoTapPreview || (nonManaCost != null && baseCost.isEmpty())) null else {
                     context.manaSolver.solve(state, playerId, baseCost, precomputedSources = context.availableManaSources)
                         ?.sources?.map { it.entityId }
                 }
@@ -75,18 +92,24 @@ class CyclingEnumerator : ActionEnumerator {
                     LegalAction(
                         actionType = "CycleCard",
                         description = "Cycle ${cardComponent.name}",
-                        action = CycleCard(playerId, cardId, grantedBy = plainCycling.grantedBy),
+                        action = CycleCard(playerId, cardId, grantedBy = grantedBy),
                         affordable = canAfford,
                         hasXCost = hasXCost,
                         maxAffordableX = maxAffordableX,
                         // A free cycle (New Perspectives) prints as an empty cost; surface "{0}".
-                        manaCostString = if (hasXCost) plainCycling.cost.toString() else baseCost.toString().ifEmpty { "{0}" },
+                        // With a non-mana cost and no mana owed there is no mana price to show.
+                        manaCostString = when {
+                            hasXCost -> plainCycling.cost.toString()
+                            nonManaCost != null && baseCost.isEmpty() -> null
+                            else -> baseCost.toString().ifEmpty { "{0}" }
+                        },
+                        additionalCostInfo = nonManaCost?.let { costInfo(it, sacrificeTargets) },
                         autoTapPreview = autoTapPreview
                     )
                 )
             }
 
-            if (typedCycling != null) {
+            for ((typedCycling, grantedBy, variantIndex) in typedCyclings) {
                 val cost = context.castPermissionUtils.applyActivatedAbilityCostReduction(
                     context.castPermissionUtils.cyclingBaseCost(typedCycling.cost, null, state, playerId),
                     state, cardId, playerId
@@ -101,7 +124,7 @@ class CyclingEnumerator : ActionEnumerator {
                     LegalAction(
                         actionType = "TypecycleCard",
                         description = description,
-                        action = TypecycleCard(playerId, cardId),
+                        action = TypecycleCard(playerId, cardId, variantIndex = variantIndex, grantedBy = grantedBy),
                         affordable = canAfford,
                         manaCostString = cost.toString().ifEmpty { "{0}" },
                         autoTapPreview = autoTapPreview
@@ -111,5 +134,31 @@ class CyclingEnumerator : ActionEnumerator {
         }
 
         return result
+    }
+
+    private fun canPayNonMana(
+        context: EnumerationContext,
+        cardId: EntityId,
+        cost: CostAtom?,
+        sacrificeTargets: List<EntityId>
+    ): Boolean = when (cost) {
+        null -> true
+        is CostAtom.PayLife -> CostAtomAmounts.canPayLife(
+            context.state, context.playerId,
+            CostAtomAmounts.life(context.state, cost, context.playerId, context.predicateEvaluator, cardId),
+            LifePaymentPurpose.ACTIVATE_ABILITY
+        )
+        is CostAtom.Sacrifice -> sacrificeTargets.size >= cost.count
+        else -> false
+    }
+
+    private fun costInfo(cost: CostAtom, sacrificeTargets: List<EntityId>): AdditionalCostData {
+        val description = cost.description.replaceFirstChar { it.uppercase() }
+        return if (cost is CostAtom.Sacrifice) AdditionalCostData(
+            description = description,
+            costType = "SacrificePermanent",
+            validSacrificeTargets = sacrificeTargets,
+            sacrificeCount = cost.count
+        ) else AdditionalCostData(description = description, costType = "PayLife")
     }
 }

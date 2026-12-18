@@ -1,14 +1,13 @@
 package com.wingedsheep.engine.mechanics.combat.rules
 
+import com.wingedsheep.engine.mechanics.combat.matchesCombatGroup
 import com.wingedsheep.engine.mechanics.targeting.TypeQualityProtection
-import com.wingedsheep.engine.state.components.battlefield.chosenCreatureOf
 import com.wingedsheep.engine.mechanics.targeting.OpponentCardTypeProtection
 import com.wingedsheep.engine.mechanics.targeting.SourceKindProtection
 import com.wingedsheep.engine.mechanics.targeting.ColorProtection
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.mechanics.layers.SerializableModification
-import com.wingedsheep.engine.state.components.battlefield.AttachedToComponent
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.FaceDownComponent
 import com.wingedsheep.sdk.core.Color
@@ -41,7 +40,7 @@ class UnblockableRule : BlockEvasionRule {
 
 /**
  * Flying: Can only be blocked by creatures with flying or reach (CR 702.9b) — or by a creature that
- * can block this attacker as though it had reach ([BlockAsThoughReach]).
+ * can block this attacker as though it had reach ([BlockAsThough]).
  */
 class FlyingRule(
     private val predicateEvaluator: PredicateEvaluator
@@ -49,7 +48,7 @@ class FlyingRule(
     override fun check(ctx: BlockCheckContext): String? {
         if (ctx.projected.hasKeyword(ctx.attackerId, Keyword.FLYING)) {
             val canBlockFlying = ctx.projected.hasKeyword(ctx.blockerId, Keyword.FLYING) ||
-                BlockAsThoughReach.hasReachAgainst(ctx.state, ctx.blockerId, ctx.attackerId, ctx.cardRegistry, predicateEvaluator)
+                BlockAsThough.blockerHas(ctx.state, ctx.blockerId, ctx.attackerId, Keyword.REACH, ctx.cardRegistry, predicateEvaluator)
             if (!canBlockFlying) {
                 val blockerName = ctx.publicName(ctx.blockerId)
                 val attackerName = ctx.publicName(ctx.attackerId)
@@ -82,12 +81,29 @@ class HorsemanshipRule : BlockEvasionRule {
  * CR 702.28b — "A creature with shadow can't be blocked by creatures without shadow, and a
  * creature without shadow can't be blocked by creatures with shadow." Both halves matter: the
  * reminder text on every shadow card reads "can block **or be blocked by** only creatures with
- * shadow", so a shadow blocker is just as restricted as a shadow attacker.
+ * shadow", so a shadow blocker is just as restricted as a shadow attacker. A [BlockAsThough]
+ * permission can change either side for one pair (Heartwood Dryad, Aetherflame Wall).
  */
-class ShadowRule : BlockEvasionRule {
+class ShadowRule(
+    private val predicateEvaluator: PredicateEvaluator
+) : BlockEvasionRule {
     override fun check(ctx: BlockCheckContext): String? {
-        val attackerHasShadow = ctx.projected.hasKeyword(ctx.attackerId, Keyword.SHADOW)
-        val blockerHasShadow = ctx.projected.hasKeyword(ctx.blockerId, Keyword.SHADOW)
+        val attackerHasShadow: Boolean
+        val blockerHasShadow: Boolean
+        if (ctx.projected.hasKeyword(ctx.attackerId, Keyword.SHADOW)) {
+            // "Can block creatures with shadow as though it had shadow / as though they didn't have
+            // shadow" ([BlockAsThough]) changes what each side counts as for this pair only. Only a
+            // shadow attacker is read with them, so the common no-shadow pair never scans statics.
+            attackerHasShadow = BlockAsThough.attackerHas(
+                ctx.state, ctx.attackerId, ctx.blockerId, Keyword.SHADOW, ctx.cardRegistry, predicateEvaluator
+            )
+            blockerHasShadow = BlockAsThough.blockerHas(
+                ctx.state, ctx.blockerId, ctx.attackerId, Keyword.SHADOW, ctx.cardRegistry, predicateEvaluator
+            )
+        } else {
+            attackerHasShadow = false
+            blockerHasShadow = ctx.projected.hasKeyword(ctx.blockerId, Keyword.SHADOW)
+        }
         if (attackerHasShadow == blockerHasShadow) return null
         val blockerName = ctx.publicName(ctx.blockerId)
         val attackerName = ctx.publicName(ctx.attackerId)
@@ -242,9 +258,7 @@ class CantBeBlockedByRule(
         // attacker — e.g. Cavern Stomper's "{3}{G}: this creature can't be blocked by creatures
         // with power 2 or less this turn" grants CantBeBlockedBy to itself via
         // Effects.GrantStaticAbility, which the printed-only read above misses.
-        val granted = ctx.state.grantedStaticAbilities
-            .filter { it.entityId == ctx.attackerId }
-            .map { it.ability }
+        val granted = ctx.projected.liveStaticGrantsOn(ctx.attackerId)
             .filterIsInstance<CantBeBlockedBy>()
         val restrictions = printed + granted + hostScopedRestrictions(ctx)
         if (restrictions.isEmpty()) return null
@@ -291,25 +305,12 @@ internal inline fun <reified T : com.wingedsheep.sdk.scripting.StaticAbility> ho
 ): List<Pair<EntityId, T>> {
     val result = mutableListOf<Pair<EntityId, T>>()
     for (hostId in ctx.state.getBattlefield()) {
-        val container = ctx.state.getEntity(hostId) ?: continue
         for (ability in ctx.printedStatics(hostId).filterIsInstance<T>()) {
             val filter = filterOf(ability)
-            val scopeMatches = when (val scope = filter.scope) {
-                is Scope.AttachedTo -> container.get<AttachedToComponent>()?.targetId == ctx.attackerId
-                is Scope.Specific -> scope.entityId == ctx.attackerId
-                is Scope.Battlefield -> true
-                is Scope.SoulbondPair ->
-                    com.wingedsheep.engine.mechanics.SoulbondPairing.isInPairOf(ctx.state, hostId, ctx.attackerId)
-                is Scope.ChosenCreature -> ctx.state.chosenCreatureOf(hostId) == ctx.attackerId
-                is Scope.Self -> false // covered by each rule's read of the attacker's own statics
-            }
-            if (!scopeMatches) continue
-            // "Other creatures …": the host never grants the clause to itself.
-            if (hostId == ctx.attackerId && filter.excludeSelf) continue
+            if (filter.scope == Scope.Self) continue
             val hostController = ctx.projected.getController(hostId) ?: continue
-            val baseMatches = predicateEvaluator.matches(
-                ctx.state, ctx.projected, ctx.attackerId, filter.baseFilter,
-                PredicateContext(sourceId = hostId, controllerId = hostController)
+            val baseMatches = predicateEvaluator.matchesCombatGroup(
+                ctx.state, ctx.projected, hostId, ctx.attackerId, filter, hostController
             )
             if (baseMatches) result.add(hostId to ability)
         }
@@ -475,9 +476,7 @@ class CantBeBlockedIfDefenderControlsRule(
         val printed = ctx.printedStatics(ctx.attackerId)
             .filterIsInstance<CantBeBlockedIfDefenderControls>()
             .filter { it.filter.scope is Scope.Self }
-        val granted = ctx.state.grantedStaticAbilities
-            .filter { it.entityId == ctx.attackerId }
-            .map { it.ability }
+        val granted = ctx.projected.liveStaticGrantsOn(ctx.attackerId)
             .filterIsInstance<CantBeBlockedIfDefenderControls>()
         val abilities = printed + granted
         if (abilities.isEmpty()) return null
@@ -772,7 +771,7 @@ fun defaultBlockEvasionRules(
     UnblockableRule(),
     FlyingRule(predicateEvaluator),
     HorsemanshipRule(),
-    ShadowRule(),
+    ShadowRule(predicateEvaluator),
     SkulkRule(),
     FearRule(),
     IntimidateRule(),

@@ -1734,45 +1734,55 @@
                     "to": "Battlefield"
                 },
                 "effect": {
-                    "type": "ForEach",
-                    "space": {
-                        "type": "IterationSpace.Players",
-                        "players": "EachOpponent"
-                    },
-                    "body": {
-                        "type": "Composite",
-                        "effects": [
-                            {
-                                "type": "GatherCards",
-                                "source": {
-                                    "type": "FromZone",
-                                    "zone": "Hand"
-                                },
-                                "storeAs": "hand"
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "ForEach",
+                            "space": {
+                                "type": "IterationSpace.Players",
+                                "players": "EachOpponent"
                             },
-                            {
-                                "type": "SelectFromCollection",
-                                "from": "hand",
-                                "selection": {
-                                    "type": "ChooseExactly",
-                                    "count": {
-                                        "type": "Fixed",
-                                        "amount": 2
+                            "body": {
+                                "type": "Composite",
+                                "effects": [
+                                    {
+                                        "type": "GatherCards",
+                                        "source": {
+                                            "type": "FromZone",
+                                            "zone": "Hand"
+                                        },
+                                        "storeAs": "gathered1"
+                                    },
+                                    {
+                                        "type": "SelectFromCollection",
+                                        "from": "gathered1",
+                                        "selection": {
+                                            "type": "ChooseExactly",
+                                            "count": {
+                                                "type": "Fixed",
+                                                "amount": 2
+                                            }
+                                        },
+                                        "storeSelected": "selected2",
+                                        "prompt": "Choose 2 cards to discard"
                                     }
-                                },
-                                "storeSelected": "discarded"
+                                ]
                             },
-                            {
-                                "type": "MoveCollection",
-                                "from": "discarded",
-                                "destination": {
-                                    "type": "ToZone",
-                                    "zone": "Graveyard"
-                                },
-                                "moveType": "Discard"
+                            "collectCollections": {
+                                "selected2": "collected3"
                             }
-                        ]
-                    }
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "collected3",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Graveyard"
+                            },
+                            "moveType": "Discard"
+                        }
+                    ],
+                    "descriptionOverride": "Each opponent discards 2 cards"
                 },
                 "interveningIf": "WasKicked"
             }
@@ -1948,7 +1958,10 @@
                             ],
                             "dynamicPower": {
                                 "type": "Divide",
-                                "numerator": "YourLifeTotal",
+                                "numerator": {
+                                    "type": "LifeTotal",
+                                    "player": "You"
+                                },
                                 "denominator": {
                                     "type": "Fixed",
                                     "amount": 2
@@ -1956,7 +1969,10 @@
                             },
                             "dynamicToughness": {
                                 "type": "Divide",
-                                "numerator": "YourLifeTotal",
+                                "numerator": {
+                                    "type": "LifeTotal",
+                                    "player": "You"
+                                },
                                 "denominator": {
                                     "type": "Fixed",
                                     "amount": 2
@@ -1967,7 +1983,10 @@
                             "type": "DealDamage",
                             "amount": {
                                 "type": "Divide",
-                                "numerator": "YourLifeTotal",
+                                "numerator": {
+                                    "type": "LifeTotal",
+                                    "player": "You"
+                                },
                                 "denominator": {
                                     "type": "Fixed",
                                     "amount": 2
@@ -3074,32 +3093,6 @@
     ]
 }
 
-// Divination
-{
-    "name": "Divination",
-    "manaCost": "{2}{U}",
-    "typeLine": "Sorcery",
-    "oracleText": "Draw two cards.",
-    "script": {
-        "spellEffect": {
-            "type": "DrawCards",
-            "count": {
-                "type": "Fixed",
-                "amount": 2
-            }
-        }
-    },
-    "metadata": {
-        "collectorNumber": "52",
-        "artist": "Matt Stewart",
-        "flavorText": "\"Half of your studies will be learning the laws of magic. The other half will be bending them.\" —Naru Meha, master wizard",
-        "imageUri": "https://cards.scryfall.io/normal/front/c/7/c7f9daf0-dbfd-45b2-be35-9c2de9d1a56e.jpg?1562742725"
-    },
-    "colorIdentityOverride": [
-        "BLUE"
-    ]
-}
-
 // Dread Shade
 {
     "name": "Dread Shade",
@@ -3440,7 +3433,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "land"
+                                "group": {
+                                    "baseFilter": "land"
+                                }
                             },
                             "storeAs": "destroyAll_gathered"
                         },
@@ -4506,7 +4501,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "instant|sorcery"
@@ -4531,7 +4526,7 @@
                 "condition": {
                     "type": "Compare",
                     "left": {
-                        "type": "Count",
+                        "type": "AggregateZone",
                         "player": "You",
                         "zone": "Graveyard",
                         "filter": "instant|sorcery"
@@ -5217,11 +5212,13 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsNonenchantment"
-                                    ],
-                                    "controllerPredicate": "ControlledByOpponent"
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsNonenchantment"
+                                        ],
+                                        "controllerPredicate": "ControlledByOpponent"
+                                    }
                                 }
                             },
                             "storeAs": "gathered0"
@@ -5262,14 +5259,16 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "statePredicates": [
-                                        {
-                                            "type": "HasCounter",
-                                            "counterType": "AIM"
-                                        }
-                                    ],
-                                    "controllerPredicate": "ControlledByOpponent"
+                                "group": {
+                                    "baseFilter": {
+                                        "statePredicates": [
+                                            {
+                                                "type": "HasCounter",
+                                                "counterType": "AIM"
+                                            }
+                                        ],
+                                        "controllerPredicate": "ControlledByOpponent"
+                                    }
                                 }
                             },
                             "storeAs": "gathered0"
@@ -8138,7 +8137,7 @@
                     "filter": "land"
                 },
                 "right": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "You",
                     "zone": "Graveyard",
                     "filter": "land"
@@ -8155,7 +8154,7 @@
                     "filter": "land"
                 },
                 "right": {
-                    "type": "Count",
+                    "type": "AggregateZone",
                     "player": "You",
                     "zone": "Graveyard",
                     "filter": "land"
@@ -8332,44 +8331,6 @@
     },
     "colorIdentityOverride": [
         "BLUE"
-    ]
-}
-
-// Nature's Spiral
-{
-    "name": "Nature's Spiral",
-    "manaCost": "{1}{G}",
-    "typeLine": "Sorcery",
-    "oracleText": "Return target permanent card from your graveyard to your hand.",
-    "script": {
-        "spellEffect": {
-            "type": "MoveToZone",
-            "target": {
-                "type": "BoundVariable",
-                "name": "t0"
-            },
-            "destination": "Hand"
-        },
-        "targetRequirements": [
-            {
-                "type": "TargetObject",
-                "filter": {
-                    "baseFilter": "permanent own:you",
-                    "zone": "Graveyard"
-                },
-                "id": "t0"
-            }
-        ]
-    },
-    "metadata": {
-        "collectorNumber": "175",
-        "rarity": "UNCOMMON",
-        "artist": "Florian de Gesincourt",
-        "flavorText": "\"As Argoth's last defenders fell to Urza's juggernauts, Titania said, 'Nature cannot be destroyed, only changed.'\"",
-        "imageUri": "https://cards.scryfall.io/normal/front/6/6/6666b95e-80de-4bf7-bae6-8a7e991b38ad.jpg?1562736933"
-    },
-    "colorIdentityOverride": [
-        "GREEN"
     ]
 }
 
@@ -8756,14 +8717,16 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": {
-                                    "cardPredicates": [
-                                        "IsCreature",
-                                        {
-                                            "type": "Not",
-                                            "predicate": "IsArtifact"
-                                        }
-                                    ]
+                                "group": {
+                                    "baseFilter": {
+                                        "cardPredicates": [
+                                            "IsCreature",
+                                            {
+                                                "type": "Not",
+                                                "predicate": "IsArtifact"
+                                            }
+                                        ]
+                                    }
                                 }
                             },
                             "storeAs": "destroyAll_gathered"
@@ -10642,30 +10605,32 @@
                                 "type": "GatherCards",
                                 "source": {
                                     "type": "BattlefieldMatching",
-                                    "filter": {
-                                        "cardPredicates": [
-                                            "IsCreature",
-                                            {
-                                                "type": "NotSubtype",
-                                                "subtype": "Merfolk"
-                                            },
-                                            {
-                                                "type": "NotSubtype",
-                                                "subtype": "Kraken"
-                                            },
-                                            {
-                                                "type": "NotSubtype",
-                                                "subtype": "Leviathan"
-                                            },
-                                            {
-                                                "type": "NotSubtype",
-                                                "subtype": "Octopus"
-                                            },
-                                            {
-                                                "type": "NotSubtype",
-                                                "subtype": "Serpent"
-                                            }
-                                        ]
+                                    "group": {
+                                        "baseFilter": {
+                                            "cardPredicates": [
+                                                "IsCreature",
+                                                {
+                                                    "type": "NotSubtype",
+                                                    "subtype": "Merfolk"
+                                                },
+                                                {
+                                                    "type": "NotSubtype",
+                                                    "subtype": "Kraken"
+                                                },
+                                                {
+                                                    "type": "NotSubtype",
+                                                    "subtype": "Leviathan"
+                                                },
+                                                {
+                                                    "type": "NotSubtype",
+                                                    "subtype": "Octopus"
+                                                },
+                                                {
+                                                    "type": "NotSubtype",
+                                                    "subtype": "Serpent"
+                                                }
+                                            ]
+                                        }
                                     }
                                 },
                                 "storeAs": "returnAllToHand_gathered"
@@ -10850,8 +10815,9 @@
                         "amount": {
                             "type": "Conditional",
                             "condition": {
-                                "type": "EnchantedCreatureHasSubtype",
-                                "subtype": "Wizard"
+                                "type": "EntityMatches",
+                                "entity": "Self",
+                                "filter": "Wizard"
                             },
                             "ifTrue": {
                                 "type": "Fixed",
@@ -11393,7 +11359,9 @@
                                         "type": "GatherCards",
                                         "source": {
                                             "type": "BattlefieldMatching",
-                                            "filter": "land"
+                                            "group": {
+                                                "baseFilter": "land"
+                                            }
                                         },
                                         "storeAs": "gathered0"
                                     },
@@ -12040,45 +12008,55 @@
             {
                 "chapter": 2,
                 "effect": {
-                    "type": "ForEach",
-                    "space": {
-                        "type": "IterationSpace.Players",
-                        "players": "EachOpponent"
-                    },
-                    "body": {
-                        "type": "Composite",
-                        "effects": [
-                            {
-                                "type": "GatherCards",
-                                "source": {
-                                    "type": "FromZone",
-                                    "zone": "Hand"
-                                },
-                                "storeAs": "hand"
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "ForEach",
+                            "space": {
+                                "type": "IterationSpace.Players",
+                                "players": "EachOpponent"
                             },
-                            {
-                                "type": "SelectFromCollection",
-                                "from": "hand",
-                                "selection": {
-                                    "type": "ChooseExactly",
-                                    "count": {
-                                        "type": "Fixed",
-                                        "amount": 1
+                            "body": {
+                                "type": "Composite",
+                                "effects": [
+                                    {
+                                        "type": "GatherCards",
+                                        "source": {
+                                            "type": "FromZone",
+                                            "zone": "Hand"
+                                        },
+                                        "storeAs": "gathered1"
+                                    },
+                                    {
+                                        "type": "SelectFromCollection",
+                                        "from": "gathered1",
+                                        "selection": {
+                                            "type": "ChooseExactly",
+                                            "count": {
+                                                "type": "Fixed",
+                                                "amount": 1
+                                            }
+                                        },
+                                        "storeSelected": "selected2",
+                                        "prompt": "Choose a card to discard"
                                     }
-                                },
-                                "storeSelected": "discarded"
+                                ]
                             },
-                            {
-                                "type": "MoveCollection",
-                                "from": "discarded",
-                                "destination": {
-                                    "type": "ToZone",
-                                    "zone": "Graveyard"
-                                },
-                                "moveType": "Discard"
+                            "collectCollections": {
+                                "selected2": "collected3"
                             }
-                        ]
-                    }
+                        },
+                        {
+                            "type": "MoveCollection",
+                            "from": "collected3",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Graveyard"
+                            },
+                            "moveType": "Discard"
+                        }
+                    ],
+                    "descriptionOverride": "Each opponent discards a card"
                 }
             },
             {
@@ -12814,7 +12792,9 @@
                             "type": "GatherCards",
                             "source": {
                                 "type": "BattlefieldMatching",
-                                "filter": "creature tapped"
+                                "group": {
+                                    "baseFilter": "creature tapped"
+                                }
                             },
                             "storeAs": "returnAllToHand_gathered"
                         },
@@ -13401,12 +13381,14 @@
                     "type": "GatherCards",
                     "source": {
                         "type": "BattlefieldMatching",
-                        "filter": {
-                            "cardPredicates": [
-                                "IsNonland",
-                                "IsPermanent",
-                                "IsNonlegendary"
-                            ]
+                        "group": {
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsNonland",
+                                    "IsPermanent",
+                                    "IsNonlegendary"
+                                ]
+                            }
                         }
                     },
                     "storeAs": "gathered0"

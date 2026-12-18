@@ -9,10 +9,13 @@ import com.wingedsheep.sdk.scripting.ChoiceSlot
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.conditions.Condition
 import com.wingedsheep.sdk.scripting.effects.ZonePlacement
+import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
+import com.wingedsheep.sdk.scripting.filters.unified.Scope
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
 import com.wingedsheep.sdk.scripting.text.TextReplacer
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 import com.wingedsheep.sdk.scripting.util.numberToWord
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlinx.serialization.SerialName
@@ -59,7 +62,7 @@ sealed interface CardSource {
             is FromZone -> filter.changed()?.let { copy(filter = it) }
             is FromMultipleZones -> filter.changed()?.let { copy(filter = it) }
             is ControlledPermanents -> filter.changed()?.let { copy(filter = it) }
-            is BattlefieldMatching -> filter.changed()?.let { copy(filter = it) }
+            is BattlefieldMatching -> group.applyTextReplacement(replacer).takeIf { it !== group }?.let { copy(group = it) }
             is AttachedTo -> filter.changed()?.let { copy(filter = it) }
             else -> null
         } ?: this
@@ -215,28 +218,36 @@ sealed interface CardSource {
     @SerialName("BattlefieldMatching")
     @Serializable
     data class BattlefieldMatching(
-        val filter: GameObjectFilter = GameObjectFilter.Companion.Any,
+        val group: GroupFilter,
         val player: Player = Player.Each,
-        val excludeSelf: Boolean = false,
         val includeAttachments: Boolean = false,
-        /**
-         * Exclude the triggering entity from the gathered set. Used by "all *other*
-         * creatures … with it" triggered effects (Spreading Plague), where "it" is the
-         * triggering creature, which itself matches a "shares a [property] with it" filter.
-         */
-        val excludeTriggering: Boolean = false,
-        /**
-         * Exclude the spell/ability's chosen targets (`EffectContext.targets`) from the gathered
-         * set. Used by "choose … target [X], then [do something to] all *other* [X]" effects where
-         * "other" is relative to a chosen target rather than the source or triggering entity —
-         * e.g. Avatar's Wrath ("Choose up to one target creature, then airbend all other
-         * creatures."). Harmless when there is no target (nothing to exclude).
-         */
+        /** Exclude every chosen target (Avatar's Wrath), while group.otherThanTarget() excludes slot zero. */
         val excludeChosenTargets: Boolean = false
     ) : CardSource {
+        constructor(
+            filter: GameObjectFilter = GameObjectFilter.Any,
+            player: Player = Player.Each,
+            excludeSelf: Boolean = false,
+            includeAttachments: Boolean = false,
+            excludeTriggering: Boolean = false,
+            excludeChosenTargets: Boolean = false
+        ) : this(
+            GroupFilter(filter, excludeSelf = excludeSelf, excludeTriggeringEntity = excludeTriggering),
+            player, includeAttachments, excludeChosenTargets
+        )
+
+        val filter: GameObjectFilter get() = group.baseFilter
+        val excludeSelf: Boolean get() = group.excludeSelf
+
         override val description: String = buildString {
-            if (excludeSelf || excludeTriggering || excludeChosenTargets) append("all other ") else append("all ")
-            append("${filter.description} permanents on the battlefield")
+            if (group.scope == Scope.Battlefield) {
+                // A bare predicate ("of the chosen color") needs the explicit permanent noun.
+                append("all ")
+                if (group.excludesOthers || excludeChosenTargets) append("other ")
+                append("${filter.description} permanents on the battlefield")
+            } else {
+                append(group.description)
+            }
             if (includeAttachments) append(" and all permanents attached to them")
             if (player != Player.Each) {
                 append(" ${player.possessive} control")
@@ -831,7 +842,7 @@ sealed interface SelectionRestriction {
     /**
      * At most one land of each basic land type (Plains/Island/Swamp/Mountain/Forest)
      * may be selected. A selected land claims *every* basic land type it has, so a dual
-     * land that is both a Plains and an Island consumes both slots (Global Ruin ruling).
+     * land that is both a Plains and an Island consumes both slots.
      *
      * Unlike [OnePerColor] — where a colourless card is unconstrained and always
      * selectable — a land with **no** basic land type can't be kept at all: "chooses
@@ -840,7 +851,8 @@ sealed interface SelectionRestriction {
      * naming a typeless land, or a second land sharing an already-claimed basic type, is
      * rejected (in response order) and falls through to the remainder collection.
      *
-     * Used for Global Ruin.
+     * Use this for optional selections such as Yasharn’s library search. For mandatory choices
+     * where one land can answer multiple categories, use [ChooseOnePerCategoryEffect].
      */
     @SerialName("OnePerBasicLandType")
     @Serializable
@@ -1186,9 +1198,8 @@ data class ForEachCapturedControllerEffect(
     }
 
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
-        var changed = false
-        val newEffects = effects.map { val n = it.applyTextReplacement(replacer); if (n !== it) changed = true; n }
-        return if (changed) copy(effects = newEffects) else this
+        val newEffects = effects.applyTextReplacement(replacer)
+        return if (newEffects !== effects) copy(effects = newEffects) else this
     }
 }
 
@@ -1623,6 +1634,14 @@ data class MoveCollectionEffect(
         if (underOwnersControl) append(" under its owner's control")
         auraHostFilter?.let { append(" attached to ${it.description}") }
         if (lookableInExile) append(". You may look at those cards for as long as they remain exiled")
+    }
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val cards = filter?.applyTextReplacement(replacer)
+        val hosts = auraHostFilter?.applyTextReplacement(replacer)
+        val entry = entersWith?.applyTextReplacement(replacer)
+        return if (cards === filter && hosts === auraHostFilter && entry === entersWith) this
+        else copy(filter = cards, auraHostFilter = hosts, entersWith = entry)
     }
 }
 
@@ -2429,6 +2448,16 @@ sealed interface CollectionFilter {
     @SerialName("ExcludeOtherCollection")
     @Serializable
     data class ExcludeOtherCollection(val otherCollectionName: String) : CollectionFilter
+
+    /**
+     * Keep only the entry added to the collection last; an empty collection keeps nothing. A
+     * collection holds its entries in the order they were recorded, and a loop's aggregate grows in
+     * pass order, so over the cards a [RepeatWhileEffect] collected this is "the last chosen card"
+     * (Shrouded Lore) even when the final pass had nothing left to choose.
+     */
+    @SerialName("LastAdded")
+    @Serializable
+    data object LastAdded : CollectionFilter
 }
 
 /**
@@ -2457,6 +2486,11 @@ data class FilterCollectionEffect(
     val storeNonMatching: String? = null
 ) : Effect {
     override val description: String = "Filter those cards"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val changed = filter.applyTextReplacement(replacer)
+        return if (changed === filter) this else copy(filter = changed)
+    }
 }
 
 /**
@@ -2538,9 +2572,8 @@ data class ChooseOnePerCategoryEffect(
     }
 
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
-        val newCategories = categories.map { it.applyTextReplacement(replacer) }
-        val changed = newCategories.indices.any { newCategories[it] !== categories[it] }
-        return if (changed) copy(categories = newCategories) else this
+        val newCategories = categories.applyTextReplacement(replacer)
+        return if (newCategories !== categories) copy(categories = newCategories) else this
     }
 }
 
@@ -2589,14 +2622,30 @@ data class StoreNumberEffect(
  * collects every opponent who said yes — the tempting-offer tally — and
  * `If(<no creature>, StorePlayer("cant"))` snapshots each player who can't sacrifice before anyone
  * does (Plaguecrafter's "each player who can't").
+ *
+ * [times] turns the record into a **tally**. Unset (the default) records the player at most once —
+ * the collection is a set of players, and recording one already in it is a no-op. Set, it appends
+ * the player [times] times (none when it evaluates to 0 or less), duplicates kept, so the collection
+ * becomes a multiset counting *how much* each player did; read a player's count back with
+ * [com.wingedsheep.sdk.scripting.values.DynamicAmount.TallyInCollection]. Loop aggregates
+ * (`ForEachEffect` / `RepeatWhileEffect.collectCollections`) append, so a tally survives every pass:
+ * Plague of Vermin's "each player creates a Rat for each 1 life they paid this way" records the payer
+ * once per life paid in every round, then counts each player's entries.
  */
 @SerialName("StorePlayer")
 @Serializable
 data class StorePlayerEffect(
     val storeAs: String,
-    val player: Player = Player.You
+    val player: Player = Player.You,
+    val times: DynamicAmount? = null
 ) : Effect {
-    override val description: String = "Note ${player.description}"
+    override val description: String =
+        if (times == null) "Note ${player.description}" else "Note ${player.description} ${times.description} times"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newTimes = times?.applyTextReplacement(replacer)
+        return if (newTimes !== times) copy(times = newTimes) else this
+    }
 }
 
 /**

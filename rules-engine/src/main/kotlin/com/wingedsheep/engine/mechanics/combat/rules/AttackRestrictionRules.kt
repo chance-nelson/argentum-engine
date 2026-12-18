@@ -1,6 +1,6 @@
 package com.wingedsheep.engine.mechanics.combat.rules
 
-import com.wingedsheep.engine.state.components.battlefield.chosenCreatureOf
+import com.wingedsheep.engine.mechanics.combat.matchesCombatGroup
 import com.wingedsheep.engine.handlers.CapturedObjectBinding
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.ObjectReferenceEnvironment
@@ -24,12 +24,8 @@ import com.wingedsheep.sdk.scripting.CantBeAttackedWhileAttached
 import com.wingedsheep.sdk.scripting.StaticAbility
 import com.wingedsheep.sdk.scripting.ConditionalStaticAbility
 import com.wingedsheep.sdk.scripting.CompositeStaticAbility
-import com.wingedsheep.engine.mechanics.durations.GrantDurationGate
 import com.wingedsheep.engine.state.components.identity.RoomFaceStatics
 import com.wingedsheep.engine.state.components.identity.TextChanges
-import com.wingedsheep.engine.state.components.battlefield.AttachedToComponent
-import com.wingedsheep.engine.mechanics.SoulbondPairing
-import com.wingedsheep.sdk.scripting.filters.unified.Scope
 
 // =========================================================================
 // Per-creature attack restrictions (AttackRestrictionRule)
@@ -325,12 +321,9 @@ class CantBeAttackedByDefenderRule(
         }
         // A player-held grant changes the rules of combat, not an object's characteristics.
         // Recheck its filter for every attacker, including creatures entering after it resolved.
-        for (grant in ctx.state.grantedStaticAbilities) {
+        for (grant in ctx.projected.liveStaticGrants) {
             val holder = grant.entityId
             if (holder != defendingPlayer && holder !in defenderPermanents) continue
-            if (holder != defendingPlayer && ctx.projected.hasLostAllAbilities(holder)) continue
-            if (!GrantDurationGate.holds(
-                    ctx.state, holder, grant.sourceId, grant.duration)) continue
             checkAbility(grant.ability, holder)?.let { return it }
         }
         return null
@@ -397,9 +390,8 @@ class CantAttackYouDefenderRule(
                 }
             }
         }
-        for (grant in state.grantedStaticAbilities) {
+        for (grant in projected.liveStaticGrants) {
             if (grant.entityId !in battlefield) continue
-            if (!GrantDurationGate.holds(state, grant.entityId, grant.sourceId, grant.duration)) continue
             val you = grant.controllerId ?: projected.getController(grant.entityId) ?: continue
             if (violates(grant.entityId, you, grant.ability)) return error()
         }
@@ -463,17 +455,7 @@ private fun coversAttacker(
     filter: com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 ): Boolean {
     val attacker = ctx.attackerId
-    val inScope = when (val scope = filter.scope) {
-        Scope.Self -> holder == attacker
-        Scope.Battlefield -> true
-        Scope.AttachedTo -> ctx.state.getEntity(holder)?.get<AttachedToComponent>()?.targetId == attacker
-        Scope.SoulbondPair -> SoulbondPairing.isInPairOf(ctx.state, holder, attacker)
-        Scope.ChosenCreature -> ctx.state.chosenCreatureOf(holder) == attacker
-        is Scope.Specific -> scope.entityId == attacker
-    }
-    return inScope && !(filter.excludeSelf && holder == attacker) &&
-        predicateEvaluator.matches(ctx.state, ctx.projected, attacker, filter.baseFilter,
-            PredicateContext(sourceId = holder, controllerId = you))
+    return predicateEvaluator.matchesCombatGroup(ctx.state, ctx.projected, holder, attacker, filter, you)
 }
 
 private fun findDefendingPlayer(ctx: AttackCheckContext, defenderId: EntityId): EntityId {

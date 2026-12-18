@@ -62,14 +62,19 @@ sealed interface EffectTarget {
         override val description: String = "this creature"
     }
 
-    /** The creature enchanted by this aura */
+    /**
+     * The creature enchanted by this aura, read when the effect resolves. Inside a trigger about
+     * that creature ("whenever enchanted creature attacks, … it"), "it" is the creature the trigger
+     * saw even if the Aura has moved since: name it with [TriggeringEntity], or [DamageSource] when
+     * it dealt the damage. The card linter rejects a host reference there.
+     */
     @SerialName("EnchantedCreature")
     @Serializable
     data object EnchantedCreature : SingleEntity {
         override val description: String = "enchanted creature"
     }
 
-    /** The creature this equipment is attached to */
+    /** The creature this equipment is attached to, read when the effect resolves; see [EnchantedCreature]. */
     @SerialName("EquippedCreature")
     @Serializable
     data object EquippedCreature : SingleEntity {
@@ -82,7 +87,8 @@ sealed interface EffectTarget {
      * a land: "gain control of enchanted land"). Resolves via the source's
      * attachment relationship, exactly like [EnchantedCreature]/[EquippedCreature]. For an Aura
      * with enchant player (a Curse) the host is that player, so entity reads that make sense for
-     * a player — `AttachmentCount` ("the number of Curses attached to that player") — work too.
+     * a player — `AttachmentCount` ("the number of Curses attached to that player") — work too. For an
+     * Aura on a card in a graveyard (Spellweaver Volute) it is that card: "the enchanted card".
      */
     @SerialName("EnchantedPermanent")
     @Serializable
@@ -344,6 +350,29 @@ sealed interface EffectTarget {
     }
 
     /**
+     * SOURCE OF ABILITY: the permanent an activated or triggered ability on the stack came from —
+     * "that permanent" in "if a permanent's ability is countered this way, …" (Trickbind, Teferi's
+     * Response, Tishana's Tidebinder). [ability] names the stack object, usually the spell's own
+     * target ([ContextTarget]`(0)`).
+     *
+     * Names something only while [ability] is an activated or triggered ability still on the stack
+     * whose source is a permanent on the battlefield: a spell, an ability of a card in a hand or
+     * graveyard (cycling or channel from a hand, unearth or embalm from a graveyard), or an ability whose source has since left
+     * the battlefield names nothing, so the effect aimed at it does nothing. Because a counter
+     * removes the ability from the stack, compose the effect on the source **before** the counter:
+     * `Effects.GrantStaticAbility(..., target = SourceOfAbility()) then Effects.CounterAbility()`.
+     *
+     * Closest neighbours: [TargetingSource] names the stack object itself (not its source), and
+     * [TargetController] the target's controller (a player, not a permanent). Resolution-only;
+     * needs the game state, so executors read it through the state-aware resolver.
+     */
+    @SerialName("SourceOfAbility")
+    @Serializable
+    data class SourceOfAbility(val ability: SingleEntity = ContextTarget(0)) : SingleEntity {
+        override val description: String = "the permanent ${ability.description} came from"
+    }
+
+    /**
      * DAMAGE SOURCE: the object that dealt the damage of a deals-damage trigger — "it" in "whenever
      * equipped creature deals combat damage to a player, you may sacrifice it" (Ogre-Head Helm).
      * Only meaningful inside a [com.wingedsheep.sdk.scripting.EventPattern.DealsDamageEvent]
@@ -352,7 +381,7 @@ sealed interface EffectTarget {
      * Unlike [EquippedCreature]/[EnchantedCreature], which re-read the attachment at resolution,
      * this is fixed when the trigger fires, so it still names the creature that dealt the damage
      * after the Equipment moved or left in response. Read live: once that creature has left the
-     * battlefield, an effect on it does nothing. Its controller ("that creature's controller")
+     * battlefield, an effect on it does nothing, even if it came back as a new object (CR 400.7). Its controller ("that creature's controller")
      * is [ControllerOfDamageSource], which keeps last-known information.
      */
     @SerialName("DamageSource")
@@ -368,7 +397,9 @@ sealed interface EffectTarget {
      * [DamageSource]: a deals-damage trigger with a source filter binds [TriggeringEntity] to the
      * damage's *source*, so the damaged permanent needs its own name. On every other deals-damage
      * trigger it is the same object as [TriggeringEntity]. Fixed when the trigger fires and read
-     * live, so a recipient that left the battlefield in response makes the effect a no-op.
+     * live, so a recipient that left the battlefield in response makes the effect a no-op. Its
+     * controller (`Player.ControllerOf("that creature", DamageRecipient)`, "that creature's controller", Greatbow
+     * Doyen) falls back to the controller it had when it was dealt the damage once it has left.
      */
     @SerialName("DamageRecipient")
     @Serializable

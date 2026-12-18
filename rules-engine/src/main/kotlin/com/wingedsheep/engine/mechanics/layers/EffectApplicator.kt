@@ -1,5 +1,7 @@
 package com.wingedsheep.engine.mechanics.layers
 
+import com.wingedsheep.engine.legalactions.utils.donorCards
+import com.wingedsheep.engine.mechanics.AbilityPresence
 import com.wingedsheep.engine.state.components.battlefield.entitiesChoice
 import com.wingedsheep.engine.state.components.battlefield.chosenLandType
 import com.wingedsheep.engine.state.components.battlefield.chosenColor
@@ -42,14 +44,15 @@ internal class EffectApplicator(
      * printed toxic 2 plus a granted toxic 2 — would otherwise collapse to one and lose the N the
      * readers sum (CR 702.164b's total toxic value, `KeywordValue`).
      *
-     * Crew and renown are the exceptions: each `CREW_<n>` / `RENOWN_<n>` is a separate ability,
+     * Crew, renown and absorb are the exceptions: each `<KEYWORD>_<n>` is a separate ability,
      * not a share of one total (a Vehicle with crew 3 that gains crew 1 can be crewed for 1, not 4;
-     * renown 1 twice is two triggers, CR 702.112c, not one renown 2), so distinct Ns sit side by
-     * side. Renown grants are also tallied in [MutableProjectedValues.grantedKeywordInstances],
+     * renown 1 twice is two triggers, CR 702.112c, not one renown 2; each absorb applies
+     * separately, CR 702.64c), so distinct Ns sit side by side. Renown and absorb grants are also tallied in [MutableProjectedValues.grantedKeywordInstances],
      * because the set alone can't tell one "has renown 1" grant from two — and unlike crew, the
-     * number of renown instances matters. Bare exalted is tallied the same way: each grant of it is
-     * its own triggered ability, so two "other creatures you control have exalted"
-     * statics give a creature two instances.
+     * number of those instances matters. Bare exalted and bare vanishing are tallied the same way:
+     * each grant of one is its own triggered ability, so two "other creatures you control have
+     * exalted" statics give a creature two instances, and a Maelstrom Djinn turned face up twice
+     * has two vanishing countdowns (CR 702.63c).
      */
     private fun addKeyword(values: MutableProjectedValues, keyword: String) {
         // "Can't have or gain [keyword]" (Modification.RemoveKeyword.prohibitsGain) beats any grant.
@@ -58,9 +61,10 @@ internal class EffectApplicator(
         val keywords = values.keywords
         val split = keyword.lastIndexOf('_')
         val n = if (split > 0) keyword.substring(split + 1).toIntOrNull() else null
-        if (n == null || keyword.startsWith(CREW_PREFIX) || keyword.startsWith(RENOWN_PREFIX)) {
+        val tallied = keyword.startsWith(RENOWN_PREFIX) || keyword.startsWith(ABSORB_PREFIX)
+        if (n == null || tallied || keyword.startsWith(CREW_PREFIX)) {
             keywords.add(keyword)
-            if (keyword.startsWith(RENOWN_PREFIX) || keyword == EXALTED_KEYWORD) {
+            if (tallied || keyword == EXALTED_KEYWORD || keyword == VANISHING_KEYWORD) {
                 values.grantedKeywordInstances.merge(keyword, 1, Int::plus)
             }
             return
@@ -98,12 +102,15 @@ internal class EffectApplicator(
         keywords.forEach(values.protectionSpares::remove)
     }
 
-    fun applyEffect(
+    /**
+     * Whether [effect]'s own condition holds and the permanent that granted its ability, if any,
+     * still does so, judged over the projection built so far.
+     */
+    fun conditionsHold(
         effect: ContinuousEffect,
         state: GameState,
-        projectedValues: MutableMap<EntityId, MutableProjectedValues>,
-        restrictionSurvivesSourceAbilityRemoval: Boolean = false
-    ) {
+        projectedValues: Map<EntityId, MutableProjectedValues>
+    ): Boolean {
         val sourceCondition = effect.sourceCondition
         if (sourceCondition != null) {
             val sourceValues = projectedValues[effect.sourceId]
@@ -113,17 +120,43 @@ internal class EffectApplicator(
                 projectedValues = projectedValues,
                 fallbackControllerId = effect.controllerId
             )
-            if (!conditionEvaluator.evaluate(state, sourceCondition, ctx)) return
+            if (!conditionEvaluator.evaluate(state, sourceCondition, ctx)) return false
         }
         val grantedBy = effect.grantedBy
         if (grantedBy != null) {
             val granterValues = projectedValues[grantedBy]
-            if (granterValues?.lostAllAbilities == true) return
+            if (granterValues?.lostAllAbilities == true) return false
             val grantCondition = effect.grantCondition
             if (grantCondition != null && !conditionEvaluator.evaluate(state, grantCondition,
-                    ConditionEvaluationContext.Projection(grantedBy, granterValues, projectedValues))) return
+                    ConditionEvaluationContext.Projection(grantedBy, granterValues, projectedValues))) return false
         }
+        return true
+    }
 
+    fun applyEffect(
+        effect: ContinuousEffect,
+        state: GameState,
+        projectedValues: MutableMap<EntityId, MutableProjectedValues>,
+        restrictionSurvivesSourceAbilityRemoval: Boolean = false
+    ) {
+        if (!conditionsHold(effect, state, projectedValues)) return
+
+        // A donor pool is the same for every recipient, so it's read once.
+        val unprojected = effect.modification as? Modification.GrantUnprojectedAbility
+        val donorPool by lazy(LazyThreadSafetyMode.NONE) {
+            unprojected?.donated?.let { donated ->
+                donorCards(
+                    state, effect.sourceId, conditionEvaluator.predicates, donated.donors, donated.cardFilter,
+                    buildIntermediateProjectedState(state, projectedValues)
+                ).map { it.second }
+            }
+        }
+        val grantsAbility by lazy(LazyThreadSafetyMode.NONE) {
+            donorPool?.any(AbilityPresence::hasActivatedAbilityToDonate) ?: true
+        }
+        val grantsManaAbility by lazy(LazyThreadSafetyMode.NONE) {
+            donorPool?.any(AbilityPresence::hasManaAbilityToDonate) ?: (unprojected?.isManaAbility == true)
+        }
         for (entityId in effect.affectedEntities) {
             val values = projectedValues.getOrPut(entityId) { MutableProjectedValues() }
 
@@ -334,6 +367,7 @@ internal class EffectApplicator(
                     // The new type's intrinsic mana ability survives a same-source lose-all-
                     // abilities effect (Blood Moon / Zhao). See ProjectedValues.basicLandTypesSetByEffect.
                     values.basicLandTypesSetByEffect = true
+                    if (mod.subtypes.isNotEmpty()) values.lostRulesTextToLandType = true
                 }
                 is Modification.SetBasicLandTypesFromChosen -> {
                     val chosenLandType = state.getEntity(effect.sourceId)
@@ -345,6 +379,7 @@ internal class EffectApplicator(
                         values.subtypes.add(chosenLandType)
                         values.types.add(chosenLandType)
                         values.basicLandTypesSetByEffect = true
+                        values.lostRulesTextToLandType = true
                     }
                 }
                 is Modification.SetCardTypes -> {
@@ -445,7 +480,10 @@ internal class EffectApplicator(
                     // its keywords are its printed ones: the same base keywords and printed
                     // protections the projector starts a permanent from.
                     val pool: List<EntityId> = when (mod.cards) {
-                        KeywordCardPool.CREATURE_CARDS_IN_GRAVEYARDS -> state.turnOrder.flatMap { playerId ->
+                        KeywordCardPool.CREATURE_CARDS_IN_GRAVEYARDS -> if (
+                            // Yixlid Jailer: those cards have no keywords left to share.
+                            projectedValues.values.any { it.removesGraveyardAbilitiesAt != null }
+                        ) emptyList() else state.turnOrder.flatMap { playerId ->
                             state.getGraveyard(playerId).filter {
                                 state.getEntity(it)?.get<CardComponent>()?.typeLine?.isCreature == true
                             }
@@ -573,12 +611,14 @@ internal class EffectApplicator(
                     values.staticAbilities.add(mod.ability)
                     values.staticAbilitySourceIds.add(effect.sourceId)
                 }
+                is Modification.GrantReplacementEffect -> values.replacementEffects.add(mod.replacement)
                 is Modification.RemoveAllAbilities -> {
                     values.keywords.clear()
                     values.protectionSpares.clear()
                     values.grantedKeywordInstances.clear()
                     values.staticAbilities.clear()
                     values.staticAbilitySourceIds.clear()
+                    values.replacementEffects.clear()
                     values.manaAbilityLifeTax = 0
                     // Mana abilities survive only while every removal so far spared them: a full
                     // removal before or after "except mana abilities" takes them too.
@@ -587,10 +627,21 @@ internal class EffectApplicator(
                     values.lostAllAbilities = true
                     values.lostAllAbilitiesTimestamp =
                         maxOf(values.lostAllAbilitiesTimestamp ?: effect.timestamp, effect.timestamp)
+                    if (!mod.exceptManaAbilities) values.lostManaAbilitiesTimestamp =
+                        maxOf(values.lostManaAbilitiesTimestamp ?: effect.timestamp, effect.timestamp)
                     values.hasExileOnDeathAbility = false
+                    if (!mod.exceptManaAbilities) values.hasUnprojectedManaAbility = false
+                    values.hasUnprojectedAbility = values.hasUnprojectedManaAbility
+                }
+                is Modification.RemoveGraveyardAbilities -> {
+                    // Marked by StateProjector before Layer 6; it changes nothing about a permanent.
                 }
                 is Modification.GrantExileOnDeathAbility -> {
                     values.hasExileOnDeathAbility = true
+                }
+                is Modification.GrantUnprojectedAbility -> {
+                    if (grantsAbility) values.hasUnprojectedAbility = true
+                    if (grantsManaAbility) values.hasUnprojectedManaAbility = true
                 }
                 is Modification.NoOp -> {
                     // No-op: effect doesn't modify projected state
@@ -635,4 +686,8 @@ private val CREW_PREFIX = "${com.wingedsheep.sdk.core.Keyword.CREW.name}_"
 
 /** Prefix of a granted renown keyword ([com.wingedsheep.sdk.scripting.KeywordAbility.grantedRenown]); see `addKeyword`. */
 private val RENOWN_PREFIX = "${com.wingedsheep.sdk.core.Keyword.RENOWN.name}_"
+
+/** Prefix of a granted absorb keyword ([com.wingedsheep.sdk.scripting.KeywordAbility.grantedAbsorb]); see `addKeyword`. */
+private val ABSORB_PREFIX = "${com.wingedsheep.sdk.core.Keyword.ABSORB.name}_"
 private val EXALTED_KEYWORD = com.wingedsheep.sdk.core.Keyword.EXALTED.name
+private val VANISHING_KEYWORD = com.wingedsheep.sdk.core.Keyword.VANISHING.name
