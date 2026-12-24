@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.nio.file.Files
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The match series' two promises, end to end on real games:
@@ -265,5 +266,65 @@ class MatchSeriesTest : FunSpec({
         MatchSeries.runawayLabel(running, now, cap) shouldBe "stuck game 1 (seed 9)"
         // Everything inside the cap: no runaway.
         MatchSeries.runawayLabel(running, now, cap + 1) shouldBe null
+    }
+
+    test("the watchdog draw row is a 17-field draw tied to the game's bots and seed") {
+        val deckA = DeckList("g0_c00", File("g0_c00.dck"), mapOf("Forest" to 1), emptyMap())
+        val deckB = DeckList("ref0", File("ref0.dck"), mapOf("Forest" to 1), emptyMap())
+        val game = MatchSeries.BatchGame("g_test", deckA, deckB, seed = 987654321L, "v0", 50, 900.seconds)
+        val row = MatchSeries.watchdogDrawRow(game, 961_000L)
+        val f = row.split(",")
+        // The server splits naively on ',' — exactly 17 fields, or the row is rejected.
+        f.size shouldBe 17
+        f[0] shouldBe "g0_c00-vs-ref0"          // matchup
+        f[2] shouldBe "g0_c00"                  // seat0Bot
+        f[3] shouldBe "ref0"                    // seat1Bot
+        f[4] shouldBe "987654321"               // seed
+        f[5] shouldBe ""                        // winnerSeat — nobody won
+        f[6] shouldBe ""                        // winnerBot — empty => outcome draw
+        f[9] shouldBe "961000"                  // durationMs
+        f[12] shouldBe "false"                  // completed
+        f[14] shouldBe "timeout(900s;watchdog)" // drawReason — semicolons, never a comma
+    }
+
+    test("runawayGames returns every game past the hard cap, and only those") {
+        val now = 1_000_000_000_000L
+        val cap = MatchSeries.HARD_CAP_GRACE_MS * 1_000_000L + 30_000_000_000_000L
+        val running = mapOf(
+            Thread() to MatchSeries.RunningGame("healthy 0", now - 10 * 1_000_000_000L),
+            Thread() to MatchSeries.RunningGame("stuck 1", now - cap - 1),
+            Thread() to MatchSeries.RunningGame("stuck 2", now - cap - 2),
+        )
+        MatchSeries.runawayGames(running, now, cap).map { it.label } shouldBe listOf("stuck 1", "stuck 2")
+        // Raising the cap past every elapsed time leaves no runaway.
+        MatchSeries.runawayGames(running, now, cap + 5).size shouldBe 0
+    }
+
+    test("the watchdog records a draw row for each runaway before halting") {
+        val out = runDir("watchdog-draw")
+        val results = File(out, MatchSeries.RESULTS).bufferedWriter()
+        results.write(MatchSeries.HEADER + "\n")
+        results.flush()
+        val deckA = DeckList("g0_c00", File("g0_c00.dck"), mapOf("Forest" to 1), emptyMap())
+        val deckB = DeckList("ref0", File("ref0.dck"), mapOf("Forest" to 1), emptyMap())
+        val game = MatchSeries.BatchGame("g_test", deckA, deckB, seed = 42L, "v0", 50, null)
+        val now = 1_000_000_000_000_000L
+        // Started 960s ago and still in flight — past any 900s cap, i.e. a hung action.
+        val rg = MatchSeries.RunningGame(
+            "g_test (seed 42)", now - 960_000_000_000L,
+            writeDrawRow = MatchSeries.drawRowWriter(game, results),
+        )
+        MatchSeries.recordRunawayDraws(listOf(rg), now)
+        results.close()
+        val lines = File(out, MatchSeries.RESULTS).readLines().filter { it.isNotBlank() }.drop(1)
+        lines.size shouldBe 1
+        val f = lines[0].split(",")
+        f.size shouldBe 17
+        f[2] shouldBe "g0_c00"                  // seat0Bot
+        f[3] shouldBe "ref0"                    // seat1Bot
+        f[4] shouldBe "42"                      // seed
+        f[6] shouldBe ""                        // winnerBot — draw
+        f[9] shouldBe "960000"                  // durationMs = elapsed (960s)
+        f[14] shouldBe "timeout(900s;watchdog)"
     }
 })

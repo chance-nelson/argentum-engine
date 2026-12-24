@@ -201,8 +201,16 @@ object MatchSeries {
         }
     }
 
-    /** A game in flight, for the runaway watchdog. */
-    internal class RunningGame(val label: String, val startedNanos: Long)
+    /**
+     * A game in flight, for the runaway watchdog. [writeDrawRow], when set, records the game
+     * as a draw before the watchdog halts the JVM, so the distributed client submits that row
+     * instead of requeueing the unit and retrying the same hang.
+     */
+    internal class RunningGame(
+        val label: String,
+        val startedNanos: Long,
+        val writeDrawRow: ((elapsedMs: Long) -> Unit)? = null,
+    )
 
     /** Grace past the per-game cap before a still-running game thread counts as runaway. */
     internal const val HARD_CAP_GRACE_MS = 60_000L
@@ -210,17 +218,23 @@ object MatchSeries {
     private const val WATCHDOG_POLL_MS = 15_000L
 
     /**
-     * Pure watchdog decision (tested): the label of the first game whose thread has been
-     * running past the hard cap, or null when none has.
+     * Pure watchdog decision (tested): every game whose thread has been running past the hard
+     * cap, in iteration order. Empty when none has.
      */
+    internal fun runawayGames(
+        running: Map<Thread, RunningGame>,
+        nowNanos: Long,
+        hardCapNanos: Long,
+    ): List<RunningGame> = running.entries
+        .filter { nowNanos - it.value.startedNanos > hardCapNanos }
+        .map { it.value }
+
+    /** The label of the first runaway game, or null when none has (tested). */
     internal fun runawayLabel(
         running: Map<Thread, RunningGame>,
         nowNanos: Long,
         hardCapNanos: Long,
-    ): String? = running.entries
-        .firstOrNull { nowNanos - it.value.startedNanos > hardCapNanos }
-        ?.value
-        ?.label
+    ): String? = runawayGames(running, nowNanos, hardCapNanos).firstOrNull()?.label
 
     /**
      * Watches in-flight game threads and halts the JVM (exit 3) when one runs
@@ -243,13 +257,16 @@ object MatchSeries {
                     return@thread
                 }
                 val now = System.nanoTime()
-                val label = runawayLabel(running, now, hardCapNanos) ?: continue
+                val runaways = runawayGames(running, now, hardCapNanos)
+                if (runaways.isEmpty()) continue
                 val elapsedS = running.values.maxOf { (now - it.startedNanos) / 1_000_000_000L }
+                recordRunawayDraws(runaways, now)
+                val label = runaways.first().label
                 System.err.println(
                     "RUNAWAY-GAME: $label has been running ${elapsedS}s — past its " +
                         "${timeout.inWholeSeconds}s cap (+${HARD_CAP_GRACE_MS / 1000}s grace). " +
                         "A single action is burning CPU where cancellation cannot reach it; " +
-                        "halting the run (exit 3). Thread dumps follow."
+                        "recording draw(s) and halting the run (exit 3). Thread dumps follow."
                 )
                 System.err.println("In-flight games: " + running.values.joinToString("; ") { it.label })
                 Thread.getAllStackTraces().forEach { (t, stack) ->
@@ -326,7 +343,8 @@ object MatchSeries {
                     pool.submit {
                         val thread = Thread.currentThread()
                         running[thread] = RunningGame(
-                            "${game.gameId} (seed ${game.seed})", System.nanoTime()
+                            "${game.gameId} (seed ${game.seed})", System.nanoTime(),
+                            writeDrawRow = drawRowWriter(game, results),
                         )
                         try {
                             val row = playOneGame(
@@ -352,6 +370,65 @@ object MatchSeries {
             results.close()
         }
         return rows
+    }
+
+    /**
+     * Record each runaway game as a draw before the watchdog halts the JVM. Otherwise the hung
+     * game leaves no result row, the distributed client requeues the unit, and the same
+     * deterministic hang is retried up to max_attempts times. Best effort: a failed write must
+     * never prevent the halt. Extracted so a test can exercise it without halting the JVM.
+     */
+    internal fun recordRunawayDraws(runaways: List<RunningGame>, nowNanos: Long) {
+        for (rg in runaways) {
+            try {
+                rg.writeDrawRow?.invoke((nowNanos - rg.startedNanos) / 1_000_000L)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    /**
+     * The [RunningGame.writeDrawRow] closure [playBatch] installs for [game]: write
+     * [watchdogDrawRow]'s row to the shared results writer. Extracted so a test can install the
+     * same production closure.
+     */
+    internal fun drawRowWriter(game: BatchGame, results: BufferedWriter): (Long) -> Unit =
+        { elapsedMs ->
+            val row = watchdogDrawRow(game, elapsedMs)
+            synchronized(results) {
+                results.write(row + "\n")
+                results.flush()
+            }
+        }
+
+    /**
+     * The results.csv row for a game the watchdog is about to kill mid-action. It is a draw (no
+     * winner) so the distributed client submits it and the unit settles instead of being requeued
+     * to retry the same hang. Turn/action counts are unknown (the action never returned), so they
+     * are zero; the deck names are what the server validates the row against, and the seed ties
+     * the row to its work unit. Field order matches [playOneGame]'s row and RESULT_FIELDS.
+     */
+    internal fun watchdogDrawRow(game: BatchGame, elapsedMs: Long): String {
+        val capS = game.gameTimeout?.inWholeSeconds ?: 900L
+        return listOf(
+            "${safe(game.deckA.name)}-vs-${safe(game.deckB.name)}",
+            "0",
+            quoteCsv(game.deckA.name),
+            quoteCsv(game.deckB.name),
+            game.seed.toString(),
+            "",                   // winnerSeat — draw
+            "",                   // winnerBot — draw
+            "0",                  // turns — unknown, the action never returned
+            "0",                  // actions — unknown
+            elapsedMs.toString(), // durationMs
+            "",                   // seat0Life — not persisted
+            "",                   // seat1Life — not persisted
+            "false",              // completed
+            "0",                  // illegalCount
+            quoteCsv("timeout(${capS}s;watchdog)"),
+            "",                   // exception
+            "",                   // actionStreamHash — no stream for a killed game
+        ).joinToString(",")
     }
 
     /** One game, fully logged. Returns its `results.csv` row. */
