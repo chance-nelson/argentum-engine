@@ -6,6 +6,11 @@ import com.wingedsheep.sdk.core.Step
 import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.core.TypeLine
 import com.wingedsheep.sdk.core.Zone
+import com.wingedsheep.sdk.dsl.CardBuilder
+import com.wingedsheep.sdk.dsl.Conditions
+import com.wingedsheep.sdk.dsl.Costs
+import com.wingedsheep.sdk.scripting.predicates.CardPredicate
+import com.wingedsheep.sdk.scripting.predicates.StatePredicate
 import com.wingedsheep.sdk.dsl.Effects
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.dsl.Patterns
@@ -23,9 +28,16 @@ import com.wingedsheep.sdk.scripting.TriggerSpec
 import com.wingedsheep.sdk.scripting.TriggeredAbility
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.GrantWard
+import com.wingedsheep.sdk.scripting.CompositeStaticAbility
+import com.wingedsheep.sdk.scripting.ConditionalStaticAbility
+import com.wingedsheep.sdk.scripting.GrantActivatedAbility
+import com.wingedsheep.sdk.scripting.GrantStaticAbility
+import com.wingedsheep.sdk.scripting.GrantTriggeredAbility
+import com.wingedsheep.sdk.scripting.StaticAbility
 import com.wingedsheep.sdk.scripting.costs.CostAtom
 import com.wingedsheep.sdk.scripting.KeywordAbility
 import com.wingedsheep.sdk.scripting.ModifyStats
+import com.wingedsheep.sdk.scripting.effects.ModalEffect
 import com.wingedsheep.sdk.scripting.effects.BecomeArtifactEffect
 import com.wingedsheep.sdk.scripting.effects.WardCost
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
@@ -327,6 +339,19 @@ class CardLinterTest : DescribeSpec({
     }
 
     describe("choice slots") {
+        it("binds the opponent that announces the mode but rejects unbound uses in an ordinary modal") {
+            val modes = listOf(
+                Mode.noTarget(Effects.DrawCards(1, EffectTarget.PlayerRef(Player.ChosenOpponent))),
+                Mode.noTarget(Effects.GainLife(1)),
+            )
+            val assigned = Effects.Modal(modes = modes, modeChooser = Player.ChosenOpponent)
+            CardLinter.lint(instant("Opponent chooses", CardScript(spellEffect = assigned))).shouldBeEmpty()
+            val ordinary = Effects.Modal(modes = modes)
+            val errors = CardLinter.lint(instant("Caster chooses", CardScript(spellEffect = ordinary)))
+            errors.single().shouldBeInstanceOf<CardValidationError.UndeclaredChoiceSlotRead>()
+                .message shouldContain "OPPONENT"
+        }
+
         it("binds the promised opponent only inside the gift branch") {
             val ordinary = Mode.noTarget(Effects.GainLife(1))
             val gift = Patterns.Mechanic.giftSpell(GiftKind.CARD, ordinary, ordinary)
@@ -354,6 +379,18 @@ class CardLinterTest : DescribeSpec({
         }
 
 
+        it("allows a spell with no kicker to check another spell's kicker") {
+            val counter = card("Kicker check") {
+                manaCost = "{U}"
+                typeLine = "Instant"
+                spell {
+                    val spell = target(TargetFilter.SpellOnStack)
+                    effect = Effects.If(CastChoiceMade(ChoiceSlot.KICKED, spell), Effects.CounterSpell())
+                }
+            }
+            CardLinter.lint(counter).shouldBeEmpty()
+        }
+
         it("flags a slot read with no declaration") {
             val card = instant(
                 "Unkicked",
@@ -369,6 +406,45 @@ class CardLinterTest : DescribeSpec({
             findings.shouldHaveSize(1)
             findings[0].shouldBeInstanceOf<CardValidationError.UndeclaredChoiceSlotRead>()
                 .message shouldContain "KICKED"
+        }
+
+        it("a creature type chosen by a pipeline must be recorded on the source to feed a static") {
+            fun equipment(record: Boolean) = card("Recorded type") {
+                manaCost = "{2}"
+                typeLine = "Artifact — Equipment"
+                activatedAbility {
+                    cost = Costs.Tap
+                    effect = Effects.Pipeline {
+                        chooseOption(com.wingedsheep.sdk.scripting.effects.OptionType.CREATURE_TYPE, recordOnSource = record)
+                    }
+                }
+                staticAbility {
+                    ability = com.wingedsheep.sdk.scripting.GrantChosenSubtype(GroupFilter.attachedCreature())
+                }
+            }
+            fun missing(record: Boolean) = CardLinter.lint(equipment(record))
+                .filterIsInstance<CardValidationError.UndeclaredChoiceSlotRead>()
+            missing(true).shouldBeEmpty()
+            missing(false).size shouldBe 1
+        }
+
+        it("accepts a land type chosen as the permanent enters, while catching a missing choice") {
+            fun enchantment(chooseLandType: Boolean) = card("Land phasing") {
+                manaCost = "{2}{U}{U}"
+                typeLine = "Enchantment"
+                if (chooseLandType) {
+                    replacementEffect(com.wingedsheep.sdk.scripting.EntersWithChoice(
+                        com.wingedsheep.sdk.scripting.ChoiceType.LAND_TYPE
+                    ))
+                }
+                staticAbility {
+                    ability = com.wingedsheep.sdk.scripting.GrantKeyword(
+                        Keyword.PHASING, GroupFilter(GameObjectFilter.Land, chosenSubtypeKey = "chosenLandType")
+                    )
+                }
+            }
+            CardLinter.lint(enchantment(true)).shouldBeEmpty()
+            CardLinter.lint(enchantment(false)).single().message shouldContain "chosenLandType"
         }
 
         it("reads a chosen-card-type predicate from its explicit slot") {
@@ -471,18 +547,67 @@ class CardLinterTest : DescribeSpec({
 
     describe("opponent-chosen targets") {
 
-        it("flags a TargetChooser.Opponent target on a spell — the controller would pick it") {
+        it("accepts an opponent-chosen target among a spell's own targets (Evangelize)") {
             val card = instant(
-                "Wrongly Opponent-Chosen",
+                "Spell Opponent-Chosen",
                 CardScript(
                     spellEffect = DealDamageEffect(DynamicAmount.Fixed(1), EffectTarget.ContextTarget(0)),
-                    targetRequirements = listOf(AnyTarget(chooser = TargetChooser.Opponent)),
+                    targetRequirements = listOf(
+                        AnyTarget(chooser = TargetChooser.Opponent),
+                        TargetObject(
+                            filter = TargetFilter.CreatureOpponentControls,
+                            chooser = TargetChooser.ControllingOpponent,
+                        ),
+                    ),
                 ),
             )
-            val findings = CardLinter.lint(card)
-            findings.shouldHaveSize(1)
-            findings[0].shouldBeInstanceOf<CardValidationError.UnsupportedOpponentChooser>()
-                .message shouldContain "opponent's choice"
+            CardLinter.lint(card).filterIsInstance<CardValidationError.UnsupportedOpponentChooser>()
+                .shouldBeEmpty()
+        }
+
+        it("flags an opponent-chosen target on a mode or a kicked variant — the controller would pick it") {
+            val damage = DealDamageEffect(DynamicAmount.Fixed(1), EffectTarget.ContextTarget(0))
+            val wordings = mapOf(
+                AnyTarget(chooser = TargetChooser.Opponent) to "of an opponent's choice\"",
+                TargetObject(filter = TargetFilter.CreatureOpponentControls, chooser = TargetChooser.ControllingOpponent) to
+                    "of an opponent's choice they control\"",
+            )
+            for ((theirs, wording) in wordings) {
+                val modal = instant(
+                    "Modal Opponent-Chosen",
+                    CardScript(spellEffect = ModalEffect(listOf(Mode(damage, listOf(theirs), "Deal 1 damage")))),
+                )
+                val kicked = instant(
+                    "Kicked Opponent-Chosen",
+                    CardScript(spellEffect = damage, targetRequirements = listOf(AnyTarget()), kickerTargetRequirements = listOf(theirs)),
+                )
+                for (card in listOf(modal, kicked)) {
+                    val findings = CardLinter.lint(card).filterIsInstance<CardValidationError.UnsupportedOpponentChooser>()
+                    findings.shouldHaveSize(1)
+                    findings[0].message shouldContain wording
+                }
+            }
+        }
+
+        it("flags the spell shapes no cast could announce: beside modes, a variable count, two controlling opponents") {
+            val damage = DealDamageEffect(DynamicAmount.Fixed(1), EffectTarget.ContextTarget(0))
+            val theirs = AnyTarget(chooser = TargetChooser.Opponent)
+            val controlling = TargetObject(filter = TargetFilter.CreatureOpponentControls, chooser = TargetChooser.ControllingOpponent)
+            val scripts = mapOf(
+                "modal" to CardScript(
+                    spellEffect = ModalEffect(listOf(Mode(damage, listOf(AnyTarget()), "Deal 1 damage"))), targetRequirements = listOf(theirs)
+                ),
+                "variable number" to CardScript(
+                    spellEffect = damage, targetRequirements = listOf(TargetObject(filter = TargetFilter.Creature, optional = true), theirs)
+                ),
+                "at most one" to CardScript(spellEffect = damage, targetRequirements = listOf(controlling, controlling)),
+            )
+            for ((reason, script) in scripts) {
+                val findings = CardLinter.lint(instant("Unannounceable Probe", script))
+                    .filterIsInstance<CardValidationError.UnsupportedOpponentChooser>()
+                findings.shouldHaveSize(1)
+                findings[0].message shouldContain reason
+            }
         }
 
         // Mausoleum Turnkey ("return target creature card of an opponent's choice from your
@@ -605,26 +730,6 @@ class CardLinterTest : DescribeSpec({
             findings[0].message shouldContain "an activated or triggered ability"
         }
 
-        it("flags a TargetChooser.ControllingOpponent target on a spell") {
-            val card = instant(
-                "Wrongly Theirs To Choose",
-                CardScript(
-                    spellEffect = DealDamageEffect(DynamicAmount.Fixed(1), EffectTarget.ContextTarget(0)),
-                    targetRequirements = listOf(
-                        TargetObject(
-                            filter = TargetFilter.CreatureOpponentControls,
-                            chooser = TargetChooser.ControllingOpponent,
-                        )
-                    ),
-                ),
-            )
-            val findings = CardLinter.lint(card)
-                .filterIsInstance<CardValidationError.UnsupportedOpponentChooser>()
-            findings.shouldHaveSize(1)
-            findings[0].message shouldContain "of an opponent's choice they control"
-            findings[0].message shouldContain "an activated or triggered ability"
-        }
-
         it("rejects a random target that isn't one mandatory target") {
             shouldThrow<IllegalArgumentException> {
                 TargetObject(filter = TargetFilter.Creature, optional = true, chooser = TargetChooser.Random)
@@ -700,6 +805,35 @@ class CardLinterTest : DescribeSpec({
             CardLinter.lint(card)
                 .filterIsInstance<CardValidationError.UnsupportedEntityMatchesRole>()
                 .shouldBeEmpty()
+        }
+    }
+
+    describe("EntityMatches over a sacrificed permanent") {
+
+        fun unanswered(filter: GameObjectFilter) = CardLinter.lint(
+            instant(
+                "Altar Bolt",
+                CardScript(spellEffect = Effects.If(Conditions.SacrificedPermanentMatches(filter), Effects.DrawCards(1))),
+            )
+        ).filterIsInstance<CardValidationError.UnansweredByLastKnownInformation>()
+
+        it("accepts what its last-known information records, through any and/or/not") {
+            unanswered(GameObjectFilter.Any).shouldBeEmpty()
+            unanswered(GameObjectFilter.Creature.withAnyColor(Color.RED, Color.BLACK).youControl().tapped()).shouldBeEmpty()
+            unanswered(GameObjectFilter.Creature.withSubtype("Elf") or GameObjectFilter.Artifact.suspected()).shouldBeEmpty()
+            unanswered(GameObjectFilter(statePredicates = listOf(StatePredicate.EnteredThisTurn()))).shouldBeEmpty()
+        }
+
+        it("flags what it doesn't, however deep — the condition would silently be false") {
+            val adventure = CardPredicate.HasAdventure
+            for (filter in listOf(
+                GameObjectFilter(cardPredicates = listOf(adventure)),
+                GameObjectFilter(cardPredicates = listOf(CardPredicate.Not(CardPredicate.Or(listOf(CardPredicate.IsLand, adventure))))),
+                GameObjectFilter.Creature or GameObjectFilter(cardPredicates = listOf(adventure)),
+            )) {
+                unanswered(filter).shouldHaveSize(1).single().message shouldContain "HasAdventure"
+            }
+            unanswered(GameObjectFilter(statePredicates = listOf(StatePredicate.EnteredThisTurn(underYourControl = true)))).shouldHaveSize(1)
         }
     }
 
@@ -1198,6 +1332,69 @@ class CardLinterTest : DescribeSpec({
                 prowess()
             }
             findings(card).shouldBeEmpty()
+        }
+    }
+
+    describe("cascade keyword without its trigger") {
+
+        fun findings(text: CardBuilder.() -> Unit) = CardLinter.lint(
+            card("Cascader") {
+                manaCost = "{3}"
+                typeLine = "Artifact"
+                keywords(Keyword.CASCADE)
+                text()
+            }
+        ).filterIsInstance<CardValidationError.CascadeWithoutTrigger>()
+
+        it("flags the bare keyword") {
+            findings {}.shouldHaveSize(1)
+        }
+
+        it("accepts the keyword with its cast trigger") {
+            findings {
+                triggeredAbility {
+                    trigger = Triggers.self.isCast()
+                    effect = Effects.Cascade
+                }
+            }.shouldBeEmpty()
+        }
+    }
+
+    describe("abilities granted from inside a composite static") {
+
+        fun findings(static: StaticAbility) = CardLinter.lint(
+            card("Composite") {
+                manaCost = "{3}"
+                typeLine = "Artifact Creature — Golem"
+                power = 1
+                toughness = 1
+                staticAbility { ability = static }
+            }
+        ).filterIsInstance<CardValidationError.UnreadAbilityGrantInComposite>()
+
+        val self = GroupFilter.source()
+        val pump = ModifyStats(1, 1, self)
+        val activated = GrantActivatedAbility(
+            ActivatedAbility(id = AbilityId("a"), cost = Costs.Free, effect = Effects.GainLife(1)), self
+        )
+        val triggered = GrantTriggeredAbility(
+            TriggeredAbility(id = AbilityId("t"), trigger = Triggers.self.attacks().event, effect = Effects.GainLife(1)), self
+        )
+
+        it("flags a bare activated or triggered grant, under any wrapping") {
+            for (grant in listOf(activated, triggered)) {
+                val composite = CompositeStaticAbility(listOf(pump, grant))
+                findings(composite).shouldHaveSize(1)
+                findings(ConditionalStaticAbility(composite, Conditions.IsYourTurn)).shouldHaveSize(1)
+                findings(CompositeStaticAbility(listOf(pump, ConditionalStaticAbility(grant, Conditions.IsYourTurn))))
+                    .shouldHaveSize(1)
+            }
+        }
+
+        it("accepts the grant wrapped in GrantStaticAbility, or on its own") {
+            findings(CompositeStaticAbility(listOf(pump, GrantStaticAbility(activated, self)))).shouldBeEmpty()
+            findings(activated).shouldBeEmpty()
+            findings(triggered).shouldBeEmpty()
         }
     }
 })

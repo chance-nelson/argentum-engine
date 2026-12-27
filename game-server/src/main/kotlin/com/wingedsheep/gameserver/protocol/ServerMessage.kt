@@ -323,6 +323,7 @@ sealed interface ServerMessage {
         val hand: List<EntityId>,
         /** How many times this player has mulliganed (0 = first look at opening hand) */
         val mulliganCount: Int,
+        val canExileAndRedraw: Boolean = false,
         /** If keeping, how many cards must be put on bottom */
         val cardsToPutOnBottom: Int,
         /** Card info for display (entity ID -> card info) */
@@ -332,7 +333,7 @@ sealed interface ServerMessage {
     ) : ServerMessage
 
     /**
-     * Player must choose cards to put on bottom of library after keeping a mulliganed hand.
+     * Player must choose cards to put on bottom of library after a mulligan.
      */
     @Serializable
     @SerialName("chooseBottomCards")
@@ -342,7 +343,9 @@ sealed interface ServerMessage {
         /** How many cards must be put on bottom */
         val cardsToPutOnBottom: Int,
         /** Card info for display (entity ID -> card info) — used by AI for informed decisions */
-        val cards: Map<EntityId, MulliganCardInfo> = emptyMap()
+        val cards: Map<EntityId, MulliganCardInfo> = emptyMap(),
+        /** The player hasn't kept yet: a [MulliganDecision] about the smaller hand follows. */
+        val beforeKeeping: Boolean = false
     ) : ServerMessage
 
     /**
@@ -437,6 +440,12 @@ sealed interface ServerMessage {
          * commander beside it. Whether a pair is legal is the deck validator's call.
          */
         val partnerAbilities: List<String> = emptyList(),
+        /**
+         * How this commander loosens the color identity rule, or null when it doesn't: "CHOOSE_COLOR"
+         * (it takes one more color) or "RELAXED" (it lets in some cards outside its colors). The builder
+         * stops hiding or marking cards by identity where it can't tell; the deck validator decides.
+         */
+        val commanderIdentityException: String? = null,
     )
 
     /**

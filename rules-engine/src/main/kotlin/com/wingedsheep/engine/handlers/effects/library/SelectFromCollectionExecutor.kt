@@ -9,14 +9,17 @@ import com.wingedsheep.engine.handlers.effects.ChooserResolution
 import com.wingedsheep.engine.handlers.effects.EffectExecutor
 import com.wingedsheep.engine.handlers.effects.TargetResolutionUtils
 import com.wingedsheep.engine.mechanics.CompelledActionImmunity
+import com.wingedsheep.engine.mechanics.cost.SacrificeCostLegality
 import com.wingedsheep.engine.mechanics.mana.ManaSolver
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.LifePaymentPurpose
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.ControllerComponent
+import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.CompelledAction
+import com.wingedsheep.sdk.scripting.effects.CardDestination
 import com.wingedsheep.sdk.scripting.effects.CompositeEffect
 import com.wingedsheep.sdk.scripting.effects.Effect
 import com.wingedsheep.sdk.scripting.effects.IterationSpace
@@ -113,6 +116,30 @@ class SelectFromCollectionExecutor(
     private fun Effect.discards(slot: String) =
         this is MoveCollectionEffect && from == slot && moveType == MoveType.Discard
 
+    /**
+     * A player choosing what to exile must be able to exile it. Random picks and
+     * choices of what to keep (exile the remainder) have no such restriction.
+     */
+    private fun choosingForExile(
+        state: GameState,
+        effect: SelectFromCollectionEffect,
+        context: EffectContext
+    ): Boolean {
+        when (effect.selection) {
+            is SelectionMode.ChooseExactly, is SelectionMode.ChooseUpTo, SelectionMode.ChooseAnyNumber -> Unit
+            else -> return false
+        }
+        // Picking which opponent decides replays this selection in a one-step program.
+        // Its caller still holds the original selection and the move that follows it.
+        val frames = state.continuationStack
+        val replay = effect.chooser == Chooser.Opponent && context.opponentDeciderId != null
+        val program = frames.getOrNull(if (replay) frames.lastIndex - 1 else frames.lastIndex) as? EffectProgram
+            ?: return false
+        val move = program.followingSteps(effect)?.firstOrNull() as? MoveCollectionEffect ?: return false
+        return move.from == effect.storeSelected && move.filter == null &&
+            (move.destination as? CardDestination.ToZone)?.zone == Zone.EXILE
+    }
+
     /** Siblings after the current instruction, or null if the cursor doesn't point at [current]. */
     private fun EffectProgram.followingSteps(current: Effect): List<Effect>? {
         var node = root
@@ -150,10 +177,16 @@ class SelectFromCollectionExecutor(
                 is SelectionRestriction.OnePerCardName, is SelectionRestriction.OnePerPower,
                 is SelectionRestriction.OnePerManaValue,
                 is SelectionRestriction.TotalManaValueAtMost, is SelectionRestriction.TotalPowerAtMost,
+                is SelectionRestriction.DistinctCardTypesAtLeast,
+                is SelectionRestriction.TotalPowerAtLeast,
                 is SelectionRestriction.OnePerBasicLandType -> true
             }
         }
-        val characteristicEligible = if (readsCharacteristics) cards.filterNot { it in unknown } else cards
+        // Keep the full collection for the remainder. Only the options and their count narrow.
+        val candidates = if (context.resolvingTriggeredAbility != null && choosingForExile(state, original, context)) {
+            cards.filter { SacrificeCostLegality.canBeExiled(state, it, context) }
+        } else cards
+        val characteristicEligible = if (readsCharacteristics) candidates.filterNot { it in unknown } else candidates
 
         // Every player sees whether a question is pending, so the question is skipped, or answered
         // here, only on facts every player has (#3340). A pool whose membership hidden cards
@@ -161,12 +194,10 @@ class SelectFromCollectionExecutor(
         // answer ("fail to find", CR 701.23b) is a real one rather than a skipped question.
         val poolDeciders = HiddenPools.deciders(context.pipeline.storedCollections, effect.from)
 
-        if (cards.isEmpty() && poolDeciders.isEmpty()) {
-            // Nothing to select from, and everyone can see that — store empty collections
+        if (candidates.isEmpty() && poolDeciders.isEmpty()) {
+            // No legal choices and everyone can see that, so skip even the choice of opponent.
             val collections = mutableMapOf(effect.storeSelected to emptyList<EntityId>())
-            if (remainderName != null) {
-                collections[remainderName] = emptyList()
-            }
+            if (remainderName != null) collections[remainderName] = cards
             return EffectResult.success(state).copy(updatedCollections = collections)
         }
 
@@ -268,7 +299,7 @@ class SelectFromCollectionExecutor(
             // "An opponent chooses…" with several opponents: the controller says which one, then
             // this same effect runs again and presents the selection to them.
             is ChooserResolution.Outcome.NeedsOpponentPick -> return ChooserResolution.pauseForOpponentPick(
-                state, outcome.opponents, effect, context,
+                state, outcome.opponents, original, context,
                 prompt = "Choose which opponent makes this choice"
             )
             // A chooser read off the cards ("that card's controller") has nobody to ask once the
@@ -319,7 +350,7 @@ class SelectFromCollectionExecutor(
             val collections = mutableMapOf(effect.storeSelected to selected)
             if (remainderName != null) collections[remainderName] = cards.filter { it !in selected }
             collections += HiddenPools.marks(listOfNotNull(effect.storeSelected, remainderName), hiddenDeciders, prior)
-            collections += LibrarySearchControl.narrowPool(prior, effect.from, cards, selected)
+            collections += LibrarySearchControl.narrowPool(prior, effect.from, cards, selected, remainderName)
             return EffectResult.success(stateAfter).copy(updatedCollections = collections)
         }
 
@@ -334,7 +365,8 @@ class SelectFromCollectionExecutor(
             return createDecision(
                 state, context, effect, emptyList(), 0, 0, decidingPlayerId,
                 allCards = cards, nonSelectableCards = if (effect.showAllCards) cards else emptyList(),
-                controllerPermanentColors = controllerPermanentColors, hiddenDeciders = hiddenDeciders
+                controllerPermanentColors = controllerPermanentColors, hiddenDeciders = hiddenDeciders,
+                lookOnly = requested == 0
             )
         }
 
@@ -394,7 +426,23 @@ class SelectFromCollectionExecutor(
                 val count = availableCount(requestedCount(selection.count))
                 // Preserve the seeded shuffle even at zero for existing game replays.
                 val (shuffledEligible, stateAfterShuffle) = state.nextRandom { shuffle(eligibleCards) }
-                selectedWithoutAsking(shuffledEligible.take(count), stateAfterShuffle)
+                val selected = shuffledEligible.take(count)
+                val result = selectedWithoutAsking(selected, stateAfterShuffle)
+                if (selected.isEmpty()) return result
+                // A random card need not be a player's choice. An explicit chooser gets
+                // the event even though the engine, not a picker, draws the card.
+                if (decidingPlayerId != null && !effect.randomDiscard) {
+                    return result.copy(events = result.events + PlayerActionTakenEvent(
+                        decidingPlayerId, "Chose a card at random", randomChoice = true
+                    ))
+                }
+                if (!effect.randomDiscard) result else {
+                    val owner = state.getEntity(selected.first())?.get<com.wingedsheep.engine.state.components.identity.CardComponent>()?.ownerId
+                        ?: context.controllerId
+                    result.copy(events = result.events + com.wingedsheep.engine.core.PlayerActionTakenEvent(
+                        owner, "Discarded at random", randomChoice = true
+                    ))
+                }
             }
         }
     }
@@ -427,20 +475,22 @@ class SelectFromCollectionExecutor(
         context: EffectContext
     ): SelectFromCollectionEffect {
         if (restrictions.none {
-                it is SelectionRestriction.TotalManaValueAtMost && it.maxAmount != null
+                (it is SelectionRestriction.TotalManaValueAtMost && it.maxAmount != null) ||
+                    (it is SelectionRestriction.TotalPowerAtMost && it.maxAmount != null)
             }
         ) {
             return this
         }
         return copy(
             restrictions = restrictions.map { restriction ->
-                val dynamic = (restriction as? SelectionRestriction.TotalManaValueAtMost)?.maxAmount
-                if (dynamic != null) {
-                    SelectionRestriction.TotalManaValueAtMost(
-                        max = amountEvaluator.evaluate(state, dynamic, context)
-                    )
-                } else {
-                    restriction
+                when (restriction) {
+                    is SelectionRestriction.TotalManaValueAtMost -> restriction.maxAmount?.let {
+                        SelectionRestriction.TotalManaValueAtMost(amountEvaluator.evaluate(state, it, context))
+                    } ?: restriction
+                    is SelectionRestriction.TotalPowerAtMost -> restriction.maxAmount?.let {
+                        SelectionRestriction.TotalPowerAtMost(amountEvaluator.evaluate(state, it, context))
+                    } ?: restriction
+                    else -> restriction
                 }
             }
         )
@@ -448,6 +498,11 @@ class SelectFromCollectionExecutor(
 
     // Payment depends on public resources. Only the card limit can reveal hidden information.
     private data class SelectionLimits(val payment: Int = Int.MAX_VALUE, val cards: Int = Int.MAX_VALUE)
+
+    private fun powerOf(state: GameState, id: EntityId): Int? =
+        com.wingedsheep.engine.mechanics.targeting.NumericTargetEquality.value(
+            state, id, com.wingedsheep.sdk.scripting.values.CardNumericProperty.POWER
+        )
 
     private fun selectionLimits(
         restrictions: List<SelectionRestriction>,
@@ -491,11 +546,7 @@ class SelectFromCollectionExecutor(
                     }.toSet().size.coerceAtLeast(0)
                 }
                 is SelectionRestriction.OnePerPower -> {
-                    // One slot per distinct fixed power present. Cards with no fixed power
-                    // (mapNotNull drops them) can't be kept and so add no slots.
-                    eligibleCards.mapNotNull { cardId ->
-                        state.getEntity(cardId)?.get<CardComponent>()?.baseStats?.basePower
-                    }.toSet().size
+                    eligibleCards.mapNotNull { powerOf(state, it) }.toSet().size
                 }
                 is SelectionRestriction.OnePerManaValue ->
                     // One slot per distinct mana value present; every card has one.
@@ -520,12 +571,23 @@ class SelectFromCollectionExecutor(
                     }
                     picked
                 }
+                is SelectionRestriction.DistinctCardTypesAtLeast -> {
+                    val types = eligibleCards.flatMapTo(mutableSetOf()) {
+                        state.getEntity(it)?.get<CardComponent>()?.typeLine?.cardTypes.orEmpty()
+                    }
+                    if (types.size < restriction.min) 0 else Int.MAX_VALUE
+                }
+                is SelectionRestriction.TotalPowerAtLeast -> {
+                    // No nonempty choice can reach the floor if even all positive powers fall short.
+                    val available = eligibleCards.sumOf { (state.projectedState.getPower(it) ?: 0).coerceAtLeast(0) }
+                    if (available < restriction.min) 0 else Int.MAX_VALUE
+                }
                 is SelectionRestriction.TotalPowerAtMost -> {
                     // Greedy upper bound on the count: pick the lowest projected powers
                     // first. Any selection of more cards than this is unsatisfiable. Uses
                     // projected power (CLAUDE.md: battlefield P/T must read projection).
                     val sortedPowers = eligibleCards
-                        .map { state.projectedState.getPower(it) ?: 0 }
+                        .map { powerOf(state, it) ?: 0 }
                         .sorted()
                     var running = 0
                     var picked = 0
@@ -623,6 +685,9 @@ class SelectFromCollectionExecutor(
      * @param allCards The full collection for remainder computation (defaults to [cards]).
      *   When a filter narrows the selectable options, allCards should contain all cards
      *   so that non-eligible cards are included in the remainder.
+     * @param lookOnly The effect asked for no cards at all (a search for X cards with X = 0), so the
+     *   decision only shows them. It isn't a library-search pick: nothing was sought that could
+     *   fail to be found, and a client must not answer it unseen as a failed search.
      */
     private fun createDecision(
         state: GameState,
@@ -637,7 +702,8 @@ class SelectFromCollectionExecutor(
         controllerPermanentColors: Set<com.wingedsheep.sdk.core.Color>? = null,
         conditionalMinimums: List<ConditionalSelectionMinimum> = emptyList(),
         spellFaces: Map<EntityId, List<Int>>? = null,
-        hiddenDeciders: List<EntityId> = emptyList()
+        hiddenDeciders: List<EntityId> = emptyList(),
+        lookOnly: Boolean = false
     ): EffectResult {
         // A searcher someone else controls while they search (Opposition Agent) doesn't make the pick.
         val playerId = LibrarySearchControl.decider(
@@ -658,7 +724,10 @@ class SelectFromCollectionExecutor(
                 typeLine = cardComponent?.typeLine?.toString() ?: "",
                 imageUri = null,
                 colors = if (cardComponent == null) emptyList() else state.projectedState.colorsOf(cardId).toList(),
-                power = cardComponent?.baseStats?.basePower,
+                power = if (effect.restrictions.any {
+                        it is SelectionRestriction.OnePerPower || it is SelectionRestriction.TotalPowerAtLeast ||
+                            it is SelectionRestriction.TotalPowerAtMost
+                    }) powerOf(state, cardId) else cardComponent?.baseStats?.basePower,
                 zone = state.logicalZone(cardId)?.zoneType
             )
         }
@@ -672,14 +741,18 @@ class SelectFromCollectionExecutor(
         // `{counter}` names the counter kind a `CounterKindsAmong` loop is visiting ("Choose a
         // token to get a {counter} counter" — Exotic Pets), so each per-kind pick says which.
         val prompt = effect.prompt?.let { template ->
-            context.chosenCounterType?.let { template.replace("{counter}", it.printed) } ?: template
+            val text = context.chosenCounterType?.let { template.replace("{counter}", it.printed) } ?: template
+            if ("{object}" in text) {
+                val name = context.iterationEntityId?.let { state.getEntity(it)?.get<CardComponent>()?.name }
+                text.replace("{object}", name ?: "this permanent")
+            } else text
         } ?: when {
             minSelections == maxSelections -> "Choose $minSelections card${if (minSelections != 1) "s" else ""}$where"
             minSelections == 0 -> "Choose up to $maxSelections card${if (maxSelections != 1) "s" else ""}$where"
             else -> "Choose $minSelections to $maxSelections cards$where"
         }
 
-        val librarySearch = context.pipeline.storedCollections[PipelineState.searchedKey(effect.from)]
+        val librarySearch = !lookOnly && context.pipeline.storedCollections[PipelineState.searchedKey(effect.from)]
             .orEmpty().isNotEmpty()
         // The controlling player picks for the searcher, and what they find is exiled for the picker.
         val controlledSearch = playerId != (decidingPlayerId ?: context.controllerId)
@@ -724,6 +797,10 @@ class SelectFromCollectionExecutor(
                     }
                 }
                 .singleOrNull()?.max,
+            minDistinctCardTypes = effect.restrictions.filterIsInstance<SelectionRestriction.DistinctCardTypesAtLeast>()
+                .maxOfOrNull { it.min },
+            minTotalPower = effect.restrictions.filterIsInstance<SelectionRestriction.TotalPowerAtLeast>()
+                .maxOfOrNull { it.min },
             maxTotalPower = effect.restrictions
                 .filterIsInstance<SelectionRestriction.TotalPowerAtMost>()
                 .also {

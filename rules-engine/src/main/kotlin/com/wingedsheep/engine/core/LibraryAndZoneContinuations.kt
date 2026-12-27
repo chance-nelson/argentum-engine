@@ -114,6 +114,7 @@ data class SelectTargetPipelineContinuation(
     val storeAs: String,
     val storedCollections: Map<String, List<EntityId>> = emptyMap(),
     val objectReferences: com.wingedsheep.engine.handlers.ObjectReferenceEnvironment = com.wingedsheep.engine.handlers.ObjectReferenceEnvironment(),
+    val damageSources: List<com.wingedsheep.engine.handlers.effects.combat.ChosenDamageSource> = emptyList(),
 ) : AnswerContinuation
 
 /**
@@ -225,6 +226,8 @@ data class MoveCollectionAuraTargetContinuation(
     val excludedHosts: List<EntityId> = emptyList(),
     /** The move puts its cards onto the battlefield tapped ("return them to the battlefield tapped"). */
     val tapped: Boolean = false,
+    /** The batch's simultaneous entry group, which these Auras enter with too; null for a lone card. */
+    val entryGroup: String? = null,
 ) : AnswerContinuation
 
 /**
@@ -381,6 +384,8 @@ data class CascadeMayCastContinuation(
     val cascadeCardId: EntityId,
     val objectReferences: com.wingedsheep.engine.handlers.ObjectReferenceEnvironment = com.wingedsheep.engine.handlers.ObjectReferenceEnvironment(),
     val halves: List<Int>? = null,
+    /** The greatest mana value the resulting spell may have (CR 702.85a). */
+    val maxManaValue: Int? = null,
 ) : AnswerContinuation
 
 /**
@@ -413,6 +418,7 @@ data class CascadePutOntoBattlefieldContinuation(
     val rider: CascadeRider,
     val remainingRiders: List<CascadeRider>,
     val objectReferences: com.wingedsheep.engine.handlers.ObjectReferenceEnvironment = com.wingedsheep.engine.handlers.ObjectReferenceEnvironment(),
+    val maxManaValue: Int? = null,
 ) : AnswerContinuation
 
 /**
@@ -458,6 +464,8 @@ data class DiscoverMayCastContinuation(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val programOrigin: ProgramOrigin? = null,
     val halves: List<Int>? = null,
+    /** The greatest mana value the resulting spell may have (CR 701.57a). */
+    val maxManaValue: Int? = null,
 ) : AnswerContinuation
 
 /**
@@ -490,7 +498,7 @@ data class CastFromCollectionHalfContinuation(
  * @property cardId The card being cast for free
  * @property casterId The controller of the effect (also the decision-maker)
  * @property storeCastTo When set, the cast card's id is published to this pipeline collection
- *   once the cast initiates, so an enclosing `Effects.IfYouDo` can gate a follow-up.
+ *   once the card is cast, so an enclosing `Effects.IfYouDo` can gate a follow-up.
  * @property grantedPermissionId The [com.wingedsheep.engine.state.permissions.MayPlayPermission]
  *   created for this synthesized cast, so a failed cast can revoke exactly that grant (a blanket
  *   per-card removal could clobber an unrelated permission covering the same card).
@@ -513,15 +521,16 @@ data class CastFromCollectionTargetsContinuation(
     /** The grant stamped a fixed alternative mana cost (Jadzi's {1}) to strip if the cast fails. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val stampedAlternativeManaCost: Boolean = false,
-    /** The X announced before these targets (CR 601.2b) — a madness or miracle `{X}` — or null. */
+    /** The X announced before these targets (CR 601.2b) — a madness or miracle `{X}`, an additional cost's ("pay X life") — or null. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val xValue: Int? = null,
 ) : AnswerContinuation
 
 /**
- * X announced (CR 601.2b) for a synthesized cast whose cost has an `{X}` no client announced — a
- * madness or miracle cast — *before* its targets are chosen (601.2c), because the target count
- * may read X (Avacyn's Judgment: up to X targets when cast for madness). Resumed by building the
+ * X announced (CR 601.2b) for a synthesized cast whose cost has an X no client announced — a
+ * madness or miracle `{X}`, or an additional cost's ("discard X cards") however the spell is cast — *before* its targets
+ * are chosen (601.2c), because the target count may read X (Avacyn's Judgment: up to X targets when
+ * cast for madness; Firestorm: X targets). Resumed by building the
  * target question with that X and suspending on [pending] with it bound.
  */
 @Serializable
@@ -529,6 +538,17 @@ data class CastFromCollectionAnnounceXContinuation(
     val pending: CastFromCollectionTargetsContinuation,
     val castTransformed: Boolean = false,
 ) : AnswerContinuation
+
+/**
+ * Finishes a synthesized cast that paused after it was started (a mode, X, an opponent's target).
+ * Sits beneath the cast's own questions: with the card on the stack it publishes
+ * [CastFromCollectionTargetsContinuation.storeCastTo]; if the cast was cancelled or couldn't be
+ * paid, it revokes the grant and sends the card where [cast] says an uncast card goes.
+ */
+@Serializable
+data class FinishFreeCastContinuation(
+    val cast: CastFromCollectionTargetsContinuation,
+) : AutomaticContinuation
 
 /**
  * Disposition of the card when a synthesized free cast fails to initiate after target
@@ -588,5 +608,7 @@ data class CastAnyNumberFromCollectionContinuation(
      * it under this name to the next frame.
      */
     val storeCastTo: String? = null,
+    /** Cards still in their owner's library may be cast from there (ripple). */
+    val fromLibrary: Boolean = false,
 ) : AnswerContinuation
 

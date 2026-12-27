@@ -4780,7 +4780,8 @@
                                     "amount": 1
                                 }
                             },
-                            "storeSelected": "discarded"
+                            "storeSelected": "discarded",
+                            "randomDiscard": true
                         },
                         {
                             "type": "MoveCollection",
@@ -5380,7 +5381,8 @@
                                 "effect": {
                                     "type": "MoveToZone",
                                     "target": "Self",
-                                    "destination": "Battlefield"
+                                    "destination": "Battlefield",
+                                    "fromZone": "Exile"
                                 }
                             }
                         ]
@@ -17014,7 +17016,7 @@
     "typeLine": "Instant",
     "oracleText": "End the turn. (Exile all spells and abilities, including this spell. The player whose turn it is discards down to their maximum hand size. Damage heals and \"this turn\" and \"until end of turn\" effects end.)",
     "script": {
-        "spellEffect": "EndTheTurn"
+        "spellEffect": "EndTurnOrPhase"
     },
     "metadata": {
         "collectorNumber": "97",
@@ -17509,7 +17511,10 @@
                         }
                     ],
                     "redirectTo": "Controller",
-                    "amount": 1
+                    "amount": {
+                        "type": "Fixed",
+                        "amount": 1
+                    }
                 },
                 "targetRequirements": [
                     {

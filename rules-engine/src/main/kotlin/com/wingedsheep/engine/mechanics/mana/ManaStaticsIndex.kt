@@ -2,6 +2,9 @@ package com.wingedsheep.engine.mechanics.mana
 
 import com.wingedsheep.engine.handlers.ConditionEvaluator
 import com.wingedsheep.engine.handlers.EffectContext
+import com.wingedsheep.engine.handlers.PredicateContext
+import com.wingedsheep.engine.handlers.PredicateEvaluator
+import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.battlefield.AttachedToComponent
@@ -12,17 +15,59 @@ import com.wingedsheep.engine.state.components.identity.EmblemActivatedAbilityCo
 import com.wingedsheep.engine.state.components.identity.FaceDownComponent
 import com.wingedsheep.engine.state.components.identity.RoomFaceStatics
 import com.wingedsheep.engine.state.components.identity.functioningPrintedStatics
+import com.wingedsheep.engine.state.components.identity.withTextChangesOf
 import com.wingedsheep.sdk.core.Color
+import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.EntityId
+import com.wingedsheep.sdk.scripting.ActivatedAbility
 import com.wingedsheep.sdk.scripting.AdditionalManaOnSourceTap
 import com.wingedsheep.sdk.scripting.AdditionalManaOnTap
 import com.wingedsheep.sdk.scripting.ConditionalStaticAbility
+import com.wingedsheep.sdk.scripting.BonusManaRecipient
+import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
 import com.wingedsheep.sdk.scripting.GrantActivatedAbility
 import com.wingedsheep.sdk.scripting.HasAllActivatedAbilitiesOfCards
 import com.wingedsheep.sdk.scripting.MultiplyManaOnSourceTap
 import com.wingedsheep.sdk.scripting.OverrideEnchantedLandManaColor
 import com.wingedsheep.sdk.scripting.ReplaceLandManaColor
 import com.wingedsheep.sdk.scripting.filters.unified.Scope
+
+/**
+ * In a tapper's bonus, "you tap" refers to the player activating the mana ability. A player
+ * can tap someone else's land, or sacrifice their own land to pay the activation cost.
+ */
+internal fun AdditionalManaOnSourceTap.matchesTap(
+    state: GameState, sourceId: EntityId, tapper: EntityId,
+    holder: EntityId, holderController: EntityId, predicates: PredicateEvaluator,
+): Boolean {
+    val projected = state.projectedState
+    val filter = if (recipient == BonusManaRecipient.TAPPING_PLAYER &&
+        sourceFilter.controllerPredicate == ControllerPredicate.ControlledByYou
+    ) {
+        if (holderController != tapper) return false
+        if (projected.getController(sourceId) == tapper) sourceFilter else sourceFilter.copy(controllerPredicate = null)
+    } else sourceFilter
+    return predicates.matches(state, projected, sourceId, filter, PredicateContext(controllerId = holderController, sourceId = holder))
+}
+
+/** A projected grant of a mana ability to the holder itself, usable on the battlefield. */
+internal val GrantActivatedAbility.isSelfManaGrant: Boolean
+    get() = filter.scope == Scope.Self && recipientZone == Zone.BATTLEFIELD &&
+        ability.isManaAbility && ability.activateFromZone == Zone.BATTLEFIELD
+
+/**
+ * Projection already chose the recipients and applied ability loss in layer order. Read these
+ * grants directly off each holder. Adding one entry per land to [ManaStaticsIndex.manaAbilityGrantors]
+ * would make every land check every other land, even though each grant reaches only itself.
+ */
+internal fun ProjectedState.selfGrantedManaAbilities(holder: EntityId): List<ActivatedAbility> {
+    val held = getStaticAbilities(holder)
+    if (held.isEmpty()) return emptyList()
+    return held.mapNotNull { grant ->
+        if (grant is GrantActivatedAbility && grant.isSelfManaGrant && holder !in grant.filter.excludedEntities)
+            grant.ability else null
+    }
+}
 
 /**
  * The handful of battlefield statics [ManaSolver] has to consult for *every* candidate mana
@@ -40,7 +85,7 @@ import com.wingedsheep.sdk.scripting.filters.unified.Scope
  * rules disagree with each other:
  *
  * - [manaAbilityGrantors] skips face-down permanents (CR 708.2) and reads
- *   [RoomFaceStatics.activeStaticAbilities], so an unlocked Room face's grant counts (CR 709.5).
+ *   [RoomFaceStatics.printedStaticAbilities], so an unlocked Room face's grant counts (CR 709.5).
  *   A grant wrapped in a [ConditionalStaticAbility] ("as long as you control six or more lands,
  *   lands you control have …" — The World Tree; Nature's Embrace's "as long as enchanted permanent
  *   is a land") is unwrapped and kept only while its condition holds, evaluated once per build
@@ -179,7 +224,10 @@ class ManaStaticsIndex private constructor(
                 // permanents have no abilities (CR 708.2), nor do ones that lost them; an unlocked
                 // Room face's statics do count (CR 709.5).
                 if (!faceDown && !projected.hasLostAllAbilities(permanentId)) {
-                    for (rawAbility in RoomFaceStatics.activeStaticAbilities(container, cardDef)) {
+                    val printed = RoomFaceStatics.printedStaticAbilities(container, cardDef)
+                    // Copiable rules text can add an activated mana ability as a self grant.
+                    val statics = if (card.copyStaticAbilities.isEmpty()) printed else printed + card.copyStaticAbilities
+                    for (rawAbility in statics.withTextChangesOf(state, permanentId)) {
                         val ability = if (rawAbility is ConditionalStaticAbility) {
                             val inner = rawAbility.ability
                             if (inner !is GrantActivatedAbility && inner !is HasAllActivatedAbilitiesOfCards) continue
@@ -271,6 +319,12 @@ class ManaStaticsIndex private constructor(
             // `CastPermissionUtils.getGrantedStaticGrantActivatedAbilities` sets for a manual tap.
             for (granted in projected.liveStaticGrants) {
                 when (val static = granted.ability) {
+                    is ReplaceLandManaColor -> {
+                        // A player can hold a turn-wide rule. Permanent holders were indexed above.
+                        if (granted.entityId !in state.turnOrder) continue
+                        (replacements ?: mutableListOf<LandColorReplacement>().also { replacements = it })
+                            .add(LandColorReplacement(granted.entityId, static, granted.entityId))
+                    }
                     is GrantActivatedAbility -> {
                         if (!static.ability.isManaAbility || static.recipientZone != com.wingedsheep.sdk.core.Zone.BATTLEFIELD) continue
                         val holder = state.getEntity(granted.entityId) ?: continue
@@ -306,7 +360,8 @@ class ManaStaticsIndex private constructor(
             // never visits, but its grant reads exactly like a battlefield-scope static of a
             // permanent its owner controls, so it joins the same bucket the mana-ability
             // enumerator's `getEmblemGrantedActivatedAbilities` mirrors.
-            for ((emblemId, container) in state.entities) {
+            for (emblemId in state.emblems) {
+                val container = state.getEntity(emblemId) ?: continue
                 val grant = container.get<EmblemActivatedAbilityComponent>() ?: continue
                 val controller = container.get<ControllerComponent>()?.playerId ?: continue
                 for (ability in grant.abilities) {

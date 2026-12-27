@@ -1,4 +1,5 @@
 import { useGameStore } from '@/store/gameStore.ts'
+import { AbilityText } from './ManaSymbols'
 import type { GameAction } from '@/types/actions'
 
 /** What confirming does: only a spell is cast; cycling, suspending and turning face up aren't. */
@@ -28,6 +29,11 @@ export function XCostSelector() {
   const cancelXSelection = useGameStore((state) => state.cancelXSelection)
   const confirmXSelection = useGameStore((state) => state.confirmXSelection)
 
+  const oracleText = useGameStore((state) => {
+    const action = xSelectionState?.actionInfo.action
+    return action?.type === 'CastSpell' ? state.gameState?.cards[action.cardId]?.oracleText : undefined
+  })
+
   if (!xSelectionState) return null
 
   const { cardName, minX, maxX, selectedX, isRepeatCount, isAdditionalManaForCounters } = xSelectionState
@@ -43,6 +49,10 @@ export function XCostSelector() {
     : isRepeatCount
       ? 'Maximum activations'
       : 'Maximum X'
+
+  // "As an additional cost to cast this spell, discard X cards at random.": what X costs beyond mana,
+  // shown before confirming because nothing asks again when the engine picks the cards.
+  const additionalCostText = oracleText?.split('\n').find((line) => /^As an additional cost\b.*\bX\b/.test(line))
 
   const handleSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     updateXValue(parseInt(e.target.value, 10))
@@ -64,7 +74,9 @@ export function XCostSelector() {
     <div style={styles.overlay}>
       <div style={styles.container}>
         <h2 style={styles.title}>{title}</h2>
-        <p style={styles.cardName}>{cardName}</p>
+        <p style={styles.cardName}><AbilityText text={cardName} /></p>
+
+        {additionalCostText && <p style={styles.costText}>{additionalCostText}</p>}
 
         <div style={styles.valueDisplay}>
           <span style={styles.xLabel}>{valueLabel}</span>
@@ -110,6 +122,10 @@ export function XCostSelector() {
           <p style={{ ...styles.manaInfo, marginBottom: 4 }}>
             Exiled with {selectedX} time counter{selectedX === 1 ? '' : 's'}
           </p>
+        )}
+
+        {xSelectionState.actionInfo.xAlsoPaidInLife && (
+          <p style={{ ...styles.manaInfo, color: '#ccc', marginBottom: 4 }}>You pay {selectedX} life</p>
         )}
 
         <p style={styles.manaInfo}>
@@ -163,6 +179,13 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: 16,
     textAlign: 'center',
     fontStyle: 'italic',
+  },
+  costText: {
+    margin: '-12px 0 20px 0',
+    color: '#ccc',
+    fontSize: 14,
+    lineHeight: 1.4,
+    textAlign: 'center',
   },
   valueDisplay: {
     display: 'flex',

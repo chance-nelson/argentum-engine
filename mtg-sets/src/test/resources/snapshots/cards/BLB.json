@@ -1175,9 +1175,13 @@
                                 "condition": {
                                     "type": "Compare",
                                     "left": {
-                                        "type": "AggregateZone",
-                                        "player": "EachOpponent",
-                                        "zone": "Hand"
+                                        "type": "GreatestAmongPlayers",
+                                        "players": "EachOpponent",
+                                        "inner": {
+                                            "type": "AggregateZone",
+                                            "player": "You",
+                                            "zone": "Hand"
+                                        }
                                     },
                                     "operator": "GT",
                                     "right": {
@@ -1387,23 +1391,33 @@
                                 }
                             },
                             {
-                                "type": "DealDamage",
-                                "amount": {
-                                    "type": "Fixed",
-                                    "amount": 2
-                                },
-                                "target": {
-                                    "type": "BoundVariable",
-                                    "name": "t1"
-                                }
+                                "type": "Composite",
+                                "effects": [
+                                    {
+                                        "type": "DealDamage",
+                                        "amount": {
+                                            "type": "Fixed",
+                                            "amount": 2
+                                        },
+                                        "target": {
+                                            "type": "BoundVariable",
+                                            "name": "t1"
+                                        }
+                                    }
+                                ]
                             },
                             {
-                                "type": "DealDamage",
-                                "amount": {
-                                    "type": "Fixed",
-                                    "amount": 3
-                                },
-                                "target": "TargetController"
+                                "type": "Composite",
+                                "effects": [
+                                    {
+                                        "type": "DealDamage",
+                                        "amount": {
+                                            "type": "Fixed",
+                                            "amount": 3
+                                        },
+                                        "target": "TargetController"
+                                    }
+                                ]
                             },
                             "GiftGiven"
                         ]
@@ -5785,7 +5799,7 @@
                     "to": "Graveyard"
                 },
                 "effect": {
-                    "type": "MoveAllLastKnownCounters",
+                    "type": "PutSameCounters",
                     "target": {
                         "type": "BoundVariable",
                         "name": "t0"
@@ -8843,7 +8857,15 @@
                     {
                         "type": "TargetObject",
                         "filter": {
-                            "baseFilter": "creature ctrl:opponent"
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsCreature"
+                                ],
+                                "controllerPredicate": {
+                                    "type": "ControllerNot",
+                                    "predicate": "ControlledByYou"
+                                }
+                            }
                         },
                         "id": "t1"
                     }
@@ -10682,7 +10704,15 @@
                         {
                             "type": "TargetObject",
                             "filter": {
-                                "baseFilter": "creature ctrl:opponent"
+                                "baseFilter": {
+                                    "cardPredicates": [
+                                        "IsCreature"
+                                    ],
+                                    "controllerPredicate": {
+                                        "type": "ControllerNot",
+                                        "predicate": "ControlledByYou"
+                                    }
+                                }
                             },
                             "id": "t1"
                         }
@@ -10745,7 +10775,15 @@
                         {
                             "type": "TargetObject",
                             "filter": {
-                                "baseFilter": "creature ctrl:opponent"
+                                "baseFilter": {
+                                    "cardPredicates": [
+                                        "IsCreature"
+                                    ],
+                                    "controllerPredicate": {
+                                        "type": "ControllerNot",
+                                        "predicate": "ControlledByYou"
+                                    }
+                                }
                             },
                             "id": "t3"
                         }
@@ -13659,7 +13697,15 @@
             {
                 "type": "TargetObject",
                 "filter": {
-                    "baseFilter": "creature ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t1"
             }
@@ -14081,7 +14127,15 @@
             {
                 "type": "TargetObject",
                 "filter": {
-                    "baseFilter": "creature ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t1"
             }

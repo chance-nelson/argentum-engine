@@ -8,7 +8,9 @@ import com.wingedsheep.engine.state.ComponentContainer
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.battlefield.AttachmentsComponent
 import com.wingedsheep.engine.state.components.battlefield.CountersComponent
+import com.wingedsheep.engine.state.components.battlefield.PhasedOutComponent
 import com.wingedsheep.engine.state.components.combat.AttackingComponent
+import com.wingedsheep.engine.state.components.combat.BlockedComponent
 import com.wingedsheep.engine.state.components.combat.BlockingComponent
 import com.wingedsheep.engine.state.components.battlefield.DamageSourceLki
 import com.wingedsheep.engine.state.components.identity.CardComponent
@@ -18,7 +20,9 @@ import com.wingedsheep.engine.state.components.identity.copiableDoubleFacedCompo
 import com.wingedsheep.engine.state.components.identity.copiableNumericKeywords
 import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.CounterType
+import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Subtype
+import com.wingedsheep.sdk.core.Supertype
 import com.wingedsheep.sdk.core.TypeLine
 import com.wingedsheep.sdk.model.CharacteristicValue
 import com.wingedsheep.sdk.model.EntityId
@@ -166,6 +170,14 @@ data class EntitySnapshot(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val attachedHost: EntitySnapshot? = null,
     /**
+     * The zone this permanent went to as it left the battlefield, or null for a snapshot not taken
+     * on departure. Whether a departed host *died* is read from here: a token host has ceased to
+     * exist (CR 704.5d) before its Aura's "when enchanted creature dies" is checked.
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val leftTo: com.wingedsheep.sdk.core.Zone? = null,
+    /**
      * True if this permanent had at least one Equipment attached when it left the battlefield. The
      * live attachment links are torn down by the exit cleanup, so leaves/dies triggers asking "was
      * it equipped?" must read last-known information (CR 608.2h). Backs the last-known leg of
@@ -221,6 +233,14 @@ data class EntitySnapshot(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val castBy: EntityId? = null,
+    /** Last-known alternative cost for a triggering permanent that left before resolution. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val castUsing: Keyword? = null,
+    /** What was sacrificed to cast it (`WasCastComponent.sacrificed`). */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val sacrificedToCast: List<EntitySnapshot> = emptyList(),
     /** Whether this permanent was its controller's Ring-bearer at capture. */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
@@ -257,6 +277,12 @@ data class EntitySnapshot(
      * [com.wingedsheep.sdk.scripting.predicates.StatePredicate.IsAttacking].
      */
     val wasAttacking: Boolean = false,
+    /** An attack requirement applied to this creature when it was declared as an attacker. */
+    val hadToAttack: Boolean = false,
+    /** Goad is a designation, so it cannot be recovered from the departed creature's keywords. */
+    val wasGoaded: Boolean = false,
+    /** Whether it had been turned face up during the turn it was last seen. */
+    val wasTurnedFaceUpThisTurn: Boolean = false,
     /**
      * True if this permanent was a blocking creature (CR 509.1g) at capture time — the blocking
      * half of [wasAttacking]. Frozen because damage that kills a blocker moves it (and tears down
@@ -266,6 +292,9 @@ data class EntitySnapshot(
      * [com.wingedsheep.sdk.scripting.predicates.StatePredicate.IsBlocking].
      */
     val wasBlocking: Boolean = false,
+    val wasAttackingOrBlockingAlone: Boolean = false,
+    /** Attacker-side history independent of whether combat has already ended. */
+    val wasBlockedThisTurn: Boolean = false,
     /**
      * What this permanent was attacking when it left the battlefield — the player, planeswalker or
      * battle its `AttackingComponent` named. The id half of [wasAttacking], and CR 802.2a is why it
@@ -314,6 +343,13 @@ data class EntitySnapshot(
      * was captured.
      */
     val damageSources: Set<DamageSourceLki> = emptySet(),
+    /**
+     * The creatures this entity dealt damage to this turn, so "a creature dealt damage by this creature this
+     * turn" is still answered when its source has left with the ability on the stack (Krovikan Vampire).
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val damagedCreatureIds: Set<EntityId> = emptySet(),
     /** The cast-time {X} carried by `CastChoicesComponent`, so dies/leaves triggers read `DynamicAmount.CastX`. */
     val castX: Int? = null,
     /**
@@ -401,6 +437,14 @@ data class EntitySnapshot(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val manaValue: Int? = null,
     /**
+     * The types of mana this land could produce as it left the battlefield, granted abilities and
+     * mana replacements included (Mana Web asks after a land that sacrificed itself). Null for a
+     * nonland and outside a battlefield exit.
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val landManaTypes: com.wingedsheep.engine.mechanics.mana.LandManaTypes? = null,
+    /**
      * How many times the permanent had mutated (CR 702.140c) as it last existed on the battlefield,
      * so "the number of times this creature has mutated" still reads it once it has left (CR 608.2h)
      * Null when it never mutated.
@@ -439,6 +483,13 @@ data class EntitySnapshot(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val removedGraveyardAbilitiesAt: Long? = null,
+    /**
+     * Which of [com.wingedsheep.engine.handlers.FROZEN_STATUS_WORDS] were true of it as it left the
+     * battlefield. Null when whoever took the snapshot didn't ask.
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val statusWords: Set<com.wingedsheep.sdk.scripting.predicates.StatePredicate>? = null,
 ) : EntityView {
     /** The last-known counterpart of [ProjectedState.abilitiesStrippedAt]. */
     val abilitiesStrippedAt: Long?
@@ -523,6 +574,7 @@ fun sourceChosenColors(
 val EntitySnapshot.chosenSubtype: String?
     get() = textChoices[com.wingedsheep.sdk.scripting.ChoiceSlot.CREATURE_TYPE]
         ?: textChoices[com.wingedsheep.sdk.scripting.ChoiceSlot.PLANESWALKER_TYPE]
+        ?: textChoices[com.wingedsheep.sdk.scripting.ChoiceSlot.LAND_TYPE]
 
 /**
  * How many mutating spells have merged with [entityId] (CR 702.140c): each merge adds exactly one
@@ -586,12 +638,14 @@ internal fun lastKnownName(container: ComponentContainer?, projected: ProjectedS
 /**
  * [captureEntitySnapshots] overload that also records the facts only [GameState] carries, not
  * [ProjectedState]: each permanent's **token-ness** ([EntitySnapshot.wasToken], via [TokenComponent])
- * and its **name** ([EntitySnapshot.name]). Use at a sacrifice site when a
- * following sibling needs either — Exploit's `ExploitedEvent.sacrificedWasToken` (read by Skull
- * Skaab's "exploits a nontoken creature" clause) for the first, naming what an alternative cost ate
- * for the second. It also freezes the permanent's battlefield visit and copiable values, so a
- * token copy of a sacrificed permanent is made from them (Three Dog, Galaxy News DJ). Caller must invoke this BEFORE the zone change so projected values, the token
- * component and the card component all still resolve.
+ * and its **name** ([EntitySnapshot.name]), plus its battlefield visit and copiable values.
+ *
+ * Not for what a spell or ability sacrifices (`EffectContext.sacrificedPermanents`): this record lacks
+ * keywords, counters and status, so "if the sacrificed creature was …" would read "no" off it. Such a
+ * site records [com.wingedsheep.engine.handlers.PredicateEvaluator.lastKnownInformation].
+ *
+ * Caller must invoke this BEFORE the zone change so projected values, the token component and the card
+ * component all still resolve.
  */
 fun captureEntitySnapshots(
     ids: List<EntityId>,
@@ -614,13 +668,14 @@ fun captureEntitySnapshots(
 }
 
 /**
- * Each card's characteristics as it sits in a hidden zone — a card revealed from hand to pay a cost
- * (`EffectTarget.RevealedAsCost`). Off the battlefield there is no projection, so power and
+ * Each card's characteristics as it sits off the battlefield — a card revealed from hand to pay a
+ * cost (`EffectTarget.RevealedAsCost`), or one put into a graveyard to pay it
+ * (`EffectTarget.PutIntoGraveyardAsCost`). Off the battlefield there is no projection, so power and
  * toughness are the printed fixed values; a characteristic-defining `*` is left null so a read falls
  * through to evaluating it live. The type line rides along so a power read of a noncreature card
- * answers 0, as it would in hand.
+ * answers 0, as it would there.
  */
-fun captureCardInHandSnapshots(state: GameState, ids: List<EntityId>): List<EntitySnapshot> = ids.map { id ->
+fun captureCardSnapshots(state: GameState, ids: List<EntityId>): List<EntitySnapshot> = ids.map { id ->
     val card = state.getEntity(id)?.get<CardComponent>()
     EntitySnapshot(
         entityId = id,
@@ -630,6 +685,9 @@ fun captureCardInHandSnapshots(state: GameState, ids: List<EntityId>): List<Enti
         manaValue = card?.manaValue ?: 0,
         power = (card?.baseStats?.power as? CharacteristicValue.Fixed)?.value,
         toughness = (card?.baseStats?.toughness as? CharacteristicValue.Fixed)?.value,
+        subtypes = state.projectedState.subtypesOf(state, id),
+        supertypes = card?.typeLine?.supertypes?.mapTo(linkedSetOf()) { it.name }.orEmpty(),
+        colors = state.projectedState.colorsOf(id),
         typeLine = card?.typeLine,
         cardDefinitionId = card?.cardDefinitionId,
     )
@@ -662,17 +720,25 @@ fun captureLastKnown(state: GameState, entityId: EntityId): EntitySnapshot {
         cardDefinitionId = container?.get<CardComponent>()?.cardDefinitionId,
         copyTriggeredAbilities = captureCopyTriggeredAbilities(state, entityId),
         textChanges = TextChanges.of(state, entityId),
+        blockingOrBlockedByIds = (container?.get<BlockedComponent>()?.blockerIds.orEmpty() +
+            container?.get<BlockingComponent>()?.blockedAttackerIds.orEmpty()).distinct(),
         wasAttacking = container?.has<AttackingComponent>() ?: false,
+        attackedDefenderId = container?.get<AttackingComponent>()?.defenderId,
+        hadToAttack = container?.get<AttackingComponent>()?.hadToAttack == true,
         wasBlocking = container?.has<BlockingComponent>() ?: false,
+        wasAttackingOrBlockingAlone = attackingOrBlockingAlone(state, entityId),
+        wasTurnedFaceUpThisTurn = container?.has<com.wingedsheep.engine.state.components.identity.TurnedFaceUpThisTurnComponent>() == true,
+        wasBlockedThisTurn = container?.get<com.wingedsheep.engine.state.components.combat.CombatPartnersThisTurnComponent>()?.becameBlocked == true,
         enteredOnTurn = com.wingedsheep.engine.handlers.effects.PermanentEntryTracker.enteredOnTurn(state, container),
         // CR 700.9, frozen like the zone-exit snapshot: a cost that sacrifices or exiles the
         // source wipes its counters and attachments before "if it's modified" is read.
-        wasModified = com.wingedsheep.engine.handlers.predicates.isModified(state, entityId) {
-            state.projectedState.getController(it)
-        },
+        wasModified = com.wingedsheep.engine.handlers.predicates.isModified(state, state.projectedState, entityId),
         damageSources = damagedBySourcesOf(state, entityId),
+        damagedCreatureIds = creaturesDamagedBy(state, entityId),
         wasCast = container?.has<com.wingedsheep.engine.state.components.battlefield.WasCastComponent>() == true,
         castBy = container?.get<com.wingedsheep.engine.state.components.battlefield.WasCastComponent>()?.castBy,
+        castUsing = container?.get<com.wingedsheep.engine.state.components.battlefield.WasCastComponent>()?.castUsing,
+        sacrificedToCast = container?.get<com.wingedsheep.engine.state.components.battlefield.WasCastComponent>()?.sacrificed.orEmpty(),
         wasRingBearer = com.wingedsheep.engine.mechanics.targeting.SourceKindProtection.isRingBearer(state, entityId),
         wasMonstrous = container?.has<com.wingedsheep.engine.state.components.battlefield.MonstrousComponent>() == true,
         castFromZone = container?.let(::castFromZoneOf),
@@ -731,6 +797,8 @@ fun attachmentLkiOf(state: GameState, entityId: EntityId?): List<AttachmentLki> 
  */
 fun attachmentIdsOf(state: GameState, entityId: EntityId?): List<EntityId> =
     entityId?.let { state.getEntity(it)?.get<AttachmentsComponent>()?.attachedIds }.orEmpty()
+        // The link survives phasing, but the attachment is absent from last-known information.
+        .filterNot { state.getEntity(it)?.has<PhasedOutComponent>() == true }
 
 /**
  * The permanent's **projected** type line: its printed types overlaid with whatever continuous
@@ -753,15 +821,19 @@ fun projectedTypeLine(state: GameState, entityId: EntityId): TypeLine? {
 fun projectedTypeLine(state: GameState, entityId: EntityId, baseTypeLine: TypeLine): TypeLine =
     projectedTypeLine(state.projectedState, entityId, baseTypeLine)
 
+/**
+ * Projected types mix card types with supertypes and subtypes, so most lookups here miss — which is
+ * why this isn't `CardType.valueOf`, which throws for each miss.
+ */
+internal val CARD_TYPES_BY_NAME: Map<String, CardType> = CardType.entries.associateBy { it.name }
+
 /** [projectedTypeLine] read through an explicit [projection] (a caller mid-cost holding its own). */
 fun projectedTypeLine(projection: ProjectedState, entityId: EntityId, baseTypeLine: TypeLine): TypeLine {
     val projected = projection.getProjectedValues(entityId) ?: return baseTypeLine
-    val cardTypes = projected.types
-        .mapNotNull { runCatching { CardType.valueOf(it) }.getOrNull() }
-        .toSet()
-        .ifEmpty { baseTypeLine.cardTypes }
-    return baseTypeLine.copy(
-        cardTypes = cardTypes,
+    // A face-down permanent must not inherit printed characteristics such as Basic from a Forest.
+    return TypeLine(
+        supertypes = Supertype.fromProjectedTypes(projected.types).toSet(),
+        cardTypes = projected.types.mapNotNullTo(LinkedHashSet()) { CARD_TYPES_BY_NAME[it] },
         subtypes = projected.subtypes.map { Subtype(it) }.toSet(),
     )
 }
@@ -801,8 +873,26 @@ fun castFromZoneOf(container: com.wingedsheep.engine.state.ComponentContainer): 
     else -> null
 }
 
+/** The creatures [sourceId] dealt damage to this turn, as [EntitySnapshot.damagedCreatureIds] freezes them. */
+fun creaturesDamagedBy(state: GameState, sourceId: EntityId): Set<EntityId> =
+    state.getEntity(sourceId)
+        ?.get<com.wingedsheep.engine.state.components.battlefield.DamageDealtToCreaturesThisTurnComponent>()
+        ?.creatureIds?.toSet() ?: emptySet()
+
 /** [targetId]'s record of the sources that dealt damage to it this turn, as [EntitySnapshot.damageSources] freezes it. */
 fun damagedBySourcesOf(state: GameState, targetId: EntityId): Set<DamageSourceLki> =
     state.getEntity(targetId)
         ?.get<com.wingedsheep.engine.state.components.battlefield.DamagedBySourcesThisTurnComponent>()
         ?.sources ?: emptySet()
+
+/** CR 506.5. Capture before combat cleanup removes the departing object's combat role. */
+internal fun attackingOrBlockingAlone(state: GameState, entityId: EntityId): Boolean {
+    val entity = state.getEntity(entityId) ?: return false
+    val attacking = entity.has<AttackingComponent>()
+    if (!attacking && !entity.has<BlockingComponent>()) return false
+    return state.getBattlefield().none { other ->
+        if (other == entityId) return@none false
+        val permanent = state.getEntity(other) ?: return@none false
+        if (attacking) permanent.has<AttackingComponent>() else permanent.has<BlockingComponent>()
+    }
+}

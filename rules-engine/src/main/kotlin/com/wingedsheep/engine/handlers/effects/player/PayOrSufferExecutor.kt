@@ -88,7 +88,13 @@ class PayOrSufferExecutor(
         val payingPlayerId = context.resolvePlayerTarget(effect.player, state)
             ?: context.controllerId
 
-        return resolvePayment(state, lowerKeywordCost(state, effect, payingPlayerId), context, sourceId, payingPlayerId)
+        // CR 107.3: the X announced for the spell also prices each "unless" offer,
+        // including the next payer after a previous player declines.
+        val price = (effect.cost as? PayCost.Atom)?.atom as? CostAtom.Mana
+        val priced = if (price != null && price.cost.hasX) {
+            effect.copy(cost = PayCost.Atom(CostAtom.Mana(price.cost.withXAs(context.xValue ?: 0))))
+        } else effect
+        return resolvePayment(state, lowerKeywordCost(state, priced, payingPlayerId), context, sourceId, payingPlayerId)
     }
 
     /**
@@ -120,23 +126,11 @@ class PayOrSufferExecutor(
         sourceId: EntityId,
         payingPlayerId: EntityId
     ): EffectResult {
-        // Shared counter costs depend on the payer's permanents/counters, not a live source.
-        // A triggered ability still resolves after its token source has ceased to exist.
-        val counterCost = (effect.cost as? PayCost.Atom)?.atom
-        if (counterCost is CostAtom.RemoveCounters || counterCost is CostAtom.PayPlayerCounters) {
-            val snapshot = context.lastKnownSourceSnapshot
-            val sourceName = if (snapshot?.wasFaceDown == true) "Face-down source" else
-                state.getEntity(sourceId)?.get<CardComponent>()?.name ?: snapshot?.name ?: "the source"
-            return handleSharedPayment(state, effect, context, PayCost.Atom(counterCost), sourceId, sourceName, payingPlayerId)
-        }
-
-        // Other rails still require their source characteristics (including OwnManaCost).
-        // Missing source metadata must not turn an unknown mana cost into a free payment.
-        // Find source card info
-        val sourceContainer = state.getEntity(sourceId)
-            ?: return EffectResult.error(state, "Source entity not found")
-        val sourceCard = sourceContainer.get<CardComponent>()
-            ?: return EffectResult.error(state, "Source has no card component")
+        // A triggered payment survives the source, including a token that has ceased to exist.
+        // Only a cost that actually reads the source needs its characteristics.
+        val snapshot = context.lastKnownSourceSnapshot
+        val sourceName = if (snapshot?.wasFaceDown == true) "Face-down source"
+            else snapshot?.name ?: SourceReferenceText.referenceFor(state, sourceId) ?: "the source"
 
         // "… can't cause you to discard cards or sacrifice permanents" (Tamiyo, Sigarda): an
         // opponent's "unless you discard / sacrifice" can't be paid that way, so it is suffered.
@@ -150,17 +144,24 @@ class PayOrSufferExecutor(
         // the question would give away a hidden hand (#3340).
         if (effect.onPaid != null) {
             payableCost(state, effect.cost, context, payingPlayerId)?.let { cost ->
-                return handleSharedPayment(state, effect, context, cost, sourceId, sourceCard.name, payingPlayerId)
+                return handleSharedPayment(state, effect, context, cost, sourceId, sourceName, payingPlayerId)
             }
         }
 
         return when (val cost = effect.cost) {
-            is PayCost.Choice -> handleChoiceCost(state, effect, context, cost, sourceId, sourceCard.name, payingPlayerId)
-            // "...pay its mana cost": pay the affected permanent's own mana cost. A permanent
-            // with no mana cost (a land, a token) has an empty ManaCost, which resolves to {0}
-            // and is trivially payable, so such a permanent is always kept.
-            is PayCost.OwnManaCost ->
-                handleManaCost(state, effect, context, CostAtom.Mana(sourceCard.manaCost), sourceId, sourceCard.name, payingPlayerId)
+            is PayCost.Choice -> handleChoiceCost(state, effect, context, cost, sourceId, sourceName, payingPlayerId)
+            // "...pay its mana cost": pay the affected permanent's own mana cost. One with no mana
+            // cost (a land, most tokens, a face-down creature) can't be paid for (CR 118.6), so the
+            // consequence is suffered without a question; a printed {0} is payable.
+            is PayCost.OwnManaCost -> {
+                // A missing source leaves the cost unknown. Only a known object can have no mana cost.
+                if (state.getEntity(sourceId)?.has<CardComponent>() != true) {
+                    return EffectResult.error(state, "Missing source mana cost")
+                }
+                val own = permanentManaCostOrNull(state, sourceId)
+                    ?: return executeSufferEffect(state, effect.suffer, context)
+                handleManaCost(state, effect, context, CostAtom.Mana(own), sourceId, sourceName, payingPlayerId)
+            }
             // "...pay life equal to <rule>": the amount is computed here, where the EffectContext
             // is in hand, then handed to the ordinary life-payment path as a concrete number. This
             // is the only place that can do it — a pipeline-scoped amount (Wand of Ith reads the
@@ -170,34 +171,34 @@ class PayOrSufferExecutor(
             is PayCost.DynamicLife -> {
                 val amount = maxOf(0, dynamicAmountEvaluator.evaluate(state, cost.amount, context, state.projectedState))
                 handlePayLifeCost(
-                    state, effect, context, CostAtom.PayLife(amount), sourceId, sourceCard.name, payingPlayerId
+                    state, effect, context, CostAtom.PayLife(amount), sourceId, sourceName, payingPlayerId
                 )
             }
             is PayCost.Atom -> when (val atom = cost.atom) {
-                is CostAtom.Discard -> handleDiscardCost(state, effect, context, atom, sourceId, sourceCard.name, payingPlayerId)
+                is CostAtom.Discard -> handleDiscardCost(state, effect, context, atom, sourceId, sourceName, payingPlayerId)
                 // Perplex — "counter target spell unless its controller discards their hand".
                 // Nothing is selected, so this is a yes/no like the random-discard variant.
                 is CostAtom.DiscardHand ->
-                    handleDiscardHandCost(state, effect, context, sourceId, sourceCard.name, payingPlayerId)
-                is CostAtom.Sacrifice -> handleSacrificeCost(state, effect, context, atom, sourceId, sourceCard.name, payingPlayerId)
-                is CostAtom.PayLife -> handlePayLifeCost(state, effect, context, atom, sourceId, sourceCard.name, payingPlayerId)
-                is CostAtom.Mana -> handleManaCost(state, effect, context, atom, sourceId, sourceCard.name, payingPlayerId)
-                is CostAtom.ExileFrom -> handleExileCost(state, effect, context, atom, sourceId, sourceCard.name, payingPlayerId)
-                is CostAtom.TapPermanents -> handleTapCost(state, effect, context, atom, sourceId, sourceCard.name, payingPlayerId)
+                    handleDiscardHandCost(state, effect, context, sourceId, sourceName, payingPlayerId)
+                is CostAtom.Sacrifice -> handleSacrificeCost(state, effect, context, atom, sourceId, sourceName, payingPlayerId)
+                is CostAtom.PayLife -> handlePayLifeCost(state, effect, context, atom, sourceId, sourceName, payingPlayerId)
+                is CostAtom.Mana -> handleManaCost(state, effect, context, atom, sourceId, sourceName, payingPlayerId)
+                is CostAtom.ExileFrom -> handleExileCost(state, effect, context, atom, sourceId, sourceName, payingPlayerId)
+                is CostAtom.TapPermanents -> handleTapCost(state, effect, context, atom, sourceId, sourceName, payingPlayerId)
                 // Drake Familiar — "sacrifice it unless you return an enchantment to its owner's
                 // hand". The atom's `youControl` axis decides whether the pool is the payer's own
                 // permanents or the whole battlefield.
                 is CostAtom.ReturnToHand ->
-                    handleReturnToHandCost(state, effect, context, atom, sourceId, sourceCard.name, payingPlayerId)
+                    handleReturnToHandCost(state, effect, context, atom, sourceId, sourceName, payingPlayerId)
                 is CostAtom.RevealFromHand -> EffectResult.error(state, "RevealCard payment for PayOrSuffer not yet implemented")
                 // No printed punisher asks for it; fails closed (and canPay below reports it unpayable).
-                is CostAtom.PutFromHandOnTopOfLibrary -> EffectResult.error(state, "PutFromHandOnTopOfLibrary payment for PayOrSuffer not yet implemented")
+                is CostAtom.PutOnLibrary -> EffectResult.error(state, "PutOnLibrary payment for PayOrSuffer not yet implemented")
                 is CostAtom.PutCountersOnSelf -> EffectResult.error(state, "PutCountersOnSelf is an activated-ability cost, not a PayOrSuffer cost")
                 // Tourach's Chant / Thelon's Chant — "unless they put a -1/-1 counter on a creature
                 // they control". The payer picks which of their permanents takes it.
                 is CostAtom.PutCountersOnPermanent ->
-                    handlePutCountersCost(state, effect, context, atom, sourceId, sourceCard.name, payingPlayerId)
-                is CostAtom.RevealNotedCreatureType ->
+                    handlePutCountersCost(state, effect, context, atom, sourceId, sourceName, payingPlayerId)
+                is CostAtom.RevealChosenOpponent, is CostAtom.RevealNotedCreatureType ->
                     EffectResult.error(state, "RevealNotedCreatureType is an activated-ability cost, not a PayOrSuffer cost")
                 // No printed "unless you sacrifice all …" exists; fails closed (canPay reports it unpayable).
                 is CostAtom.SacrificeAll ->
@@ -206,7 +207,7 @@ class PayOrSufferExecutor(
                     EffectResult.error(state, "Unattach is an activated-ability cost, not a PayOrSuffer cost")
                 // Deep Spawn — "sacrifice this creature unless you mill two cards".
                 is CostAtom.Mill ->
-                    handleMillCost(state, effect, context, atom, sourceId, sourceCard.name, payingPlayerId)
+                    handleMillCost(state, effect, context, atom, sourceId, sourceName, payingPlayerId)
                 is CostAtom.ExileTopOfLibrary ->
                     EffectResult.error(state, "ExileTopOfLibrary is an activated-ability cost, not a PayOrSuffer cost")
                 // No printed "unless you collect evidence" exists — Axebane Ferox's
@@ -220,7 +221,7 @@ class PayOrSufferExecutor(
                 is CostAtom.ExileFromGraveyardForTotal ->
                     EffectResult.error(state, "ExileFromGraveyardForTotal is not a PayOrSuffer cost")
                 is CostAtom.VariablePermanents -> EffectResult.error(state, "VariablePermanents payment for PayOrSuffer not supported")
-                is CostAtom.PayPlayerCounters, is CostAtom.RemoveCounters -> handleSharedPayment(state, effect, context, cost, sourceId, sourceCard.name, payingPlayerId)
+                is CostAtom.PayPlayerCounters, is CostAtom.RemoveCounters -> handleSharedPayment(state, effect, context, cost, sourceId, sourceName, payingPlayerId)
             }
         }
     }
@@ -271,6 +272,9 @@ class PayOrSufferExecutor(
             triggeringEntityId = context.triggeringEntityId,
             triggeringPlayerId = context.triggeringPlayerId,
             abilityControllerId = context.controllerId,
+            xValue = context.xValue,
+            chosenColor = context.chosenColor,
+            effectControllerId = context.effectControllerId,
             storedCollections = context.pipeline.storedCollections,
         )
 
@@ -351,6 +355,9 @@ class PayOrSufferExecutor(
             triggeringEntityId = context.triggeringEntityId,
             triggeringPlayerId = context.triggeringPlayerId,
             abilityControllerId = context.controllerId,
+            xValue = context.xValue,
+            chosenColor = context.chosenColor,
+            effectControllerId = context.effectControllerId,
             storedCollections = context.pipeline.storedCollections,
         )
 
@@ -407,6 +414,9 @@ class PayOrSufferExecutor(
             triggeringEntityId = context.triggeringEntityId,
             triggeringPlayerId = context.triggeringPlayerId,
             abilityControllerId = context.controllerId,
+            xValue = context.xValue,
+            chosenColor = context.chosenColor,
+            effectControllerId = context.effectControllerId,
             storedCollections = context.pipeline.storedCollections,
         )
 
@@ -455,6 +465,9 @@ class PayOrSufferExecutor(
             triggeringEntityId = context.triggeringEntityId,
             triggeringPlayerId = context.triggeringPlayerId,
             abilityControllerId = context.controllerId,
+            xValue = context.xValue,
+            chosenColor = context.chosenColor,
+            effectControllerId = context.effectControllerId,
             storedCollections = context.pipeline.storedCollections,
         )
 
@@ -484,8 +497,8 @@ class PayOrSufferExecutor(
 
     /**
      * Handle a put-counters cost — the player picks one permanent they control to take the
-     * counters, or declines and suffers. A player with no matching permanent can't pay at all, so
-     * the suffer effect runs without a prompt.
+     * counters, or declines and suffers. A player with no matching permanent that can take them
+     * can't pay at all (CR 614.17b), so the suffer effect runs without a prompt.
      */
     private fun handlePutCountersCost(
         state: GameState,
@@ -496,7 +509,9 @@ class PayOrSufferExecutor(
         sourceName: String,
         controllerId: EntityId
     ): EffectResult {
-        val validPermanents = findValidPermanentsOnBattlefield(state, controllerId, cost.filter, null, context)
+        val validPermanents = findValidPermanentsOnBattlefield(
+            state, controllerId, cost.filter.canReceiveCounter(cost.counterType), null, context
+        )
         if (validPermanents.isEmpty()) {
             return executeSufferEffect(state, effect.suffer, context)
         }
@@ -520,6 +535,9 @@ class PayOrSufferExecutor(
             triggeringEntityId = context.triggeringEntityId,
             triggeringPlayerId = context.triggeringPlayerId,
             abilityControllerId = context.controllerId,
+            xValue = context.xValue,
+            chosenColor = context.chosenColor,
+            effectControllerId = context.effectControllerId,
             storedCollections = context.pipeline.storedCollections,
         )
 
@@ -595,6 +613,9 @@ class PayOrSufferExecutor(
             triggeringEntityId = context.triggeringEntityId,
             triggeringPlayerId = context.triggeringPlayerId,
             abilityControllerId = context.controllerId,
+            xValue = context.xValue,
+            chosenColor = context.chosenColor,
+            effectControllerId = context.effectControllerId,
             storedCollections = context.pipeline.storedCollections,
         )
 
@@ -668,6 +689,9 @@ class PayOrSufferExecutor(
             triggeringEntityId = context.triggeringEntityId,
             triggeringPlayerId = context.triggeringPlayerId,
             abilityControllerId = context.controllerId,
+            xValue = context.xValue,
+            chosenColor = context.chosenColor,
+            effectControllerId = context.effectControllerId,
             storedCollections = context.pipeline.storedCollections,
         )
 
@@ -784,6 +808,9 @@ class PayOrSufferExecutor(
             triggeringEntityId = context.triggeringEntityId,
             triggeringPlayerId = context.triggeringPlayerId,
             abilityControllerId = context.controllerId,
+            xValue = context.xValue,
+            chosenColor = context.chosenColor,
+            effectControllerId = context.effectControllerId,
             storedCollections = context.pipeline.storedCollections,
         )
 
@@ -843,6 +870,9 @@ class PayOrSufferExecutor(
             triggeringEntityId = context.triggeringEntityId,
             triggeringPlayerId = context.triggeringPlayerId,
             abilityControllerId = context.controllerId,
+            xValue = context.xValue,
+            chosenColor = context.chosenColor,
+            effectControllerId = context.effectControllerId,
             storedCollections = context.pipeline.storedCollections,
         )
 
@@ -868,6 +898,7 @@ class PayOrSufferExecutor(
         }
         val validCards = findValidCardsInZone(state, controllerId, cost.filter, cost.zone, context)
             .takeIf { it.size >= cost.count }.orEmpty()
+            .let { if (cost.topOnly) it.takeLast(cost.count) else it }
 
         val prompt = buildExilePrompt(cost, sourceName, effect)
 
@@ -888,6 +919,9 @@ class PayOrSufferExecutor(
             triggeringEntityId = context.triggeringEntityId,
             triggeringPlayerId = context.triggeringPlayerId,
             abilityControllerId = context.controllerId,
+            xValue = context.xValue,
+            chosenColor = context.chosenColor,
+            effectControllerId = context.effectControllerId,
             zone = cost.zone
         )
 
@@ -963,6 +997,9 @@ class PayOrSufferExecutor(
             triggeringEntityId = context.triggeringEntityId,
             triggeringPlayerId = context.triggeringPlayerId,
             abilityControllerId = context.controllerId,
+            xValue = context.xValue,
+            chosenColor = context.chosenColor,
+            effectControllerId = context.effectControllerId,
             manaCost = cost.cost
         )
 
@@ -1031,6 +1068,9 @@ class PayOrSufferExecutor(
             triggeringEntityId = context.triggeringEntityId,
             triggeringPlayerId = context.triggeringPlayerId,
             abilityControllerId = context.controllerId,
+            xValue = context.xValue,
+            chosenColor = context.chosenColor,
+            effectControllerId = context.effectControllerId,
             // Carried so the follow-up prompt for the chosen cost asks in the same words as this
             // one. Dropping it here is invisible until a card routes `player` elsewhere, and then
             // the second question silently reverts to the controller's-side phrasing.
@@ -1156,6 +1196,11 @@ class PayOrSufferExecutor(
         )
     }
 
+    /** [ownManaCostOrNull], except that a face-down permanent has no mana cost at all (CR 708.2a). */
+    private fun permanentManaCostOrNull(state: GameState, sourceId: EntityId): com.wingedsheep.sdk.core.ManaCost? =
+        if (state.projectedState.isFaceDown(sourceId)) null
+        else com.wingedsheep.engine.handlers.ownManaCostOrNull(state, sourceId)
+
     /**
      * Check if a player can pay a specific cost.
      */
@@ -1168,9 +1213,8 @@ class PayOrSufferExecutor(
         val sourceId = context.sourceId ?: return false
         return when (cost) {
             is PayCost.OwnManaCost -> {
-                // Null only when the source entity/CardComponent is missing; an empty mana cost
-                // (lands, tokens) is {0} and always payable — see the execute branch above.
-                val ownCost = state.getEntity(sourceId)?.get<CardComponent>()?.manaCost
+                // Null when the source has no mana cost, which is unpayable — see the execute branch above.
+                val ownCost = permanentManaCostOrNull(state, sourceId)
                 ownCost != null && ManaSolver(cardRegistry, predicateEvaluator).canPay(state, playerId, ownCost)
             }
             // Offered rather than filtered out: the amount can only be evaluated in the
@@ -1204,16 +1248,18 @@ class PayOrSufferExecutor(
                         state, playerId, atom.filter, selfExclusion(atom.excludeSelf, sourceId), context
                     )
                 ).size >= atom.count
-                is CostAtom.ReturnToHand ->
+                is CostAtom.ReturnToHand -> atom.exactly == null &&
                     findBounceCandidates(state, playerId, atom, context).size >= atom.count
                 is CostAtom.RevealFromHand -> false
-                is CostAtom.PutFromHandOnTopOfLibrary -> false
+                is CostAtom.PutOnLibrary -> false
                 is CostAtom.PutCountersOnSelf -> false
                 // Unpayable with nothing to put the counter on — which is exactly the punisher
                 // clause's teeth: a player with no creatures takes the damage.
                 is CostAtom.PutCountersOnPermanent ->
-                    findValidPermanentsOnBattlefield(state, playerId, atom.filter, null, context).isNotEmpty()
-                is CostAtom.RevealNotedCreatureType -> false
+                    findValidPermanentsOnBattlefield(
+                        state, playerId, atom.filter.canReceiveCounter(atom.counterType), null, context
+                    ).isNotEmpty()
+                is CostAtom.RevealChosenOpponent, is CostAtom.RevealNotedCreatureType -> false
                 is CostAtom.Unattach -> false
                 is CostAtom.SacrificeAll -> false
                 is CostAtom.VariablePermanents -> false

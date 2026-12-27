@@ -94,6 +94,8 @@ sealed interface AdditionalCost : TextReplaceable<AdditionalCost> {
      * @property minCount Minimum number of cards (default 1; `0` when X may be 0)
      * @property filter Which cards can be chosen
      * @property fromZone Zone the cards come from — `HAND` for `DISCARD`
+     * @property random for `DISCARD`: "discard X cards at random" (Devastating Dreams). The caster
+     *   announces X but picks no cards; the engine draws them as the cost is paid, after the mana (CR 601.2h).
      */
     @SerialName("VariableCards")
     @Serializable
@@ -101,18 +103,21 @@ sealed interface AdditionalCost : TextReplaceable<AdditionalCost> {
         val action: CardCostAction = CardCostAction.EXILE,
         val minCount: Int = 1,
         val filter: GameObjectFilter = GameObjectFilter.Any,
-        val fromZone: CostZone = CostZone.GRAVEYARD
+        val fromZone: CostZone = CostZone.GRAVEYARD,
+        val random: Boolean = false
     ) : AdditionalCost {
         init {
             require(action != CardCostAction.DISCARD || fromZone == CostZone.HAND) {
                 "A discard cost takes cards from the hand"
             }
+            require(!random || action == CardCostAction.DISCARD) { "Only a discard cost is paid at random" }
         }
 
         override val description: String = when (action) {
             CardCostAction.EXILE -> "Exile X ${filter.description}s from your ${fromZone.description}"
             CardCostAction.DISCARD ->
-                if (filter == GameObjectFilter.Any) "Discard X cards" else "Discard X ${filter.description}s"
+                (if (filter == GameObjectFilter.Any) "Discard X cards" else "Discard X ${filter.description}s") +
+                    if (random) " at random" else ""
         }
 
         override fun applyTextReplacement(replacer: TextReplacer): AdditionalCost {
@@ -279,8 +284,9 @@ sealed interface AdditionalCost : TextReplaceable<AdditionalCost> {
      * The cap is computed at cast-enumeration time; the only forced minimum is [minCount] (default 0
      * — the caster may always declare X = 0).
      *
-     * A card carrying this cost must NOT also have an `{X}` in its mana cost — both write the same X
-     * slot on the spell, so they would collide. The two are mutually exclusive per card.
+     * On a card whose mana cost has an `{X}` too (Bond of Agony), both are the one X the caster
+     * announces (CR 107.3a, 107.3i): it is capped by the mana *and* the life they can pay.
+     * Cast without paying that mana cost, X is 0 and no life is paid (CR 107.3b).
      *
      * @property minCount Minimum X (default 0 — caster may always declare X = 0)
      */
@@ -632,10 +638,8 @@ data class AdditionalCostPayment(
     val revealedCards: List<EntityId> = emptyList(),
 
     /**
-     * Cards put from hand on top of the library for a
-     * [com.wingedsheep.sdk.scripting.costs.CostAtom.PutFromHandOnTopOfLibrary] cost (Leashling),
-     * in the order chosen — the last one ends up on top. Its own channel rather than
-     * [discardedCards] because the move is not a discard (no discard trigger, no madness).
+     * Cards chosen for [com.wingedsheep.sdk.scripting.costs.CostAtom.PutOnLibrary], in placement
+     * order. The last card goes on the indicated end of the library.
      */
     val cardsPutOnLibrary: List<EntityId> = emptyList(),
 
@@ -666,7 +670,8 @@ data class AdditionalCostPayment(
 
     /**
      * X chosen for [AdditionalCost.PayXLife] — the amount of life paid as the cost.
-     * Zero when no pay-X-life cost is in play, or when the player chose X = 0.
+     * Zero when no pay-X-life cost is in play, or when the player chose X = 0. A spell with an `{X}`
+     * in its mana cost announces that X once, with the cast, and pays it from there: this may stay 0.
      */
     val payXLifeAmount: Int = 0,
 

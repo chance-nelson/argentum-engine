@@ -4,6 +4,10 @@ import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.scripting.Duration
 import com.wingedsheep.sdk.scripting.GameObjectFilter
+import com.wingedsheep.sdk.scripting.text.TextReplaceable
+import com.wingedsheep.sdk.scripting.text.TextReplacer
+import com.wingedsheep.sdk.scripting.text.replaceKeywordText
+import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -22,7 +26,7 @@ import kotlinx.serialization.Serializable
  * ([com.wingedsheep.sdk.scripting.PlayLandsAndCastFilteredFromTopOfLibrary.castThisWayRider]).
  */
 @Serializable
-sealed interface ManaSpellRider {
+sealed interface ManaSpellRider : TextReplaceable<ManaSpellRider> {
     val description: String
 
     /** Which spells the rider does anything for. */
@@ -42,7 +46,7 @@ sealed interface ManaSpellRider {
      * (Boseiju, Who Shelters All, with `spellFilter = GameObjectFilter.InstantOrSorcery`.)
      *
      * On consumption the cast pipeline matches the spell against [spellFilter] using its cast
-     * characteristics and, on a match, stamps `CantBeCounteredComponent` on it. A non-matching
+     * characteristics and, on a match, marks that spell uncounterable while it is on the stack. A non-matching
      * spell (Boseiju's {C} spent on a creature spell) is left counterable — the rider is a no-op.
      *
      * @property spellFilter Which cast spells the rider makes uncounterable. [GameObjectFilter.Any]
@@ -58,6 +62,11 @@ sealed interface ManaSpellRider {
         override val description: String =
             if (spellFilter == GameObjectFilter.Any) outcome.replaceFirstChar { it.uppercase() }
             else "If that mana is spent on ${article(spellFilter.description)} spell, $outcome"
+
+        override fun applyTextReplacement(replacer: TextReplacer): ManaSpellRider {
+            val newSpellFilter = spellFilter.applyTextReplacement(replacer)
+            return if (newSpellFilter !== spellFilter) copy(spellFilter = newSpellFilter) else this
+        }
     }
 
     /**
@@ -116,11 +125,20 @@ sealed interface ManaSpellRider {
     data class TriggersWhenSpent(
         override val spellFilter: GameObjectFilter,
         val effect: Effect,
+        val alsoOnActivation: Boolean = false,
     ) : ManaSpellRider {
         override val outcome: String get() = effect.description.replaceFirstChar { it.lowercase() }
 
         override val description: String =
-            "When you spend this mana to cast ${article(spellFilter.description)} spell, $outcome"
+            if (alsoOnActivation) "When you spend this mana to cast a spell or activate an ability, $outcome"
+            else "When you spend this mana to cast ${article(spellFilter.description)} spell, $outcome"
+
+        override fun applyTextReplacement(replacer: TextReplacer): ManaSpellRider {
+            val newSpellFilter = spellFilter.applyTextReplacement(replacer)
+            val newEffect = effect.applyTextReplacement(replacer)
+            return if (newSpellFilter !== spellFilter || newEffect !== effect)
+                copy(spellFilter = newSpellFilter, effect = newEffect) else this
+        }
     }
 
     /**
@@ -171,6 +189,13 @@ sealed interface ManaSpellRider {
 
         override val description: String =
             "If that mana is spent on ${article(spellFilter.description)} spell, $outcome"
+
+        override fun applyTextReplacement(replacer: TextReplacer): ManaSpellRider {
+            val newKeyword = replaceKeywordText(keyword, replacer)
+            val newSpellFilter = spellFilter.applyTextReplacement(replacer)
+            return if (newKeyword != keyword || newSpellFilter !== spellFilter)
+                copy(keyword = newKeyword, spellFilter = newSpellFilter) else this
+        }
     }
 
     /**
@@ -192,26 +217,39 @@ sealed interface ManaSpellRider {
      *
      * @property spellFilter Which cast spells the rider adds counters to.
      * @property counterType The kind of counter the permanent enters with.
-     * @property count How many additional counters each rider-carrying mana owes.
+     * @property count How many additional counters each rider-carrying mana owes, read as the spell is
+     *   cast with the spell itself as the source (Opal Palace: the times it was cast from the command zone).
      */
     @SerialName("EntersWithCountersWhenSpent")
     @Serializable
     data class EntersWithCountersWhenSpent(
         override val spellFilter: GameObjectFilter,
         val counterType: CounterType = CounterType.PLUS_ONE_PLUS_ONE,
-        val count: Int = 1,
+        val count: DynamicAmount = DynamicAmount.Fixed(1),
     ) : ManaSpellRider {
         init {
-            require(count > 0) { "EntersWithCountersWhenSpent needs a positive count, got $count" }
+            require(count !is DynamicAmount.Fixed || count.amount > 0) { "EntersWithCountersWhenSpent needs a positive count, got $count" }
         }
 
+        val counterText: String
+            get() = when (count) {
+                DynamicAmount.Fixed(1) -> "an additional ${counterType.printed} counter on it"
+                is DynamicAmount.Fixed -> "${count.amount} additional ${counterType.printed} counters on it"
+                else -> "a number of additional ${counterType.printed} counters on it equal to ${count.description}"
+            }
+
         override val outcome: String
-            get() = "that creature enters with " +
-                (if (count == 1) "an additional ${counterType.printed} counter" else "$count additional ${counterType.printed} counters") +
-                " on it"
+            get() = "that creature enters with $counterText"
 
         override val description: String =
             "If that mana is spent on ${article(spellFilter.description)} spell, $outcome"
+
+        override fun applyTextReplacement(replacer: TextReplacer): ManaSpellRider {
+            val newSpellFilter = spellFilter.applyTextReplacement(replacer)
+            val newCount = count.applyTextReplacement(replacer)
+            return if (newSpellFilter !== spellFilter || newCount !== count)
+                copy(spellFilter = newSpellFilter, count = newCount) else this
+        }
     }
 }
 

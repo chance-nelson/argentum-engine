@@ -2,6 +2,7 @@ package com.wingedsheep.ai.engine
 
 import com.wingedsheep.ai.engine.evaluation.BoardPresence
 import com.wingedsheep.ai.engine.knowledge.CounterThresholds
+import com.wingedsheep.ai.engine.knowledge.GraveyardSynergy
 import com.wingedsheep.ai.engine.knowledge.IntentCatalog
 import com.wingedsheep.ai.engine.evaluation.SuspendedCards
 import com.wingedsheep.engine.state.components.battlefield.SuspendedComponent
@@ -9,11 +10,14 @@ import com.wingedsheep.engine.core.ActivateAbility
 import com.wingedsheep.engine.core.CastSpell
 import com.wingedsheep.engine.core.CycleCard
 import com.wingedsheep.engine.core.GameAction
+import com.wingedsheep.engine.core.IgnoreStaticEffect
 import com.wingedsheep.engine.legalactions.AdditionalCostData
 import com.wingedsheep.engine.legalactions.LegalAction
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.sdk.model.EntityId
+import com.wingedsheep.sdk.core.Zone
+import com.wingedsheep.engine.state.components.identity.FaceDownComponent
 import com.wingedsheep.ai.engine.knowledge.EffectWalker
 import com.wingedsheep.sdk.scripting.AdditionalCostPayment
 import com.wingedsheep.sdk.scripting.DistributedCounterRemoval
@@ -52,13 +56,14 @@ internal object SelectionCostPayment {
             is CastSpell -> (gameAction.additionalCostPayment ?: AdditionalCostPayment()) to gameAction.playerId
             is ActivateAbility -> (gameAction.costPayment ?: AdditionalCostPayment()) to gameAction.playerId
             is CycleCard -> (gameAction.costPayment ?: AdditionalCostPayment()) to gameAction.playerId
+            is IgnoreStaticEffect -> AdditionalCostPayment() to gameAction.playerId
             else -> return gameAction
         }
         val order = CandidateOrder(
             state, payerId, intents, discardsByManaValue(state, gameAction, intents),
             tapsForPayoff(state, gameAction, intents),
         )
-        val xValue = (gameAction as? CastSpell)?.xValue ?: 0
+        val xValue = (gameAction as? CastSpell)?.xValue ?: (gameAction as? ActivateAbility)?.xValue ?: 0
         val primary = thresholdTap(state, gameAction, info, existing, order, intents)
             ?: plain(info, existing, order, xValue) ?: return gameAction
         val payment = info.alsoRequired.fold(primary) { acc, extra -> plain(extra, acc, order, xValue, alongside = true) ?: acc }
@@ -66,6 +71,9 @@ internal object SelectionCostPayment {
             is CastSpell -> gameAction.copy(additionalCostPayment = payment)
             is ActivateAbility -> gameAction.copy(costPayment = payment)
             is CycleCard -> gameAction.copy(costPayment = payment)
+            is IgnoreStaticEffect -> gameAction.copy(
+                sacrificeId = payment.sacrificedPermanents.firstOrNull(), exiledCards = payment.exiledCards,
+            )
             else -> gameAction
         }
     }
@@ -128,21 +136,23 @@ internal object SelectionCostPayment {
         xValue: Int,
         alongside: Boolean = false,
     ): AdditionalCostPayment? = selection(info, existing, cheapestFirst, xValue, alongside)
-        ?.let { withFixedCounterRemovals(info, it, cheapestFirst) }
+        ?.let { withCounterRemovals(info, it, cheapestFirst, xValue) }
 
     /**
      * "Remove three counters from among creatures you control" (Lieutenant Commander Data): the
      * fixed total, riding on whichever payload carries it. Counters whose loss is a gain go first:
      * -1/-1 counters, then time counters on suspended cards, which bring their free casts closer
      * (Rift Elemental), the card that gains most by it first. The rest come off the least valuable permanents first, so the counters
-     * that are given up are the cheapest ones. An X total is left to the caller that chose X.
+     * that are given up are the cheapest ones. For a single-object payment, pick a source that
+     * can supply the whole amount before selecting individual kinds.
      */
-    private fun withFixedCounterRemovals(
+    private fun withCounterRemovals(
         info: AdditionalCostData,
         payment: AdditionalCostPayment,
         cheapestFirst: CandidateOrder,
+        xValue: Int,
     ): AdditionalCostPayment {
-        val total = info.distributedCounterRemovalTotal
+        val total = info.distributedCounterRemovalTotal.takeIf { it > 0 || info.costType != "RemoveCounters" } ?: xValue
         if (total <= 0 || payment.distributedCounterRemovals.isNotEmpty()) return payment
         val byId = info.counterRemovalCreatures.associateBy { it.entityId }
         val order = cheapestFirst.permanents(byId.keys.toList())
@@ -159,9 +169,13 @@ internal object SelectionCostPayment {
                 if (type == CounterType.TIME.printed) cheapestFirst.suspendedGain(id) else 0.0
             }
         )
+        val source = if (info.counterRemovalSingleObject) {
+            pool.firstOrNull { byId.getValue(it.first).availableCounters >= total }?.first ?: return payment
+        } else null
         var remaining = total
         val removals = mutableListOf<DistributedCounterRemoval>()
         for ((id, type, available) in pool) {
+            if (source != null && id != source) continue
             if (remaining == 0) break
             val take = minOf(remaining, available)
             removals += DistributedCounterRemoval(id, type, take)
@@ -211,10 +225,14 @@ internal object SelectionCostPayment {
             }
         )
         "BouncePermanent" -> existing.copy(
-            bouncedPermanents = add(existing.bouncedPermanents) { cheapestFirst.permanents(info.validBounceTargets - it).take(info.bounceCount) }
+            bouncedPermanents = add(existing.bouncedPermanents) { cheapestFirst.permanents(info.validBounceTargets - it).take(if (info.countIsX) xValue else info.bounceCount) }
         )
         "ExileFromGraveyard" -> existing.copy(
-            exiledCards = add(existing.exiledCards) { (info.validExileTargets - it).take(info.exileMinCount) }
+            exiledCards = add(existing.exiledCards) {
+                val cards = info.validExileTargets - it
+                if (alongside || info.alsoRequired.isNotEmpty()) cards.take(info.exileMinCount)
+                else cheapestFirst.exileFromGraveyard(cards, info.exileMinCount)
+            }
         )
         // "Tap any number of untapped creatures you control": every candidate when the spell scales
         // with the count (Burn at the Stake's three damage per creature tapped), else only the floor.
@@ -336,6 +354,27 @@ internal object SelectionCostPayment {
         /** What the payer gains from one time counter coming off their suspended card [id]; 0 if it isn't one. */
         fun suspendedGain(id: EntityId): Double =
             payerId?.let { suspendedCards.counterRemovalGain(state, state.projectedState, id, it) } ?: 0.0
+
+        /**
+         * Preserve graveyard abilities when spare cards can pay. Leave mixed-owner offers in their groups.
+         * Cards already in exile ("put a card exiled with this into its owner's graveyard") go smallest
+         * first: the big ones are what a reanimating pile (Shelob, Dread Weaver) is for, and what an
+         * opponent would most like back in their graveyard. A face-down card is not peeked at.
+         */
+        fun exileFromGraveyard(candidates: List<EntityId>, count: Int): List<EntityId> {
+            if (candidates.size > count && candidates.all { state.logicalZone(it)?.zoneType == Zone.EXILE }) {
+                return if (candidates.any { state.getEntity(it)?.has<FaceDownComponent>() == true }) candidates.take(count)
+                else candidates.sortedBy { state.getEntity(it)?.get<CardComponent>()?.manaValue ?: 0 }.take(count)
+            }
+            if (count == 0 || count >= candidates.size || !intents.isEnabled || payerId == null) return candidates.take(count)
+            val (keep, spare) = candidates.partition { id ->
+                val card = state.getEntity(id)?.get<CardComponent>()
+                if (card == null || card.ownerId != payerId) return candidates.take(count)
+                !state.projectedState.hasLostAbilitiesInGraveyard(id) &&
+                    intents.definition(card.name)?.let(GraveyardSynergy::worksFromGraveyard) == true
+            }
+            return if (spare.size >= count) spare.take(count) else spare + keep.take(count - spare.size)
+        }
 
         fun cardsInHand(candidates: List<EntityId>): List<EntityId> {
             if (candidates.size < 2) return candidates

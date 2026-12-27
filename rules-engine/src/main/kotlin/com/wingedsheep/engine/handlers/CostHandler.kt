@@ -1,5 +1,9 @@
 package com.wingedsheep.engine.handlers
 
+import com.wingedsheep.engine.mechanics.HandObjectRestrictions
+import com.wingedsheep.engine.mechanics.cost.PutOnLibraryCost
+import com.wingedsheep.engine.state.components.battlefield.NotedOpponentComponent
+
 import com.wingedsheep.engine.mechanics.stack.SpellCounterer
 import com.wingedsheep.engine.handlers.actions.ability.extractTapXPermanentsCost
 import com.wingedsheep.engine.handlers.actions.ability.excludingSourceFromTapPool
@@ -23,7 +27,6 @@ import com.wingedsheep.engine.handlers.effects.ReplacementEffectUtils
 import com.wingedsheep.engine.handlers.effects.ZoneTransitionService
 import com.wingedsheep.engine.handlers.effects.library.KeywordActionAmountModifier
 import com.wingedsheep.engine.handlers.effects.life.LifePaymentService
-import com.wingedsheep.engine.mechanics.SummoningSicknessRules
 import com.wingedsheep.engine.mechanics.cost.CostPaymentService
 import com.wingedsheep.engine.mechanics.cost.SacrificeCostLegality
 import com.wingedsheep.engine.mechanics.cost.SacrificeCostAssignment
@@ -35,6 +38,7 @@ import com.wingedsheep.engine.state.ZoneKey
 import com.wingedsheep.engine.state.components.battlefield.*
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.ControllerComponent
+import com.wingedsheep.engine.state.components.identity.HandObjectRestrictionKind
 import com.wingedsheep.engine.state.components.identity.LifeTotalComponent
 import com.wingedsheep.engine.state.components.identity.OwnerComponent
 import com.wingedsheep.sdk.core.AbilityFlag
@@ -174,6 +178,8 @@ class CostHandler(
                 val printedCount = cost.count
                 printedCount == null || discardXCandidates(state, controllerId, sourceId, cost).size >= printedCount
             }
+            // X can be 0 (reveal nothing); the hand caps X in the selection pause.
+            is AbilityCost.RevealX -> true
             is AbilityCost.ExileXFromGraveyard -> {
                 // X can be 0, so this is always payable as long as graveyard exists
                 // maxAffordableX is capped by graveyard size in LegalActionsCalculator
@@ -248,12 +254,8 @@ class CostHandler(
                     ?: return false
                 val attachedEntity = state.getEntity(attachedId) ?: return false
                 if (attachedEntity.has<TappedComponent>()) return false
-                // Check summoning sickness on the attached creature. Read creature-ness and
-                // haste from projected state so a Vehicle / animated permanent currently
-                // being a creature is gated correctly.
-                if (state.projectedState.isCreature(attachedId) &&
-                    SummoningSicknessRules.blocksTapOrUntapCost(attachedId, attachedEntity, state.projectedState)
-                ) return false
+                // "Tap enchanted creature" is a written cost on the Aura. The creature
+                // is not activating an ability with the tap symbol.
                 true
             }
             is AbilityCost.Forage ->
@@ -272,6 +274,8 @@ class CostHandler(
                 if (!state.getZone(battlefieldZone).contains(sourceId)) return false
                 val candidates = findCraftMaterialCandidates(state, controllerId, cost.filter, sourceId)
                 if (candidates.size < cost.minCount) return false
+                if (cost.sharedCardType && com.wingedsheep.engine.handlers.costs.CraftSlotMatching
+                        .sharedTypes(state, candidates, cost.minCount).isEmpty()) return false
                 // Heterogeneous per-slot craft (Throne of the Grim Captain): the count is necessary
                 // but not sufficient — the candidates must admit a matching that saturates every
                 // slot (four Vampires can't cover Dinosaur/Merfolk/Pirate/Vampire). CR 702.167.
@@ -392,6 +396,7 @@ class CostHandler(
                         CostAtom.ExileFrom(Zone.GRAVEYARD, cost.filter, xCount),
                         choices.exileChoices,
                         manaPool,
+                        xCount,
                     )
                     // "Exiled with it" (CR 607.2a): tether the paid cards to the source's
                     // linked-exile pile so the permanent's other abilities can name them.
@@ -468,6 +473,13 @@ class CostHandler(
                 if (!state.getZone(ZoneKey(ownerId, Zone.HAND)).contains(sourceId)) {
                     return CostPaymentResult.failure("Source card is not in its owner's hand")
                 }
+                // "… and plays with it revealed until …" (forecast): the reveal is pinned to the card.
+                cost.until?.let { until ->
+                    val (revealed, events) = HandObjectRestrictions.apply(
+                        state, sourceId, HandObjectRestrictionKind.REVEALED, until, controllerId
+                    ) ?: return CostPaymentResult.failure("A card can't be revealed ${until.description}")
+                    return CostPaymentResult.success(revealed, manaPool, events)
+                }
                 val card = sourceContainer.get<CardComponent>()
                 val name = card?.name ?: "Unknown"
                 // The client reads `source` as a card name (it draws that card beside the reveal),
@@ -475,6 +487,17 @@ class CostHandler(
                 CostPaymentResult.success(
                     state, manaPool,
                     listOf(CardsRevealedEvent(ownerId, listOf(sourceId), listOf(name), listOf(card?.imageUri), source = name))
+                )
+            }
+            is AbilityCost.RevealX -> {
+                if (choices.xValue == 0) {
+                    // An empty selection reveals nothing, so there is nothing to announce.
+                    return if (choices.revealChoices.isEmpty()) CostPaymentResult.success(state, manaPool)
+                    else CostPaymentResult.failure("X must equal the number of cards revealed")
+                }
+                payAtom(
+                    state, CostAtom.RevealFromHand(cost.filter, choices.xValue), sourceId, controllerId,
+                    manaPool, choices, abilityContext
                 )
             }
             is AbilityCost.DiscardLastDrawnThisTurn -> {
@@ -875,7 +898,7 @@ class CostHandler(
         is CostAtom.Discard -> {
             val handZone = ZoneKey(controllerId, Zone.HAND)
             SameNameDiscardCost.eligible(
-                state, atom, findMatchingCardsUnified(state, state.getZone(handZone), atom.filter, controllerId)
+                state, atom, findMatchingCardsUnified(state, state.getZone(handZone), atom.filter, controllerId, sourceId)
             ).size >= atom.count
         }
         is CostAtom.ExileFrom -> {
@@ -922,21 +945,21 @@ class CostHandler(
             candidates.size >= atom.count
         }
         is CostAtom.ReturnToHand ->
-            findBounceCandidatesUnified(state, controllerId, atom).size >= atom.count
+            // "Return X …" is announced with a spell; no other cost has an X to read it from.
+            atom.exactly == null && findBounceCandidatesUnified(state, controllerId, atom, sourceId).size >= atom.count
         is CostAtom.RevealFromHand -> {
             val handZone = ZoneKey(controllerId, Zone.HAND)
             SharedColorRevealCost.eligible(
-                state, atom, findMatchingCardsUnified(state, state.getZone(handZone), atom.filter, controllerId)
+                state, atom, findMatchingCardsUnified(state, state.getZone(handZone), atom.filter, controllerId, sourceId)
             ).size >= atom.count
         }
-        // CR 118.3 — too few matching cards in hand and the cost can't be paid at all.
-        is CostAtom.PutFromHandOnTopOfLibrary -> {
-            val handZone = ZoneKey(controllerId, Zone.HAND)
-            findMatchingCardsUnified(state, state.getZone(handZone), atom.filter, controllerId).size >= atom.count
-        }
+        is CostAtom.PutOnLibrary ->
+            PutOnLibraryCost.candidates(state, controllerId, sourceId, atom, predicateEvaluator).size >= atom.count
         // You can only reveal a choice you made. A player who gained control of the permanent
         // never saw it, so the cost is unpayable for them and the ability is never offered
         // (A Killer Among Us's ruling); so is a permanent with nothing secretly noted on it.
+        is CostAtom.RevealChosenOpponent ->
+            state.getEntity(sourceId)?.get<NotedOpponentComponent>()?.canReveal(controllerId) == true
         is CostAtom.RevealNotedCreatureType ->
             state.getEntity(sourceId)
                 ?.get<com.wingedsheep.engine.state.components.battlefield.NotedCreatureTypesComponent>()
@@ -962,10 +985,7 @@ class CostHandler(
             if (atom.self) {
                 val needed = getAtomCount(atom.count)
                 if (needed <= 0) return true
-                val counters = state.getEntity(sourceId)?.get<CountersComponent>() ?: return false
-                val ct = atom.counterType
-                if (ct != null) counters.getCount(ct) >= needed
-                else counters.counters.values.sum() >= needed
+                CounterRemovalPool.countersOn(state, sourceId, atom.counterType) >= needed
             } else {
                 val needed = getAtomCount(atom.count)
                 needed <= 0 ||
@@ -1040,7 +1060,7 @@ class CostHandler(
             val toDiscard: List<EntityId> = if (atom.random) {
                 // Engine chooses the discarded cards at random — no player selection.
                 val eligible = findMatchingCardsUnified(
-                    state, state.getZone(ZoneKey(controllerId, Zone.HAND)), atom.filter, controllerId
+                    state, state.getZone(ZoneKey(controllerId, Zone.HAND)), atom.filter, controllerId, sourceId
                 )
                 if (eligible.size < atom.count) {
                     return CostPaymentResult.failure("Not enough cards to discard at random")
@@ -1070,7 +1090,7 @@ class CostHandler(
             CostPaymentResult.success(result.state, manaPool, result.events)
         }
         is CostAtom.ExileFrom ->
-            exileCardsFromZone(state, controllerId, sourceId, atom, choices.exileChoices, manaPool)
+            exileCardsFromZone(state, controllerId, sourceId, atom, choices.exileChoices, manaPool, choices.xValue)
         // Rides `exileChoices`, the same channel the client already fills for a graveyard exile
         // cost. No card carries both an ExileFrom and a CollectEvidence cost, so the two can't be
         // confused for one another.
@@ -1138,35 +1158,24 @@ class CostHandler(
             CostPaymentResult.success(result.state, manaPool, result.events)
         }
         is CostAtom.TapPermanents -> payTapPermanents(state, atom, sourceId, controllerId, manaPool, choices)
-        is CostAtom.ReturnToHand -> payReturnToHand(state, atom, controllerId, manaPool, choices)
-        is CostAtom.PutFromHandOnTopOfLibrary -> {
-            val eligible = findMatchingCardsUnified(
-                state, state.getZone(ZoneKey(controllerId, Zone.HAND)), atom.filter, controllerId
-            )
-            // A pre-chosen selection must be exactly `count` distinct eligible hand cards; with no
-            // selection the payment is forced only when the hand holds exactly `count` candidates
-            // (ActivateAbilityHandler pauses for the choice otherwise).
-            val chosen = when {
-                choices.putOnLibraryChoices.isNotEmpty() -> choices.putOnLibraryChoices
-                eligible.size == atom.count -> eligible
-                else -> return CostPaymentResult.failure("Must choose ${atom.count} card(s) to put on top of your library")
+        is CostAtom.ReturnToHand -> payReturnToHand(state, atom, sourceId, controllerId, manaPool, choices)
+        is CostAtom.PutOnLibrary -> {
+            val eligible = PutOnLibraryCost.candidates(state, controllerId, sourceId, atom, predicateEvaluator)
+            // Even when every card must move, two or more still need a chosen order.
+            val chosen = choices.putOnLibraryChoices.ifEmpty {
+                if (atom.count == 1 && eligible.size == 1) eligible else emptyList()
             }
-            if (chosen.size != atom.count || chosen.toSet().size != chosen.size || chosen.any { it !in eligible }) {
-                return CostPaymentResult.failure("Invalid choice of cards to put on top of your library")
+            if (chosen.size != atom.count || chosen.any { it !in eligible }) {
+                return CostPaymentResult.failure("Invalid choice of cards to put into your library")
             }
-            // Each card goes on top in turn, so the last chosen ends up on top.
-            val result = zones.moveToZoneBatch(
-                state, chosen, Zone.LIBRARY,
-                com.wingedsheep.engine.handlers.effects.ZoneEntryOptions(
-                    libraryPlacement = com.wingedsheep.engine.handlers.effects.LibraryPlacement.Top
-                )
-            )
+            val result = PutOnLibraryCost.pay(state, zones, controllerId, atom, chosen)
+            if (!result.success) return CostPaymentResult.failure("Choose distinct cards to put into your library")
             CostPaymentResult.success(result.state, manaPool, result.events)
         }
         is CostAtom.RevealFromHand -> {
             val eligible = SharedColorRevealCost.eligible(
                 state, atom,
-                findMatchingCardsUnified(state, state.getZone(ZoneKey(controllerId, Zone.HAND)), atom.filter, controllerId)
+                findMatchingCardsUnified(state, state.getZone(ZoneKey(controllerId, Zone.HAND)), atom.filter, controllerId, sourceId)
             )
             // A pre-chosen selection must be exactly `count` distinct eligible hand cards; with no
             // selection the payment is forced only when exactly `count` candidates qualify
@@ -1210,6 +1219,18 @@ class CostHandler(
             val (unattached, events) = com.wingedsheep.engine.handlers.effects.ZoneMovementUtils
                 .unattachEmittingEvent(state, holderId)
             CostPaymentResult.success(unattached, manaPool, events)
+        }
+        is CostAtom.RevealChosenOpponent -> {
+            val note = state.getEntity(sourceId)?.get<NotedOpponentComponent>()
+                ?.takeIf { it.canReveal(controllerId) }
+                ?: return CostPaymentResult.failure("No secret opponent chosen by this player")
+            val name = state.getEntity(note.opponentId)
+                ?.get<com.wingedsheep.engine.state.components.identity.PlayerComponent>()?.name ?: "opponent"
+            CostPaymentResult.success(
+                state.updateEntity(sourceId) { it.with(note.copy(revealed = true)) },
+                manaPool,
+                events = listOf(com.wingedsheep.engine.core.PlayerActionTakenEvent(controllerId, "Revealed $name")),
+            )
         }
         is CostAtom.RevealNotedCreatureType -> {
             // Publishing the note is the whole payment: the types stay where they are and simply
@@ -1308,7 +1329,7 @@ class CostHandler(
                 // the player reads ("Removed 2 storage counter(s) from Bottomless Vault").
                 val sourceName = state.getEntity(sourceId)?.get<CardComponent>()?.name ?: "Permanent"
                 if (counterType != null) {
-                    val current = counters.getCount(counterType)
+                    val current = CounterRemovalPool.countersOn(state, sourceId, counterType)
                     if (current < requiredCount) {
                         return CostPaymentResult.failure("Source has only $current ${counterType.printed} counters, need $requiredCount")
                     }
@@ -1317,17 +1338,20 @@ class CostHandler(
                     }
                     events.add(CountersRemovedEvent(sourceId, counterType, requiredCount, sourceName, removedBy = controllerId))
                 } else {
-                    // Self with any-type: use distributedCounterRemovals
-                    val removals = choices.distributedCounterRemovals
-                    for (removal in removals) {
-                        if (removal.count <= 0) continue
-                        val resolvedType = CounterType.of(removal.counterType)
-                        val source = state.getEntity(sourceId)?.get<CountersComponent>() ?: continue
-                        newState = newState.updateEntity(sourceId) { c ->
-                            c.with(source.withRemoved(resolvedType, removal.count))
-                        }
-                        events.add(CountersRemovedEvent(sourceId, resolvedType, removal.count, sourceName, removedBy = controllerId))
+                    // Any kind: the payer says which, unless there is only one kind to give up.
+                    val onlyKind = CounterRemovalPool.removable(state, sourceId).keys.singleOrNull()
+                    val removals = choices.distributedCounterRemovals.ifEmpty {
+                        listOfNotNull(onlyKind?.let { DistributedCounterRemoval(sourceId, it.printed, requiredCount) })
                     }
+                    if (removals.sumOf { it.count } != requiredCount) {
+                        return CostPaymentResult.failure("Choose $requiredCount counter(s) to remove from $sourceName")
+                    }
+                    val execution = CostPaymentService.applyDistributedCounterRemovals(
+                        newState, controllerId, atom, removals, sourceId, predicateEvaluator = predicateEvaluator
+                    )
+                    if (!execution.success) return CostPaymentResult.failure("$sourceName doesn't have those counters to remove")
+                    newState = execution.state
+                    events.addAll(execution.events)
                 }
             } else {
                 val removals = choices.distributedCounterRemovals
@@ -1608,8 +1632,8 @@ class CostHandler(
     ): CostPaymentResult {
         val toTap = choices.tapChoices
         val verb = if (atom.untaps) "untap" else "tap"
-        if (toTap.size < atom.count) {
-            return CostPaymentResult.failure("Not enough permanents chosen to $verb (need ${atom.count}, got ${toTap.size})")
+        if (toTap.size != atom.count) {
+            return CostPaymentResult.failure("Wrong number of permanents chosen to $verb (need ${atom.count}, got ${toTap.size})")
         }
         if (toTap.toSet().size != toTap.size) {
             return CostPaymentResult.failure("Cannot $verb the same permanent twice for one cost")
@@ -1631,8 +1655,8 @@ class CostHandler(
             if (permanentId !in state.getBattlefield()) {
                 return CostPaymentResult.failure("Permanent to tap is not on the battlefield")
             }
-            if (projected.getController(permanentId) != controllerId) {
-                return CostPaymentResult.failure("Can only tap permanents you control")
+            if (!atom.opponentControlled && projected.getController(permanentId) != controllerId) {
+                return CostPaymentResult.failure("Can only $verb permanents you control")
             }
             if (atom.untaps) {
                 if (!entity.has<TappedComponent>()) {
@@ -1680,6 +1704,7 @@ class CostHandler(
     private fun payReturnToHand(
         state: GameState,
         atom: CostAtom.ReturnToHand,
+        sourceId: EntityId,
         controllerId: EntityId,
         manaPool: ManaPool,
         choices: CostPaymentChoices,
@@ -1699,7 +1724,7 @@ class CostHandler(
             // Validate against the same candidate set affordability and the prompt used, so an
             // opponent's permanent is rejected for an ordinary "you control" bounce and accepted
             // for a control-agnostic one (Drake Familiar).
-            if (toBounce !in findBounceCandidatesUnified(newState, controllerId, atom)) {
+            if (toBounce !in findBounceCandidatesUnified(newState, controllerId, atom, sourceId)) {
                 return CostPaymentResult.failure("Bounce target does not match the required filter")
             }
 
@@ -1777,12 +1802,13 @@ class CostHandler(
         sourceId: EntityId,
         atom: CostAtom.ExileFrom,
         exileChoices: List<EntityId>,
-        manaPool: ManaPool
+        manaPool: ManaPool,
+        xValue: Int,
     ): CostPaymentResult {
         val fromZone = atom.zone
         val count = atom.count
 
-        val byOwner = exileCandidatesByOwner(state, atom, controllerId, sourceId)
+        val byOwner = exileCandidatesByOwner(state, atom, controllerId, sourceId, xValue)
 
         val toExile = if (exileChoices.isNotEmpty()) {
             exileChoices.take(count)
@@ -1942,6 +1968,10 @@ class CostHandler(
         if (chosen.contains(sourceId)) {
             return CostPaymentResult.failure("Craft material cannot include the source permanent")
         }
+        if (cost.sharedCardType && com.wingedsheep.engine.handlers.costs.CraftSlotMatching
+                .sharedTypes(state, chosen, chosen.size).isEmpty()) {
+            return CostPaymentResult.failure("Craft materials must share a card type")
+        }
         // Heterogeneous per-slot craft (Throne of the Grim Captain): the chosen set must admit a
         // matching that fills every slot with a distinct material (CR 702.167). min == max ==
         // slots.size is already enforced above, so a full matching here uses each chosen material
@@ -1963,14 +1993,12 @@ class CostHandler(
         //    (LTB triggers, attachment cleanup, last-known info — all handled there). Flag the move
         //    as a craft-material exile so a SELF "exiled from the battlefield while you're activating
         //    a craft ability" trigger (Market Gnome) fires on materials that left the battlefield.
-        for (materialId in chosen) {
-            val transition = zones.moveToZone(
-                newState, materialId, Zone.EXILE,
-                options = com.wingedsheep.engine.handlers.effects.ZoneEntryOptions(craftMaterial = true)
-            )
-            newState = transition.state
-            events.addAll(transition.events)
-        }
+        val transition = zones.moveToZoneBatch(
+            newState, chosen, Zone.EXILE,
+            options = com.wingedsheep.engine.handlers.effects.ZoneEntryOptions(craftMaterial = true)
+        )
+        newState = transition.state
+        events.addAll(transition.events)
 
         // 2. Exile the source itself. The Craft resolution effect will lift it back to the
         //    battlefield as its back face; the materials remain in exile so the back face's
@@ -2097,7 +2125,8 @@ class CostHandler(
         if (!atom.untaps) return findUntappedMatchingPermanentsUnified(state, controllerId, atom.filter, sourceId)
         val context = PredicateContext(controllerId = controllerId, sourceId = sourceId)
         val projected = state.projectedState
-        return state.controlledBattlefield(controllerId).filter { entityId ->
+        val pool = if (atom.opponentControlled) state.getBattlefield() else state.controlledBattlefield(controllerId)
+        return pool.filter { entityId ->
             state.getEntity(entityId)?.has<TappedComponent>() == true &&
                 canBecomeUntappedForCost(state, entityId) &&
                 predicateEvaluator.matches(state, projected, entityId, atom.filter, context)
@@ -2146,19 +2175,27 @@ class CostHandler(
         atom: CostAtom.ExileFrom,
         controllerId: EntityId,
         sourceId: EntityId?,
+        // Leave X open while enumerating actions, then bind it in the picker and at payment.
+        xValue: Int? = null,
     ): Map<EntityId, List<EntityId>> {
         val owners = if (atom.anyPlayersZone) state.turnOrder else listOf(controllerId)
         val excluded = sourceId.takeIf { atom.excludeSelf }
         // "Exile a spell you control": the one stack, narrowed to the payer's spells.
         if (atom.zone == Zone.STACK) {
             return mapOf(
-                controllerId to findMatchingCardsUnified(state, state.spellsControlledBy(controllerId), atom.filter, controllerId, sourceId)
+                controllerId to findMatchingCardsUnified(state, state.spellsControlledBy(controllerId), atom.filter, controllerId, sourceId, xValue)
                     .filter { it != excluded }
             )
         }
         return owners.associateWith { owner ->
-            findMatchingCardsUnified(state, state.getZone(ZoneKey(owner, atom.zone)), atom.filter, controllerId, sourceId)
+            // Battlefield zone keys need not follow a change of control.
+            val pool = if (atom.zone == Zone.BATTLEFIELD) state.projectedState.getBattlefieldControlledBy(owner)
+                else state.getZone(ZoneKey(owner, atom.zone))
+            val matching = findMatchingCardsUnified(state, pool, atom.filter, controllerId, sourceId, xValue)
                 .filter { it != excluded }
+            // Graveyards store the most recent object last. Apply the same rule to
+            // automatic payment and validation of client-supplied exile choices.
+            if (atom.topOnly) matching.takeLast(atom.count) else matching
         }
     }
 
@@ -2185,9 +2222,10 @@ class CostHandler(
         controllerId: EntityId,
         /** Source permanent of the cost, so source-relative filters resolve. See
          *  [findMatchingPermanentsUnified]. */
-        sourceId: EntityId? = null
+        sourceId: EntityId? = null,
+        xValue: Int? = null,
     ): List<EntityId> {
-        val context = PredicateContext(controllerId = controllerId, sourceId = sourceId)
+        val context = PredicateContext(controllerId = controllerId, sourceId = sourceId, xValue = xValue)
         val projected = state.projectedState
         return cardIds.filter { cardId ->
             predicateEvaluator.matches(state, projected, cardId, filter, context)
@@ -2233,7 +2271,7 @@ data class CostPaymentChoices(
     val targets: List<ChosenTarget> = emptyList(),
     val sacrificeChoices: List<EntityId> = emptyList(),
     val discardChoices: List<EntityId> = emptyList(),
-    /** Hand cards chosen for a [CostAtom.PutFromHandOnTopOfLibrary] cost, in placement order. */
+    /** Cards chosen for a [CostAtom.PutOnLibrary] cost, in placement order. */
     val putOnLibraryChoices: List<EntityId> = emptyList(),
     /** Hand cards chosen for a [CostAtom.RevealFromHand] cost. Mirrors `AdditionalCostPayment.revealedCards`. */
     val revealChoices: List<EntityId> = emptyList(),

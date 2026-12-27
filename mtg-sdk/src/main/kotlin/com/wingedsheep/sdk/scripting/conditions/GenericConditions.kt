@@ -34,8 +34,10 @@ import kotlinx.serialization.Serializable
 data class PlayerIs(
     val subject: Player = Player.TriggeringPlayer,
     val player: Player,
+    val opponentOf: Boolean = false,
 ) : Condition {
-    override val description: String = "if ${subject.description} is ${player.description}"
+    override val description: String = if (opponentOf) "if ${subject.description} is an opponent of ${player.description}"
+        else "if ${subject.description} is ${player.description}"
 }
 
 /**
@@ -173,6 +175,24 @@ enum class ComparisonOperator {
             GT -> "greater than"
             GTE -> "at least"
         }
+
+    /** Whether "[left] (this) [right]" is true. */
+    fun holds(left: Int, right: Int): Boolean = when (this) {
+        LT -> left < right
+        LTE -> left <= right
+        EQ -> left == right
+        NEQ -> left != right
+        GT -> left > right
+        GTE -> left >= right
+    }
+
+    /** The comparison as a card prints it after a characteristic: "power 2", "power 2 or less". */
+    internal fun phraseFor(value: Int): String = when (this) {
+        EQ -> "$value"
+        LTE -> "$value or less"
+        GTE -> "$value or greater"
+        else -> "$phrase $value"
+    }
 }
 
 /**

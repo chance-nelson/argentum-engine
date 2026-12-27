@@ -15,8 +15,6 @@ import com.wingedsheep.engine.handlers.effects.composite.PreTargetedEffectContex
 import com.wingedsheep.engine.handlers.effects.composite.processPreTargetedEffectQueue
 import com.wingedsheep.engine.handlers.effects.permanent.types.restoreDfcFrontFace
 import com.wingedsheep.engine.handlers.effects.permanent.types.returnDfcFace
-import com.wingedsheep.engine.mechanics.FlashbackGrants
-import com.wingedsheep.engine.mechanics.HarmonizeGrants
 import com.wingedsheep.engine.mechanics.SpliceCasts
 import com.wingedsheep.engine.mechanics.targeting.TargetValidator
 import com.wingedsheep.engine.registry.CardRegistry
@@ -62,6 +60,7 @@ internal class NonPermanentSpellResolver(
         spellComponent: SpellOnStackComponent,
         boundRequirements: List<TargetRequirement>,
         splicedAlignedTargets: List<ChosenTarget?>,
+        text: TextReplacementComponent?,
     ): List<PreTargetedEffectEntry> {
         // Each spliced card's requirements as the cast bound them — the tail of the recorded list,
         // in splice order — so a partly filled "up to N" spliced group names the targets it holds.
@@ -83,7 +82,8 @@ internal class NonPermanentSpellResolver(
             val effect = splicedDef.script.spellEffect ?: return@mapIndexedNotNull null
             val aligned = alignedSlices[index]
             PreTargetedEffectEntry(
-                effect = effect,
+                // The spliced text is the spell's own, so a change to that spell's text changes it (CR 702.47c).
+                effect = text?.let(effect::applyTextReplacement) ?: effect,
                 targets = aligned.filterNotNull(),
                 targetRequirements = bound[index],
                 alignedTargets = aligned
@@ -132,7 +132,8 @@ internal class NonPermanentSpellResolver(
         val allTargetRequirements = recordedTargets?.targetRequirements ?: emptyList()
         val splicedSlotCount = SpliceCasts
             .splicedTargetSlotCounts(spellComponent.splicedCardNames, cardRegistry, allTargetRequirements).sum()
-        val spliceEntries = buildSpliceEntries(spellComponent, allTargetRequirements, alignedTargets.takeLast(splicedSlotCount))
+        val spliceEntries = buildSpliceEntries(spellComponent, allTargetRequirements, alignedTargets.takeLast(splicedSlotCount),
+            TextChanges.forSpell(state, spellId))
 
         val fusedDefinition = resolvedCardDef?.takeIf { spellComponent.castFused }
         if (spellEffect != null || fusedDefinition != null) {
@@ -377,7 +378,7 @@ internal class NonPermanentSpellResolver(
         }
 
         val cipherCreatureId = newState.getEntity(spellId)?.get<CipherEncodeChoiceComponent>()?.creatureId
-        val destination = decideDestination(state, newState, spellId, spellComponent, cardDef, resolvedScript)
+        val destination = decideDestination(newState, spellId, spellComponent, cardDef, resolvedScript)
         val intendedDestination = destination.intendedZone
 
         // Apply RedirectZoneChange replacement effects (e.g., Festival of Embers
@@ -461,10 +462,9 @@ internal class NonPermanentSpellResolver(
 
     /**
      * Pick the resolved spell's destination (CR 608.2n) from the replacements that apply to it.
-     * [state] is the state the spell began finishing in; [newState] has it off the stack.
+     * [newState] has the spell off the stack.
      */
     private fun decideDestination(
-        state: GameState,
         newState: GameState,
         spellId: EntityId,
         spellComponent: SpellOnStackComponent,
@@ -477,16 +477,8 @@ internal class NonPermanentSpellResolver(
         // "exile it instead" agrees with it.
         val cipherExile = newState.getEntity(spellId)?.has<CipherEncodeChoiceComponent>() == true
         val selfExile = resolvedScript?.selfExileOnResolve == true
-        // A graveyard cast paid with flashback or beam me up (the recorded cost — see
-        // StackExitRider), or one with flashback (printed or granted — Archmage's Newt) or Harmonize
-        // (printed or granted — Songcrafter Mage), exiles on resolution instead of returning to the
-        // graveyard.
-        val flashbackExile = StackExitRider.paidGraveyardExileCost(spellComponent) ||
-            spellComponent.castFromZone == Zone.GRAVEYARD &&
-            (FlashbackGrants.effectiveFlashback(
-                state, spellId, cardDef, spellComponent.casterId, cardRegistry, predicateEvaluator
-            ) != null ||
-                HarmonizeGrants.effectiveHarmonize(state, spellId, cardDef) != null)
+        // A spell cast under another permission may have flashback without paying it.
+        val flashbackExile = StackExitRider.paidGraveyardExileCost(spellComponent)
         // "Exile <name> with N time counters on it." is the spell's own last instruction, like
         // cipher's: a resolving spell that suspends itself is never put into a graveyard, so a
         // graveyard-worded rider (Quistis Trepe, Kylox's Voltstrider) has nothing to replace.
@@ -662,7 +654,7 @@ internal class NonPermanentSpellResolver(
         // not shuffle) is left alone.
         if ((omenFaceShuffle || selfShuffleIntoLibrary) && destinationZone == Zone.LIBRARY) {
             newState = SpellZoneMoves.shuffleOwnerLibrary(newState, ownerId)
-            events.add(LibraryShuffledEvent(ownerId))
+            events.add(LibraryShuffledEvent(ownerId, causeControllerId = spellComponent.casterId))
         }
         return newState
     }
@@ -686,12 +678,24 @@ internal class NonPermanentSpellResolver(
         // Add counters granted by AfterResolveDestinationComponent (e.g., Goliath Daydreamer's dream counter).
         if (destinationZone == Zone.EXILE && exileAfterResolveComp != null && exileAfterResolveComp.withCounters.isNotEmpty()) {
             newState = applyExileCounters(newState, spellId, exileAfterResolveComp.withCounters, events)
+            if (destination.exiledRiderFollows && exileAfterResolveComp.grantSuspend) {
+                newState = newState.markSuspended(spellId)
+            }
         }
 
         // "Exile that spell instead of putting it into your graveyard as it resolves. If you do, …"
         // (MarkSpellExileOnResolveEffect): the follow-up applies only once the card is in exile.
         if (destinationZone == Zone.EXILE && destination.exiledRiderFollows) {
             when (exileAfterResolveComp?.exiledRider) {
+                com.wingedsheep.sdk.scripting.effects.ExiledSpellRider.LINK_TO_SOURCE -> {
+                    val source = exileAfterResolveComp.linkedExileSource
+                    if (source != null && source.entityId in newState.getBattlefield() &&
+                        newState.objectRef(source.entityId) == source
+                    ) {
+                        newState = com.wingedsheep.engine.handlers.effects.ZoneMovementUtils
+                            .linkExiledToSource(newState, spellId, source.entityId)
+                    }
+                }
                 // Lilah, Undefeated Slickshot: "If you do, it becomes plotted."
                 com.wingedsheep.sdk.scripting.effects.ExiledSpellRider.BECOMES_PLOTTED ->
                     newState = SpellZoneMoves.applyPlottedToExiledCard(
@@ -737,7 +741,7 @@ internal class NonPermanentSpellResolver(
             !destination.omenFaceShuffle && !destination.selfShuffleIntoLibrary
         ) {
             newState = SpellZoneMoves.shuffleOwnerLibrary(newState, ownerId)
-            events.add(LibraryShuffledEvent(ownerId))
+            events.add(LibraryShuffledEvent(ownerId, causeControllerId = redirect.effectControllerId))
         }
 
         redirect.additionalEffect?.let { extra ->
@@ -1045,8 +1049,17 @@ internal fun resolvingSpellEffect(
     cardComponent: CardComponent?,
     resolvedCardDef: com.wingedsheep.sdk.model.CardDefinition?
 ): Effect? {
-    // Execute the spell effect if present, applying text replacement if the spell
-    // was modified by a text-changing effect (e.g., Artificial Evolution)
+    val effect = printedSpellEffect(spellComponent, cardComponent, resolvedCardDef) ?: return null
+    val replacement = TextChanges.forSpell(state, spellId) ?: return effect
+    return effect.applyTextReplacement(replacement)
+}
+
+/** [resolvingSpellEffect] in its printed words, before any text-changing effect. */
+internal fun printedSpellEffect(
+    spellComponent: SpellOnStackComponent,
+    cardComponent: CardComponent?,
+    resolvedCardDef: com.wingedsheep.sdk.model.CardDefinition?
+): Effect? {
     // Use kickerSpellEffect when the spell was kicked and an alternate effect is defined.
     // Adventure / split face cast (CR 715 / 709) — when the spell was cast as a face, read
     // the face's spell effect from `cardDef.cardFaces[faceIndex].script.spellEffect`.
@@ -1067,7 +1080,5 @@ internal fun resolvingSpellEffect(
             resolvedCardDef?.script?.overloadSpellEffect ?: cardComponent.spellEffect
         else -> cardComponent?.spellEffect
     }
-    val effect = withAwakenAbility(spellComponent, resolvedCardDef, baseSpellEffect) ?: return null
-    val replacement = TextChanges.forSpell(state, spellId) ?: return effect
-    return effect.applyTextReplacement(replacement)
+    return withAwakenAbility(spellComponent, resolvedCardDef, baseSpellEffect)
 }

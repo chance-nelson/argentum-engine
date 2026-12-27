@@ -295,9 +295,7 @@ class ConnectionHandler(
                         when {
                             // Player needs to choose cards to put on bottom
                             gameSession.isAwaitingBottomCards(identity.playerId) -> {
-                                val hand = gameSession.getHand(identity.playerId)
-                                val cardsToBottom = gameSession.getCardsToBottom(identity.playerId)
-                                sender.send(session, ServerMessage.ChooseBottomCards(hand, cardsToBottom))
+                                gameSession.getChooseBottomCardsMessage(identity.playerId)?.let { sender.send(session, it) }
                             }
                             // Player hasn't made mulligan decision yet
                             gameSession.isMulliganPhase && !gameSession.hasMulliganComplete(identity.playerId) -> {
@@ -737,6 +735,7 @@ class ConnectionHandler(
                 keywords = card.keywords.map { it.name }.sorted(),
                 canBeCommander = com.wingedsheep.sdk.model.CommanderEligibility.isLegalCommander(card),
                 partnerAbilities = com.wingedsheep.sdk.model.CommanderEligibility.partnerKinds(card).map { it.description },
+                commanderIdentityException = com.wingedsheep.sdk.model.CommanderEligibility.identityException(card),
             )
         }
     }

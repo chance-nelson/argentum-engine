@@ -23,7 +23,7 @@ import io.kotest.matchers.shouldNotBe
  * The floor is a claim about the *assembled total*, so the tests price casts, not effects:
  *
  * 1. A {1} spell under the floor cannot be cast for 2 and can be cast for 3 — the shortfall
- *    rides as generic ([CostModification.Minimum]).
+ *    rides as generic ([CostModification.MinimumMana]).
  * 2. The printed example: a {1}{B} spell becomes {2}{B}, so 1 generic + 1 black is not enough
  *    but 3 mana in any mix is.
  * 3. A spell that already reaches three is untouched — the floor is a minimum, never a set.

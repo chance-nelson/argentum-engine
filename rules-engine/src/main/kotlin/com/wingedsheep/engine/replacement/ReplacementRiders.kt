@@ -6,10 +6,12 @@ import com.wingedsheep.engine.core.GameEvent
 import com.wingedsheep.engine.core.Outcome
 import com.wingedsheep.engine.event.TriggerContext
 import com.wingedsheep.engine.handlers.EffectContext
+import com.wingedsheep.engine.handlers.ObjectReferenceEnvironment
 import com.wingedsheep.engine.handlers.PipelineState
 import com.wingedsheep.engine.handlers.effects.EnteringAttackChoice
 import com.wingedsheep.engine.handlers.effects.TurnedFaceUpChoice
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.state.ObjectRef
 import com.wingedsheep.engine.state.components.stack.ChosenTarget
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.ExileCounteredSpellInstead
@@ -60,6 +62,10 @@ import kotlinx.serialization.Serializable
  *   the replacement was created: one that has since become a new object names nothing (CR 400.7)
  * @property turnedFaceUpChoice the rest is the choice [subjectId] makes as it's turned face up
  *   ([com.wingedsheep.engine.handlers.effects.TurnedFaceUpChoice]); asked of [controllerId]
+ * @property asEnters the rest is [hostId]'s own "as this enters" effect
+ *   ([com.wingedsheep.sdk.scripting.OnEnterRun]), part of its entry: it runs rooted at the entered
+ *   permanent, and nothing that entered in the same event is there for it yet
+ *   ([com.wingedsheep.engine.handlers.effects.PermanentEntryReplacements.onEnterRunContext])
  */
 @Serializable
 data class PendingReplacementRider(
@@ -72,6 +78,8 @@ data class PendingReplacementRider(
     val wouldBeAmount: Int? = null,
     val damageSourceId: EntityId? = null,
     val damageSourceControllerId: EntityId? = null,
+    /** The damage source as it last existed, when it had already left as the damage was dealt. */
+    val damageSourceSnapshot: com.wingedsheep.engine.state.components.stack.EntitySnapshot? = null,
     val countersRemoved: Int = 0,
     val replacesLifeReduction: Boolean = false,
     val replacesGameLoss: Boolean = false,
@@ -85,6 +93,11 @@ data class PendingReplacementRider(
     val turnedFaceUpChoice: com.wingedsheep.sdk.scripting.ReplacementEffect? = null,
     /** A turned-face-up copy choice's [com.wingedsheep.engine.core.TurnFaceUpEvent], held until it's answered ([TurnedFaceUpChoice.park]). */
     val heldTurnUp: com.wingedsheep.engine.core.TurnFaceUpEvent? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val asEnters: Boolean = false,
+    /** The attachment making a choice as it moves. Keep its identity across decision pauses. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val asAttachedSource: ObjectRef? = null,
 ) {
     init {
         require(listOf(effect != null, chooseEnteringAttackTarget, turnedFaceUpChoice != null).count { it } == 1) {
@@ -140,16 +153,26 @@ object ReplacementRiders {
                 current = current.popContinuation().second.copy(
                     pendingReplacementRiders = current.pendingReplacementRiders + remaining)
             }
-            if (result.outcome !is Outcome.Done) return result.copy(state = current, events = events)
+            // A failed "as this enters" clause doesn't undo the entry: the permanent is on the
+            // battlefield, and the instruction that put it there did as much as it could (CR 609.3).
+            if (result.outcome !is Outcome.Done && !rider.asEnters) return result.copy(state = current, events = events)
         }
         return EffectResult.success(current, events)
     }
 
     private fun contextFor(state: GameState, rider: PendingReplacementRider): EffectContext {
+        if (rider.asEnters) return com.wingedsheep.engine.handlers.effects.PermanentEntryReplacements
+            .onEnterRunContext(state, rider.hostId, rider.controllerId)
         val subjectIsPlayer = rider.subjectId in state.turnOrder
         val aligned = liveTargets(state, rider)
         return EffectContext(
             sourceId = rider.hostId,
+            objectReferences = ObjectReferenceEnvironment(
+                captured = rider.asAttachedSource != null,
+                origin = rider.asAttachedSource,
+                source = rider.asAttachedSource,
+                triggering = rider.asAttachedSource?.let { state.objectRef(rider.subjectId) }
+            ),
             controllerId = rider.controllerId,
             sourceReferenceLost = rider.sourceDeclined,
             triggeringEntityId = rider.subjectId.takeUnless { subjectIsPlayer },
@@ -160,6 +183,7 @@ object ReplacementRiders {
                 wouldBeDamageAmount = rider.wouldBeAmount,
                 damageSourceId = rider.damageSourceId,
                 damageSourceControllerId = rider.damageSourceControllerId,
+                damageSourceSnapshot = rider.damageSourceSnapshot,
                 counterCount = rider.countersRemoved.takeIf { it > 0 }
             ),
             pipeline = PipelineState(

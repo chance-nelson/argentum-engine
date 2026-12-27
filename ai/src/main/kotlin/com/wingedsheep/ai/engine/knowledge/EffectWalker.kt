@@ -3,9 +3,11 @@ package com.wingedsheep.ai.engine.knowledge
 import com.wingedsheep.engine.handlers.effects.composite.asConditional
 import com.wingedsheep.engine.handlers.effects.composite.asMayDecide
 import com.wingedsheep.sdk.core.Step
+import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.CardScript
 import com.wingedsheep.sdk.scripting.CantBlock
+import com.wingedsheep.sdk.scripting.Duration
 import com.wingedsheep.sdk.scripting.EventPattern
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.OnEnterRun
@@ -13,11 +15,17 @@ import com.wingedsheep.sdk.scripting.SagaChapterAbility
 import com.wingedsheep.sdk.scripting.TriggerBinding
 import com.wingedsheep.sdk.scripting.TriggeredAbility
 import com.wingedsheep.sdk.scripting.conditions.EntityMatches
+import com.wingedsheep.sdk.scripting.effects.AddSubtypeEffect
+import com.wingedsheep.sdk.scripting.effects.BecomeCreatureEffect
+import com.wingedsheep.sdk.scripting.effects.BeholdEffect
+import com.wingedsheep.sdk.scripting.effects.MayRevealCardFromHandEffect
+import com.wingedsheep.sdk.scripting.effects.ModifyStatsEffect
 import com.wingedsheep.sdk.scripting.effects.MoveType
 import com.wingedsheep.sdk.scripting.effects.CardDestination
 import com.wingedsheep.sdk.scripting.effects.CantAttackEffect
 import com.wingedsheep.sdk.scripting.effects.CantBlockEffect
 import com.wingedsheep.sdk.scripting.effects.CardSource
+import com.wingedsheep.sdk.scripting.effects.Chooser
 import com.wingedsheep.sdk.scripting.effects.ChooseActionEffect
 import com.wingedsheep.sdk.scripting.effects.ChooseColorThenEffect
 import com.wingedsheep.sdk.scripting.effects.ChooseNumberThenEffect
@@ -27,32 +35,39 @@ import com.wingedsheep.sdk.scripting.effects.ConniveEffect
 import com.wingedsheep.sdk.scripting.effects.CreateDelayedTriggerEffect
 import com.wingedsheep.sdk.scripting.effects.CreateTokenBatchEffect
 import com.wingedsheep.sdk.scripting.effects.Effect
+import com.wingedsheep.sdk.scripting.effects.ExchangeControlEffect
 import com.wingedsheep.sdk.scripting.effects.FilterCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.FlipCoinEffect
 import com.wingedsheep.sdk.scripting.effects.ForEachEffect
+import com.wingedsheep.sdk.scripting.effects.Gate
 import com.wingedsheep.sdk.scripting.effects.GatedEffect
 import com.wingedsheep.sdk.scripting.effects.GatherCardsEffect
 import com.wingedsheep.sdk.scripting.effects.GrantAttackBlockTaxPerCreatureTypeEffect
 import com.wingedsheep.sdk.scripting.effects.GrantStaticAbilityEffect
 import com.wingedsheep.sdk.scripting.effects.IterationSpace
 import com.wingedsheep.sdk.scripting.effects.LearnEffect
+import com.wingedsheep.sdk.scripting.effects.LoseLifeEffect
 import com.wingedsheep.sdk.scripting.effects.MoveCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.MoveToZoneEffect
 import com.wingedsheep.sdk.scripting.effects.PayOrSufferEffect
 import com.wingedsheep.sdk.scripting.effects.RepeatDynamicTimesEffect
 import com.wingedsheep.sdk.scripting.effects.RepeatWhileEffect
+import com.wingedsheep.sdk.scripting.effects.RevealCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.SacrificeTargetEffect
 import com.wingedsheep.sdk.scripting.effects.SecretChoice
 import com.wingedsheep.sdk.scripting.effects.SecretChoiceEffect
 import com.wingedsheep.sdk.scripting.effects.SelectFromCollectionEffect
+import com.wingedsheep.sdk.scripting.effects.SelectionMode
+import com.wingedsheep.sdk.scripting.effects.TapUntapCollectionEffect
+import com.wingedsheep.sdk.scripting.effects.TapUntapEffect
 import com.wingedsheep.sdk.scripting.events.DamageType
 import com.wingedsheep.sdk.scripting.events.Recipient
 import com.wingedsheep.sdk.scripting.filters.unified.Scope
-import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
 import com.wingedsheep.sdk.scripting.predicates.StatePredicate
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
+import com.wingedsheep.sdk.scripting.values.DynamicAmount
 
 /**
  * The one traversal of a card's effect tree that both card scorers share.
@@ -89,6 +104,64 @@ import com.wingedsheep.sdk.scripting.targets.TargetRequirement
  * a per-composite cap, the analyzer unions. One recursion, two interpretations.
  */
 object EffectWalker {
+
+    /** A land retaining its old types adds its new creature types alongside the animation. */
+    internal fun selfAnimationSubtype(leaf: Effect, leaves: List<Effect>): Boolean =
+        leaf is AddSubtypeEffect && leaf.target == EffectTarget.Self && leaf.duration == Duration.EndOfTurn &&
+            leaf.fromChosenValueKey == null && leaf.subtype in Subtype.ALL_CREATURE_TYPES &&
+            leaves.any { it is BecomeCreatureEffect && it.target == leaf.target && it.duration == leaf.duration }
+
+    /** Each player may exile cards before losing life for every card left in their own graveyard. */
+    internal fun exileBeforeGraveyardLoss(root: Effect): SelectFromCollectionEffect? {
+        val steps = (root as? CompositeEffect)?.effects ?: return null
+        val collect = steps.getOrNull(0) as? ForEachEffect ?: return null
+        val exile = steps.getOrNull(1) as? MoveCollectionEffect ?: return null
+        val each = steps.getOrNull(2) as? ForEachEffect ?: return null
+        val players = (collect.space as? IterationSpace.Players)?.players ?: return null
+        if (players != Player.ActivePlayerFirst && players != Player.Each) return null
+        if ((each.space as? IterationSpace.Players)?.players != players) return null
+        val loss = each.body as? LoseLifeEffect ?: return null
+        if (loss.target != EffectTarget.Controller ||
+            loss.amount != DynamicAmount.AggregateZone(Player.You, Zone.GRAVEYARD)
+        ) return null
+        val body = (collect.body as? CompositeEffect)?.effects ?: return null
+        val gather = body.getOrNull(0) as? GatherCardsEffect ?: return null
+        val pick = body.getOrNull(1) as? SelectFromCollectionEffect ?: return null
+        if (gather.source != CardSource.FromZone(Zone.GRAVEYARD) || pick.from != gather.storeAs ||
+            pick.selection != SelectionMode.ChooseAnyNumber || pick.chooser != Chooser.Controller ||
+            pick.filter != GameObjectFilter.Any || pick.restrictions.isNotEmpty() ||
+            body.drop(2).any { it !is RevealCollectionEffect || it.from != pick.storeSelected }
+        ) return null
+        return pick.takeIf {
+            collect.collectCollections[pick.storeSelected] == exile.from &&
+                (exile.destination as? CardDestination.ToZone)?.zone == Zone.EXILE
+        }
+    }
+
+    /** An entry trigger sets a permanent aside and links it to the source. */
+    internal fun linkedExileSelection(leaves: List<Effect>): SelectFromCollectionEffect? {
+        if (leaves.size != 3) return null
+        val gather = leaves[0] as? GatherCardsEffect ?: return null
+        val pick = leaves[1] as? SelectFromCollectionEffect ?: return null
+        val exile = leaves[2] as? MoveCollectionEffect ?: return null
+        return pick.takeIf {
+            gather.source is CardSource.BattlefieldMatching && gather.storeAs == pick.from &&
+                exile.from == pick.storeSelected && exile.linkToSource && exile.filter == null &&
+                (exile.destination as? CardDestination.ToZone)?.zone == Zone.EXILE
+        }
+    }
+
+    /** A selection whose entire payoff is untapping the permanents just chosen. */
+    internal fun untapSelection(leaves: List<Effect>): SelectFromCollectionEffect? {
+        if (leaves.size != 3) return null
+        val gather = leaves[0] as? GatherCardsEffect ?: return null
+        val pick = leaves[1] as? SelectFromCollectionEffect ?: return null
+        val untap = leaves[2] as? TapUntapCollectionEffect ?: return null
+        return pick.takeIf {
+            gather.source is CardSource.BattlefieldMatching && gather.storeAs == pick.from &&
+                !untap.tap && untap.collectionName == pick.storeSelected
+        }
+    }
 
     /**
      * How to combine the parts of an effect tree into a `T`.
@@ -273,7 +346,7 @@ object EffectWalker {
      */
     fun slots(script: CardScript): List<Slot> = buildList {
         script.spellEffect?.let { add(Slot(it, Origin.SPELL, script.targetRequirements)) }
-        script.triggeredAbilities.forEach {
+        HostCounterFade.without(script).triggeredAbilities.forEach {
             add(Slot(readableEffect(it), Origin.TRIGGERED, listOfNotNull(it.targetRequirement) + it.additionalTargetRequirements, turnAhead = firesWithItsTurnAhead(it), opposingTriggeringEntity = triggersOnOpposingCreature(it)))
         }
         // "As this permanent enters, …" ([OnEnterRun], Ixidron turning every other creature face
@@ -316,7 +389,7 @@ object EffectWalker {
             is EventPattern.BlockEvent -> pattern.filter.takeUnless { pattern.batch }
             else -> null
         } ?: return false
-        return filter.controllerPredicate == ControllerPredicate.ControlledByOpponent ||
+        return CardIntentAnalyzer.someoneElses(filter.controllerPredicate) ||
             (trigger.trigger is EventPattern.AttackEvent &&
                 StatePredicate.IsAttackingYouOrYourPlaneswalkers in filter.statePredicates)
     }
@@ -359,6 +432,17 @@ object EffectWalker {
     private fun diedObjectReturn(trigger: TriggeredAbility): Effect? {
         val dies = trigger.trigger as? EventPattern.ZoneChangeEvent ?: return null
         if (dies.from != Zone.BATTLEFIELD || dies.to != Zone.GRAVEYARD) return null
+        // When the recorded object dies, exiling that dead card is cleanup. Only its
+        // source returning to hand is a payoff. No permanent was removed by this trigger.
+        if (dies.recordedAs != null) {
+            val pair = (trigger.effect as? CompositeEffect)?.effects
+            if (pair?.size == 2) {
+                val exile = pair.first() as? MoveToZoneEffect
+                val rebuy = pair.last() as? MoveToZoneEffect
+                if (exile?.target == EffectTarget.TriggeringEntity && exile.destination == Zone.EXILE &&
+                    rebuy?.target == EffectTarget.Self && rebuy.destination == Zone.HAND) return rebuy
+            }
+        }
         val move = trigger.effect as? MoveToZoneEffect ?: return null
         if (move.target != EffectTarget.TriggeringEntity || move.fromZone != null) return null
         return move.copy(fromZone = Zone.GRAVEYARD)
@@ -431,6 +515,18 @@ object EffectWalker {
      */
     fun leaves(effect: Effect): List<Effect> = fold(effect, LeafCollector)
 
+    /** Preserve the group id across untap and stat changes that apply to each target (Hope and Glory). */
+    fun targetGroupMember(leaf: Effect): Effect {
+        val loop = leaf as? ForEachEffect ?: return leaf
+        val space = loop.space as? IterationSpace.TargetsOf ?: return leaf
+        val group = EffectTarget.BoundVariable(space.group)
+        return when (val body = loop.body) {
+            is ModifyStatsEffect -> if (body.target == EffectTarget.IterationEntity) body.copy(target = group) else leaf
+            is TapUntapEffect -> if (body.target == EffectTarget.IterationEntity) body.copy(target = group) else leaf
+            else -> leaf
+        }
+    }
+
     /**
      * [leaves], with every gate the walk stops at opened onto its payoff: the `then` and
      * `otherwise` of "you may pay {E}. If you do, …" ([com.wingedsheep.sdk.scripting.effects.Gate.MayPay]),
@@ -441,7 +537,7 @@ object EffectWalker {
      *
      * The gate's own cost or action is left out on purpose: discarding or sacrificing to pay for
      * the payoff is the price, not what the ability is for, and reading it would call Pia's
-     * "you may discard a card" a discard spell. A gate someone else decides ([GatedEffect.decisionMaker],
+     * "you may discard a card" a discard spell. An exchange of control is the exception ([exchangeInGate]). A gate someone else decides ([GatedEffect.decisionMaker],
      * the punisher shape — "its owner may put it on top of their library") stays a leaf: which branch
      * happens is the opponent's call, so each reader opens it its own way — the intent reader as
      * either branch (`CardIntentAnalyzer.punisherBranchLeaves`), the rater at its weaker one.
@@ -454,6 +550,11 @@ object EffectWalker {
      * lost branches the same way: the coin only picks which one happens. So does a secret number
      * choice read in its own context ([SecretChoice.Number]'s matched and unmatched branches,
      * Expert-Level Safe).
+     *
+     * Showing a card is free, so a reveal is for what it decides: "behold a Dragon. If you do, …"
+     * ([BeholdEffect], Sarkhan, Dragon Ascendant's Treasure) opens onto its beheld and unbeheld
+     * branches, and "you may reveal a Goblin card from your hand. If you don't, this land enters
+     * tapped" ([MayRevealCardFromHandEffect], Auntie's Hovel) onto what declining costs.
      *
      * The static readers that ask what a card is *for* ([CardIntentAnalyzer], [TargetPolarityAnalyzer])
      * read this walk. [leaves] keeps stopping at the gate, because widening it would move the rater's
@@ -471,15 +572,24 @@ object EffectWalker {
             leaf is PayOrSufferEffect -> listOf(leaf) + leaf.onPaid?.let { payoffLeaves(it) }.orEmpty()
             leaf is RepeatDynamicTimesEffect -> payoffLeaves(leaf.body)
             leaf is RepeatWhileEffect -> payoffLeaves(leaf.body) + unionSteps(leaf)
+            leaf is BeholdEffect -> listOfNotNull(leaf.ifBeheld, leaf.otherwise).flatMap { payoffLeaves(it) }
+            leaf is MayRevealCardFromHandEffect -> leaf.otherwise?.let { payoffLeaves(it) }.orEmpty()
             leaf is FlipCoinEffect -> listOfNotNull(leaf.wonEffect, leaf.lostEffect).flatMap { payoffLeaves(it) }
             leaf is SecretChoiceEffect && secretBranches(leaf).isNotEmpty() ->
                 secretBranches(leaf).flatMap { payoffLeaves(it) }
             leaf is ChooseActionEffect && choosesOwnBranch(leaf) ->
                 leaf.choices.flatMap { payoffLeaves(it.effect) }
             leaf !is GatedEffect || leaf.decisionMaker != null -> listOf(leaf)
-            else -> listOfNotNull(leaf.then, leaf.otherwise).flatMap { payoffLeaves(it) }
+            else -> exchangeInGate(leaf) + listOfNotNull(leaf.then, leaf.otherwise).flatMap { payoffLeaves(it) }
         }
     }
+
+    /**
+     * "Exchange control of … If you don't or can't make an exchange, sacrifice this creature" (Gilded
+     * Drake, Volatile Stormdrake): the one gate action that is what the card is for, not its price.
+     */
+    internal fun exchangeInGate(gated: GatedEffect): List<Effect> =
+        (gated.gate as? Gate.DoAction)?.let { gate -> leaves(gate.action).filterIsInstance<ExchangeControlEffect>() }.orEmpty()
 
     /**
      * What a do-while hands on once it stops, spelled as the pipeline steps it amounts to: each union
@@ -493,7 +603,7 @@ object EffectWalker {
     /** The branches a secret number choice runs once for its controller, and what follows them. */
     private fun secretBranches(choice: SecretChoiceEffect): List<Effect> =
         (choice.choice as? SecretChoice.Number)?.let {
-            if (it.highestEffect != null || it.lowestEffect != null || it.tiedEffect != null) return emptyList()
+            if (it.eachEffect != null || it.highestEffect != null || it.lowestEffect != null || it.tiedEffect != null) return emptyList()
             listOfNotNull(it.matchedEffect, it.unmatchedEffect)
         }.orEmpty().let { branches -> if (branches.isEmpty()) branches else branches + listOfNotNull(choice.then) }
 

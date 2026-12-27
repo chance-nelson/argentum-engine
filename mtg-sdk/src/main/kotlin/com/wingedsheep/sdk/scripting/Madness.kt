@@ -37,6 +37,9 @@ object Madness {
     /** Pipeline collection key the cast offer uses to hand the exiled card to the cast step. */
     const val CAST_COLLECTION: String = "madness_cast"
 
+    /** The id of [castAbility], by which the engine knows that a madness ability is resolving. */
+    val CAST_ABILITY_ID: AbilityId = AbilityId("madness_cast")
+
     /**
      * The synthesized triggered ability the engine puts on the stack for a card exiled by the
      * madness discard replacement. Functions only in exile.
@@ -52,8 +55,8 @@ object Madness {
      * chance to take the card, and "cast it for {R}" is a decision they can make without going to
      * look the card up.
      */
-    fun castAbility(cost: ManaCost): TriggeredAbility = TriggeredAbility(
-        id = AbilityId("madness_cast"),
+    fun castAbility(cost: ManaCost, payLife: Int = 0): TriggeredAbility = TriggeredAbility(
+        id = CAST_ABILITY_ID,
         trigger = EventPattern.ZoneChangeEvent(
             filter = GameObjectFilter.Any,
             from = Zone.HAND,
@@ -61,9 +64,12 @@ object Madness {
         ),
         binding = TriggerBinding.SELF,
         activeZones = setOf(Zone.EXILE),
-        effect = mayCastSelf(CAST_COLLECTION, "cast it for its madness cost $cost") then
+        effect = mayCastSelf(CAST_COLLECTION, "cast it for its madness cost ${price(cost, payLife)}") then
             MoveToZoneEffect(EffectTarget.Self, Zone.GRAVEYARD, fromZone = Zone.EXILE),
         descriptionOverride = "When this card is discarded into exile, its owner may cast it for " +
-            "its madness cost $cost. If they don't, they put it into their graveyard.",
+            "its madness cost ${price(cost, payLife)}. If they don't, they put it into their graveyard.",
     )
+
+    private fun price(cost: ManaCost, payLife: Int) =
+        if (payLife > 0) "$cost and $payLife life" else cost.toString()
 }

@@ -11,8 +11,11 @@ import com.wingedsheep.sdk.scripting.filters.unified.TargetFilter
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
+import com.wingedsheep.sdk.scripting.text.TextReplaceable
 import com.wingedsheep.sdk.scripting.text.TextReplacer
 import com.wingedsheep.sdk.scripting.text.applyTextReplacement
+import com.wingedsheep.sdk.scripting.text.replaceKeywordText
+import com.wingedsheep.sdk.scripting.text.replaceWords
 import com.wingedsheep.sdk.scripting.util.numberToWord
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlinx.serialization.SerialName
@@ -99,6 +102,11 @@ sealed interface CounterTargetSource {
  */
 @Serializable
 sealed interface CounterDestination {
+    /** Put the countered card onto the battlefield under the countering player's control. */
+    @SerialName("CounterDestination.Battlefield")
+    @Serializable
+    data object Battlefield : CounterDestination
+
     /** Spell goes to owner's graveyard (default). */
     @SerialName("CounterDestination.Graveyard")
     @Serializable
@@ -152,7 +160,7 @@ sealed interface CounterDestination {
  * Optional condition that allows the spell's controller to prevent countering.
  */
 @Serializable
-sealed interface CounterCondition {
+sealed interface CounterCondition : TextReplaceable<CounterCondition> {
     /** No condition — always counter. */
     @SerialName("CounterCondition.Always")
     @Serializable
@@ -172,10 +180,16 @@ sealed interface CounterCondition {
     data class UnlessPaysMana(
         val cost: ManaCost,
         val onPaid: Effect? = null
-    ) : CounterCondition
+    ) : CounterCondition {
+        override fun applyTextReplacement(replacer: TextReplacer): CounterCondition {
+            val newOnPaid = onPaid?.applyTextReplacement(replacer)
+            return if (newOnPaid !== onPaid) copy(onPaid = newOnPaid) else this
+        }
+    }
 
     /**
-     * Counter unless controller pays a dynamic generic mana cost.
+     * Counter unless controller pays a dynamic generic mana cost. An amount of 0 or less is a {0}
+     * cost: its payer is still asked, and may decline and have the spell countered (CR 118.5).
      *
      * @property onPaid See [UnlessPaysMana.onPaid].
      */
@@ -184,7 +198,14 @@ sealed interface CounterCondition {
     data class UnlessPaysDynamic(
         val amount: DynamicAmount,
         val onPaid: Effect? = null
-    ) : CounterCondition
+    ) : CounterCondition {
+        override fun applyTextReplacement(replacer: TextReplacer): CounterCondition {
+            val newAmount = amount.applyTextReplacement(replacer)
+            val newOnPaid = onPaid?.applyTextReplacement(replacer)
+            return if (newAmount !== amount || newOnPaid !== onPaid)
+                copy(amount = newAmount, onPaid = newOnPaid) else this
+        }
+    }
 }
 
 /**
@@ -223,6 +244,12 @@ data class CounterEffect(
     val storeCounteredAs: String? = null
 ) : Effect {
     init {
+        if (counterDestination == CounterDestination.Battlefield) {
+            require(target == CounterTarget.Spell && targetSource !is CounterTargetSource.EachOnStack) {
+                "Putting a countered card onto the battlefield requires one spell"
+            }
+            require(storeCounteredAs == null) { "A battlefield entry can pause before publishing a countered collection" }
+        }
         if (targetSource is CounterTargetSource.EachOnStack) {
             require(storeCounteredAs == null) {
                 "CounterTargetSource.EachOnStack records nothing; a stack-wide 'countered this way' is CounterAllOnStackEffect.storeCountAs"
@@ -294,6 +321,8 @@ data class CounterEffect(
                     }
                 }
                 when (val dest = counterDestination) {
+                    CounterDestination.Battlefield ->
+                        append(". If that spell is countered this way, put that card onto the battlefield under your control instead of into its owner's graveyard")
                     CounterDestination.Graveyard -> {}
                     is CounterDestination.Exile -> {
                         if (condition is CounterCondition.UnlessPaysMana || condition is CounterCondition.UnlessPaysDynamic) {
@@ -341,19 +370,7 @@ data class CounterEffect(
 
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
         val newFilter = filter?.applyTextReplacement(replacer)
-        val newCondition = when (condition) {
-            is CounterCondition.UnlessPaysMana -> {
-                val newOnPaid = condition.onPaid?.applyTextReplacement(replacer)
-                if (newOnPaid !== condition.onPaid) condition.copy(onPaid = newOnPaid) else condition
-            }
-            is CounterCondition.UnlessPaysDynamic -> {
-                val newAmount = condition.amount.applyTextReplacement(replacer)
-                val newOnPaid = condition.onPaid?.applyTextReplacement(replacer)
-                if (newAmount !== condition.amount || newOnPaid !== condition.onPaid)
-                    condition.copy(amount = newAmount, onPaid = newOnPaid) else condition
-            }
-            else -> condition
-        }
+        val newCondition = condition.applyTextReplacement(replacer)
         return if (newFilter !== filter || newCondition !== condition)
             copy(filter = newFilter, condition = newCondition) else this
     }
@@ -400,6 +417,8 @@ data class ExileTargetSpellEffect(
     val fixedAlternativeManaCost: ManaCost? = null,
     val emitAirbend: Boolean = false,
     val linkToSource: Boolean = false,
+    /** Hold the announced spell for this many of its controller's upkeeps. */
+    val delayCounters: com.wingedsheep.sdk.scripting.values.DynamicAmount? = null,
     /**
      * Which spell is exiled: the chosen spell target ([CounterTargetSource.Chosen], the default),
      * or the spell that fired the trigger ([CounterTargetSource.TriggeringEntity]) — "whenever a
@@ -415,10 +434,16 @@ data class ExileTargetSpellEffect(
 
     override val description: String = buildString {
         append(if (spell == CounterTargetSource.TriggeringEntity) "Exile that spell" else "Exile target spell")
+        if (delayCounters != null) append(" with ${delayCounters.description} delay counters on it")
         if (makePlotted) append(". It becomes plotted")
         if (fixedAlternativeManaCost != null) {
             append(". Its owner may cast it for $fixedAlternativeManaCost rather than its mana cost")
         }
+    }
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newCounters = delayCounters?.applyTextReplacement(replacer)
+        return if (newCounters !== delayCounters) copy(delayCounters = newCounters) else this
     }
 }
 
@@ -448,7 +473,8 @@ data class ExileSpellsOnStackEffect(
 
 /**
  * Counter every spell and/or ability on the stack matching the controller filter.
- * Non-targeted — resolves against whatever is on the stack at resolution time.
+ * Non-targeted — resolves against whatever is on the stack at resolution time, except the spell this
+ * effect is resolving from ("counter all other spells", Swift Silence).
  *
  * Used by "mass counter" effects like Glen Elendra's Answer:
  * "Counter all spells your opponents control and all abilities your opponents control."
@@ -489,6 +515,11 @@ data class CounterAllOnStackEffect(
         if (filter != null) append(" matching ${filter.description}")
         if (opponentsOnly) append(" your opponents control")
     }
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newFilter = filter?.applyTextReplacement(replacer)
+        return if (newFilter === filter) this else copy(filter = newFilter)
+    }
 }
 
 // =============================================================================
@@ -501,7 +532,7 @@ data class CounterAllOnStackEffect(
  * variants so static-granted ward and intrinsic ward share a single cost shape.
  */
 @Serializable
-sealed interface WardCost {
+sealed interface WardCost : TextReplaceable<WardCost> {
     /** Display string for prompts and oracle text generation. */
     val description: String
 
@@ -560,6 +591,11 @@ sealed interface WardCost {
     data class DynamicLife(val amount: DynamicAmount) : WardCost {
         override val description: String = "pay life equal to ${amount.description}"
         override val clause: String = description
+
+        override fun applyTextReplacement(replacer: TextReplacer): WardCost {
+            val newAmount = amount.applyTextReplacement(replacer)
+            return if (newAmount !== amount) copy(amount = newAmount) else this
+        }
     }
 
     /**
@@ -587,6 +623,20 @@ sealed interface WardCost {
             if (random) append(" at random")
         }
         override val clause: String = "discard $description"
+
+        override fun applyTextReplacement(replacer: TextReplacer): WardCost {
+            val newFilter = filter?.applyTextReplacement(replacer)
+            return if (newFilter !== filter) copy(filter = newFilter) else this
+        }
+    }
+
+    /** Blight is paid on one creature the payer controls, regardless of the number of counters. */
+    @SerialName("WardCost.Blight")
+    @Serializable
+    data class Blight(val amount: Int) : WardCost {
+        init { require(amount > 0) }
+        override val description: String = "Blight $amount"
+        override val clause: String = "blight $amount"
     }
 
     /**
@@ -599,6 +649,11 @@ sealed interface WardCost {
         override val description: String =
             if (count == 1) "a ${filter.description}" else "$count ${filter.description}s"
         override val clause: String = "sacrifice $description"
+
+        override fun applyTextReplacement(replacer: TextReplacer): WardCost {
+            val newFilter = filter.applyTextReplacement(replacer)
+            return if (newFilter !== filter) copy(filter = newFilter) else this
+        }
     }
 
     /**
@@ -664,6 +719,11 @@ sealed interface WardCost {
     data class Composite(val parts: List<WardCost>) : WardCost {
         override val description: String = parts.joinToString(", ") { it.description }
         override val clause: String = parts.joinToString(", ") { it.clause }
+
+        override fun applyTextReplacement(replacer: TextReplacer): WardCost {
+            val newParts = parts.applyTextReplacement(replacer)
+            return if (newParts !== parts) copy(parts = newParts) else this
+        }
     }
 
     /**
@@ -690,6 +750,11 @@ sealed interface WardCost {
     data class Choice(val options: List<WardCost>) : WardCost {
         override val clause: String = options.joinToString(" or ") { it.clause }
         override val description: String = clause
+
+        override fun applyTextReplacement(replacer: TextReplacer): WardCost {
+            val newOptions = options.applyTextReplacement(replacer)
+            return if (newOptions !== options) copy(options = newOptions) else this
+        }
     }
 }
 
@@ -707,6 +772,11 @@ data class WardCounterEffect(
     val cost: WardCost
 ) : Effect {
     override val description: String = "Counter it unless its controller ${wardPaymentVerbPhrase(cost)}"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newCost = cost.applyTextReplacement(replacer)
+        return if (newCost !== cost) copy(cost = newCost) else this
+    }
 }
 
 /**
@@ -728,6 +798,7 @@ private fun wardPaymentVerbPhrase(cost: WardCost): String = when (cost) {
     is WardCost.Life -> "pays ${cost.amount} life"
     is WardCost.DynamicLife -> "pays life equal to ${cost.amount.description}"
     is WardCost.Discard -> "discards ${cost.description}"
+    is WardCost.Blight -> "blights ${cost.amount}"
     is WardCost.Sacrifice -> "sacrifices ${cost.description}"
     is WardCost.CollectEvidence ->
         "exiles cards with total mana value ${cost.amount} or greater from their graveyard"
@@ -828,6 +899,11 @@ data class ChangeTargetEffect(
      * `targetsOnly(…)` targeting filter, whose spell can name its one object several times.
      */
     val changes: ChangedTargets = ChangedTargets.ONE,
+    /**
+     * "The new target must be a creature" (Silver Wyvern): the new target must be a permanent on the
+     * battlefield matching this filter, on top of being legal for the spell or ability itself.
+     */
+    val newTargetFilter: GameObjectFilter? = null,
 ) : Effect {
     override val description: String = buildString {
         val spellText = if (spell == EffectTarget.ContextTarget(0)) "target spell or ability" else spell.description
@@ -837,6 +913,12 @@ data class ChangeTargetEffect(
         if (onlyIfCurrentTargetIsController) append(" if that target is you")
         if (newTarget != null) append(" to ${newTarget.description}")
         if (newTargetMustBePlayer) append(". The new target must be a player")
+        if (newTargetFilter != null) append(". The new target must be a ${newTargetFilter.description}")
+    }
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val replaced = newTargetFilter?.applyTextReplacement(replacer)
+        return if (replaced === newTargetFilter) this else copy(newTargetFilter = replaced)
     }
 }
 
@@ -980,6 +1062,11 @@ data class GrantKeywordToSpellEffect(
     override val description: String =
         com.wingedsheep.sdk.scripting.util.describeKeywordGrant(target.description, keyword) +
             (duration.description.takeIf { it.isNotEmpty() }?.let { " $it" } ?: "")
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newKeyword = replaceKeywordText(keyword, replacer)
+        return if (newKeyword != keyword) copy(keyword = newKeyword) else this
+    }
 }
 
 /**
@@ -1105,7 +1192,14 @@ data class CopyTargetSpellEffect(
 
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
         val rewritten = exceptions.applyTextReplacement(replacer)
-        return if (rewritten === exceptions) this else copy(exceptions = rewritten)
+        val newCopies = copies.applyTextReplacement(replacer)
+        val newKeywordsForCopy = keywordsForCopy.map { replaceKeywordText(it, replacer) }
+        val newTokenKeywords = addedTokenKeywords.replaceWords(replacer)
+        val newTokenStartingLoyalty = tokenStartingLoyalty?.applyTextReplacement(replacer)
+        return if (rewritten === exceptions && newCopies === copies && newKeywordsForCopy == keywordsForCopy &&
+            newTokenStartingLoyalty === tokenStartingLoyalty && newTokenKeywords === addedTokenKeywords) this
+        else copy(exceptions = rewritten, copies = newCopies, keywordsForCopy = newKeywordsForCopy,
+            tokenStartingLoyalty = newTokenStartingLoyalty, addedTokenKeywords = newTokenKeywords)
     }
 
 }
@@ -1130,19 +1224,20 @@ enum class PossibleTargetCopies {
  *  - Agrus Kos, Eternal Soldier — "copy that ability for each other creature you control that ability
  *    could target"
  *
- * This is the 707.10d shape, not the 707.10c one: **no retarget decision is involved** (only
- * `ONE_CHOSEN`'s pick of which candidate, made from the board's legal set). Contrast
+ * This is the 707.10d shape, not the 707.10c one: **no retarget decision is involved**. The copier
+ * only chooses the order several copies go on the stack in, or `ONE_CHOSEN`'s candidate. Contrast
  * [CopyTargetSpellEffect] with a `copies` count, which makes N copies and pauses so the controller
  * *may choose* new targets for each — here both the number of copies and each copy's target fall out
- * of the board, so the copies go straight onto the stack.
+ * of the board.
  *
  * [target] may be an instant/sorcery spell or an activated/triggered ability on the stack; the engine
  * dispatches on what it finds there. The candidate set is every object matching [candidates] that is a
  * legal target for **every** instance of the word "target" on the copied object (707.10d: "if that
  * player or object isn't a legal target for each instance of the word *target*, a copy isn't created
  * for that player or object"), minus the objects it already targets — the "each **other** …" in the
- * card text. Each copy is put onto the stack with its object filling all of the original's target
- * slots, and a modal original keeps its chosen modes (700.2g).
+ * card text. Each copy has as many targets as the original, all of them its object, and a modal
+ * original keeps its chosen modes (700.2g). An "up to one target" the original left out stays left
+ * out, and isn't an instance a candidate has to be legal for (707.10).
  *
  * [copier] is the player who copies — who controls every copy, and who [candidates] and the legality
  * of each candidate are read relative to. "You copy" (Zada, Agrus Kos — whose rulings give Agrus's
@@ -1184,9 +1279,31 @@ data class CopyForOtherPossibleTargetsEffect(
     val selection: PossibleTargetCopies = PossibleTargetCopies.EACH,
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
-    val collection: String? = null
+    val collection: String? = null,
+    val includePlayers: Boolean = false,
+    /** Limit legal targets to this player and their permanents. Skip the original target's controller. */
+    val otherDefender: EffectTarget? = null,
+    /** Store the legal alternatives for a selection or payment before making copies. */
+    val storeCandidatesAs: String? = null,
+    val differentController: Boolean = false,
 ) : Effect {
     override val description: String = buildString {
+        if (storeCandidatesAs != null) {
+            append("Find other ${candidates.description} that spell could target")
+            return@buildString
+        }
+        if (collection != null && selection == PossibleTargetCopies.EACH) {
+            append("Copy that spell for each chosen target")
+            return@buildString
+        }
+        if (otherDefender != null) {
+            append("Choose that player or a permanent they control as the target of a copy")
+            return@buildString
+        }
+        if (includePlayers) {
+            append("Copy that spell or ability for each other ${candidates.description} or player it could target")
+            return@buildString
+        }
         if (collection != null) {
             val copied = if (target == EffectTarget.TargetingSource) "that ability" else "that spell"
             val chosen = if (collection == CREATED_TOKENS) "that token" else "one of those objects"
@@ -1237,6 +1354,11 @@ data class CopyEachTargetSpellEffect(
     val removeLegendary: Boolean = false
 ) : Effect {
     override val description: String = "Copy each target spell"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newKeywordsForCopy = keywordsForCopy.map { replaceKeywordText(it, replacer) }
+        return if (newKeywordsForCopy != keywordsForCopy) copy(keywordsForCopy = newKeywordsForCopy) else this
+    }
 }
 
 /**
@@ -1286,6 +1408,11 @@ data class CopyTargetSpellOrAbilityEffect(
     override val description: String =
         if (copies == DynamicAmount.Fixed(1)) "Copy target spell or ability"
         else "Copy target spell or ability ${copies.description} times"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newCopies = copies.applyTextReplacement(replacer)
+        return if (newCopies === copies) this else copy(copies = newCopies)
+    }
 }
 
 /**
@@ -1376,15 +1503,17 @@ data class GrantNextSpellRiderEffect(
         val next = "The next ${spellFilter.description} spell you cast this turn"
         when (rider) {
             is ManaSpellRider.MakesSpellUncounterable -> "$next can't be countered"
-            is ManaSpellRider.EntersWithCountersWhenSpent -> "$next enters with " +
-                (if (rider.count == 1) "an additional ${rider.counterType.printed} counter"
-                else "${rider.count} additional ${rider.counterType.printed} counters") + " on it"
+            is ManaSpellRider.EntersWithCountersWhenSpent -> "$next enters with ${rider.counterText}"
             else -> "$next: ${rider.description}"
         }
     }
 
-    override fun applyTextReplacement(replacer: TextReplacer): Effect =
-        copy(spellFilter = spellFilter.applyTextReplacement(replacer))
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newSpellFilter = spellFilter.applyTextReplacement(replacer)
+        val newRider = rider.applyTextReplacement(replacer)
+        return if (newSpellFilter !== spellFilter || newRider !== rider)
+            copy(spellFilter = newSpellFilter, rider = newRider) else this
+    }
 }
 
 /**
@@ -1410,7 +1539,7 @@ data class GrantNextSpellRiderEffect(
  * @property destination Where the card goes instead (Soulfire: [AfterResolveDestination.HAND]).
  * @property spellFilter Which spell the rider waits for.
  * @property fromZones The zones the spell must be cast from, or `null` for any zone. Same axis as
- *   [GrantFreeCastThisTurnEffect.fromZones].
+ *   [GrantAlternativeCastThisTurnEffect.fromZones].
  */
 @SerialName("GrantNextSpellResolveDestination")
 @Serializable
@@ -1473,15 +1602,20 @@ data class GrantNextSpellResolveDestinationEffect(
  * @property nextSpellOnly Whether only the next matching spell is covered (see above).
  * @property fromZones The zones a covered spell is cast from, or `null` for any zone.
  */
-@SerialName("GrantFreeCastThisTurn")
+@SerialName("GrantAlternativeCastThisTurn")
 @Serializable
-data class GrantFreeCastThisTurnEffect(
+data class GrantAlternativeCastThisTurnEffect(
     val spellFilter: GameObjectFilter = GameObjectFilter.Any,
     val nextSpellOnly: Boolean = true,
-    val fromZones: Set<Zone>? = null
+    val fromZones: Set<Zone>? = null,
+    /** Nonmana cost paid in place of that spell's mana cost. */
+    val alternativeCost: com.wingedsheep.sdk.scripting.AdditionalCost? = null,
 ) : Effect {
     init {
         require(fromZones == null || fromZones.isNotEmpty()) { "fromZones must be null (any zone) or non-empty" }
+        require(alternativeCost == null || (nextSpellOnly && fromZones == null)) {
+            "A nonmana alternative payment applies to the next matching spell from any zone"
+        }
     }
 
     override val description: String = buildString {
@@ -1489,15 +1623,21 @@ data class GrantFreeCastThisTurnEffect(
         val from = fromZones?.let { zones ->
             " from your " + zones.joinToString(" or ") { it.name.lowercase() }
         } ?: ""
-        if (nextSpellOnly) {
+        if (alternativeCost != null) {
+            append("For the next ${filter}spell you cast this turn, you may ${alternativeCost.description} instead of paying its mana cost")
+        } else if (nextSpellOnly) {
             append("The next ${filter}spell you cast${from} this turn can be cast without paying its mana cost")
         } else {
             append("Until end of turn, you may cast ${filter}spells${from} without paying their mana costs")
         }
     }
 
-    override fun applyTextReplacement(replacer: TextReplacer): Effect =
-        copy(spellFilter = spellFilter.applyTextReplacement(replacer))
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newSpellFilter = spellFilter.applyTextReplacement(replacer)
+        val newAlternativeCost = alternativeCost?.applyTextReplacement(replacer)
+        return if (newSpellFilter !== spellFilter || newAlternativeCost !== alternativeCost)
+            copy(spellFilter = newSpellFilter, alternativeCost = newAlternativeCost) else this
+    }
 }
 
 /**
@@ -1564,8 +1704,10 @@ data class GrantNextSpellKeywordEffect(
         copy(spellFilter = spellFilter.applyTextReplacement(replacer))
 
     companion object {
-        /** The cost-payment keywords a spell can be granted while it is being cast. */
+        /** Cost-payment keywords and cast triggers supported by the granted keyword resolver. */
         val SUPPORTED_KEYWORDS: Set<com.wingedsheep.sdk.core.Keyword> = setOf(
+            com.wingedsheep.sdk.core.Keyword.CASCADE,
+            com.wingedsheep.sdk.core.Keyword.STORM,
             com.wingedsheep.sdk.core.Keyword.IMPROVISE,
             com.wingedsheep.sdk.core.Keyword.CONVOKE,
             com.wingedsheep.sdk.core.Keyword.DELVE,
@@ -1683,8 +1825,12 @@ data class ModifySpellCostsEffect(
         else append("{X} $direction to cast, where X is ${amount.description}")
     }
 
-    override fun applyTextReplacement(replacer: TextReplacer): Effect =
-        copy(spellFilter = spellFilter.applyTextReplacement(replacer))
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newSpellFilter = spellFilter.applyTextReplacement(replacer)
+        val newAmount = amount.applyTextReplacement(replacer)
+        return if (newSpellFilter !== spellFilter || newAmount !== amount)
+            copy(spellFilter = newSpellFilter, amount = newAmount) else this
+    }
 }
 
 // =============================================================================
@@ -1714,12 +1860,18 @@ data class ModifySpellCostsEffect(
 data class MarkSpellExileWithCountersEffect(
     val target: com.wingedsheep.sdk.scripting.targets.EffectTarget = com.wingedsheep.sdk.scripting.targets.EffectTarget.TriggeringEntity,
     val counterType: CounterType = com.wingedsheep.sdk.core.CounterType.PLUS_ONE_PLUS_ONE,
-    val count: Int = 1
+    val count: Int = 1,
+    val grantSuspend: Boolean = false
 ) : Effect {
+    init {
+        require(count >= 1) { "Without counters, use MarkSpellExileOnResolveEffect" }
+    }
+
     override val description: String = buildString {
         append("Exile that card with ")
         if (count == 1) append("a ${counterType.printed} counter") else append("$count ${counterType.printed} counters")
         append(" on it instead of putting it into your graveyard as it resolves")
+        if (grantSuspend) append(". If it doesn’t have suspend, it gains suspend")
     }
 }
 
@@ -1739,19 +1891,24 @@ data class MarkSpellExileWithCountersEffect(
  * as it resolves. If you do, it becomes plotted." — [ExiledSpellRider.BECOMES_PLOTTED]) and
  * Feather, the Redeemed ("exile that card instead of putting it into your graveyard as it
  * resolves. If you do, return it to your hand at the beginning of the next end step." —
- * [ExiledSpellRider.RETURN_TO_HAND_AT_NEXT_END_STEP]).
+ * [ExiledSpellRider.RETURN_TO_HAND_AT_NEXT_END_STEP]). Rod of Absorption keeps the card with itself
+ * ([ExiledSpellRider.LINK_TO_SOURCE]), and Sail into the West's "exile Sail into the West" is this
+ * effect on [com.wingedsheep.sdk.scripting.targets.EffectTarget.Self] with nothing following.
  *
  * @property target The spell on the stack to mark (typically the triggering entity).
- * @property then What happens to the card once it lands in exile.
+ * @property then What happens to the card once it lands in exile; null for nothing. The riders that
+ *   print "your graveyard" (all but [ExiledSpellRider.LINK_TO_SOURCE]) leave a spell you don't own alone.
  */
 @SerialName("MarkSpellExileOnResolve")
 @Serializable
 data class MarkSpellExileOnResolveEffect(
     val target: com.wingedsheep.sdk.scripting.targets.EffectTarget = com.wingedsheep.sdk.scripting.targets.EffectTarget.TriggeringEntity,
-    val then: ExiledSpellRider,
+    val then: ExiledSpellRider? = null,
 ) : Effect {
     override val description: String =
-        "Exile that spell instead of putting it into your graveyard as it resolves. If you do, ${then.riderText}"
+        if (then == null || then == ExiledSpellRider.LINK_TO_SOURCE)
+            "Exile that spell instead of putting it into a graveyard as it resolves"
+        else "Exile that spell instead of putting it into your graveyard as it resolves. If you do, ${then.riderText}"
 }
 
 /**
@@ -1770,11 +1927,14 @@ enum class ExiledSpellRider {
      * of the next end step. It follows that exiled object only (CR 400.7): if the card has left exile
      * by then, it stays where it is.
      */
-    RETURN_TO_HAND_AT_NEXT_END_STEP;
+    RETURN_TO_HAND_AT_NEXT_END_STEP,
+    /** Exile a resolving spell of any owner under the permanent that marked it. */
+    LINK_TO_SOURCE;
 
     /** The printed "If you do, …" sentence. */
     val riderText: String
         get() = when (this) {
+            LINK_TO_SOURCE -> "it is exiled with this permanent"
             BECOMES_PLOTTED -> "it becomes plotted"
             RETURN_TO_HAND_AT_NEXT_END_STEP -> "return it to your hand at the beginning of the next end step"
         }
@@ -1825,4 +1985,22 @@ data class ReturnSpellOrPermanentToOwnersHandEffect(
     val target: EffectTarget = EffectTarget.ContextTarget(0)
 ) : Effect {
     override val description: String = "Return target spell or permanent to its owner's hand"
+}
+
+/**
+ * Change the X of a spell or activated ability on the stack without changing its payment or its cast
+ * history: double it ([setTo] null, Unbound Flourishing) or set it to [setTo].
+ */
+@Serializable
+@SerialName("ChangeSpellX")
+data class ChangeSpellXEffect(val target: EffectTarget, val setTo: Int? = null) : Effect {
+    override val description: String = if (setTo == null) "Double the value of X for ${target.description}"
+        else "Set the value of X for ${target.description} to $setTo"
+}
+
+/** One upkeep of a spell exiled with delay counters. This puts a spell back without casting it. */
+@Serializable
+@SerialName("ResumeDelayedSpellEffect")
+data object ResumeDelayedSpellEffect : Effect {
+    override val description = "Remove a delay counter. If no delay counters remain, put the card back on the stack as a copy of the original spell."
 }

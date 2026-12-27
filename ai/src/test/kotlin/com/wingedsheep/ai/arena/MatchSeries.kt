@@ -138,7 +138,7 @@ object MatchSeries {
         registry: CardRegistry? = null,
         onGameDone: (done: Int, total: Int, row: String) -> Unit = { _, _, _ -> },
     ) {
-        val registry = registry ?: harnessRegistry(MtgSetCatalog.all)
+        val registry = registry ?: fullCatalogRegistry.value
         config.allBots.forEach { DeckFiles.validate(registry, it) }
         val nameCounts = config.allBots.groupingBy { it.name }.eachCount()
         val duplicates = nameCounts.filterValues { it > 1 }.keys

@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.handlers.continuations
 
+import com.wingedsheep.engine.state.components.identity.entryReplacements
 import com.wingedsheep.engine.core.BeginFirstTurnContinuation
 import com.wingedsheep.engine.core.CardsRevealedEvent
 import com.wingedsheep.engine.core.DecisionResponse
@@ -184,7 +185,7 @@ class LeylineContinuationResumer(
     ): ExecutionResult? {
         val cardComponent = state.getEntity(leylineCardId)?.get<CardComponent>() ?: return null
         val cardDef = services.cardRegistry.getCard(cardComponent.cardDefinitionId) ?: return null
-        val firstChoice = cardDef.script.replacementEffects
+        val firstChoice = cardDef.entryReplacements(state, leylineCardId)
             .filterIsInstance<EntersWithChoice>()
             .sortedBy { it.choiceType.ordinal }
             .firstOrNull() ?: return null
@@ -201,7 +202,7 @@ class LeylineContinuationResumer(
             carryEvents = transitionEvents.filterNot {
                 it is ZoneChangeEvent && it.entityId == leylineCardId
             },
-            cardNameOptions = if (firstChoice.choiceType == ChoiceType.CARD_NAME) {
+            cardNameOptions = if (firstChoice.choiceType.isCardName) {
                 PermanentEntryReplacements.cardNameOptions(state, services.cardRegistry, playerId, firstChoice)
             } else emptyList(),
         )
@@ -250,10 +251,10 @@ class LeylineContinuationResumer(
         )
         val result = services.effectExecutorRegistry
             .execute(state.pushContinuation(LeylinePhaseContinuation), effect, context)
+            .orNothing()
             .toExecutionResult()
         val events = listOf<GameEvent>(revealed) + result.events
         if (result.outcome is Outcome.Paused) return result.copy(events = events)
-        if (result.outcome is Outcome.Rejected) return result
         val (_, unparked) = result.state.popContinuation()
         return continueLeylinePhase(unparked, events, checkForMore)
     }

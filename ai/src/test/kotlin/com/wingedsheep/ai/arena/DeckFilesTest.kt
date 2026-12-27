@@ -13,7 +13,7 @@ import java.nio.file.Files
  */
 class DeckFilesTest : FunSpec({
 
-    val catalogRegistry = lazy { harnessRegistry(MtgSetCatalog.all) }
+    val catalogRegistry = fullCatalogRegistry
 
     fun tempFile(name: String, content: String): java.io.File =
         Files.createTempDirectory("deckfiles").resolve(name).toFile().also { it.writeText(content) }

@@ -4642,6 +4642,7 @@
     "name": "Flashfires",
     "manaCost": "{3}{R}",
     "typeLine": "Sorcery",
+    "oracleText": "Destroy all Plains.",
     "script": {
         "spellEffect": {
             "type": "ForEach",
@@ -5103,7 +5104,8 @@
             {
                 "type": "AdditionalManaOnSourceTap",
                 "sourceFilter": "land Mountain",
-                "color": "RED"
+                "color": "RED",
+                "recipient": "PERMANENT_CONTROLLER"
             }
         ]
     },
@@ -5957,7 +5959,8 @@
                                     "amount": 1
                                 }
                             },
-                            "storeSelected": "discarded"
+                            "storeSelected": "discarded",
+                            "randomDiscard": true
                         },
                         {
                             "type": "MoveCollection",
@@ -7723,19 +7726,17 @@
                 "effect": {
                     "type": "Gated",
                     "gate": {
-                        "type": "Gate.WhenCondition",
-                        "condition": {
-                            "type": "Exists",
-                            "player": "You",
-                            "zone": "Battlefield",
+                        "type": "Gate.DoAction",
+                        "action": {
+                            "type": "Sacrifice",
                             "filter": "creature",
-                            "excludeSelf": true
-                        }
+                            "excludeSource": true
+                        },
+                        "successCriterion": "SuccessCriterion.PermanentsSacrificed"
                     },
                     "then": {
-                        "type": "Sacrifice",
-                        "filter": "creature",
-                        "excludeSource": true
+                        "type": "Composite",
+                        "effects": []
                     },
                     "otherwise": {
                         "type": "DealDamage",
@@ -7745,7 +7746,8 @@
                         },
                         "target": "Controller"
                     }
-                }
+                },
+                "descriptionOverride": "At the beginning of your upkeep, sacrifice a creature other than this creature. If you can't, this creature deals 7 damage to you."
             }
         ]
     },
@@ -8251,7 +8253,8 @@
                         "type": "Random",
                         "count": "XValue"
                     },
-                    "storeSelected": "selected1"
+                    "storeSelected": "selected1",
+                    "randomDiscard": true
                 },
                 {
                     "type": "MoveCollection",
@@ -9187,7 +9190,10 @@
                         "Self"
                     ],
                     "redirectTo": "Controller",
-                    "amount": 1
+                    "amount": {
+                        "type": "Fixed",
+                        "amount": 1
+                    }
                 },
                 "restrictions": [
                     {

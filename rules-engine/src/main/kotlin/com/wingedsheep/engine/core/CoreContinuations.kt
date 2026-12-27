@@ -62,7 +62,29 @@ data class TriggeredAbilityContinuation(
      *  [com.wingedsheep.engine.state.components.stack.TriggeredAbilityOnStackComponent.isBackup]. */
     val isBackup: Boolean = false,
     val resolvingTriggeredAbility: com.wingedsheep.sdk.scripting.TriggeredAbility? = null
-) : AnswerContinuation
+) : AnswerContinuation {
+    /** The stack object the ability becomes once its targets are chosen, doing [effect]. */
+    fun onStack(effect: Effect = this.effect) = com.wingedsheep.engine.state.components.stack.TriggeredAbilityOnStackComponent(
+        resolvingTriggeredAbility = resolvingTriggeredAbility,
+        sourceId = sourceId,
+        sourceName = sourceName,
+        sourceBattlefieldTimestamp = sourceBattlefieldTimestamp,
+        lastKnownSourceSnapshot = lastKnownSourceSnapshot,
+        objectReferences = objectReferences,
+        controllerId = controllerId,
+        effect = effect,
+        description = description,
+        abilityIdentity = abilityIdentity,
+        // The whole record survives the target-selection pause — including a batch trigger's
+        // captured objects, so a payoff that says "from among them" still finds them
+        // (CR 603.2c; Kaya, Spirits' Justice is a batch trigger that also targets).
+        triggerContext = triggerContext,
+        xValue = triggerContext?.xValue,
+        carriedPipeline = carriedPipeline,
+        interveningIf = interveningIf,
+        isBackup = isBackup
+    )
+}
 
 /**
  * Resume placing a triggered ability on the stack after the player distributes damage.
@@ -299,7 +321,7 @@ data class MayTriggerContinuation(
  *
  * The multiplayer-only half of the flow: with a single opponent `TriggerProcessor` pins the decider
  * outright and never raises this frame, exactly as `ActivateAbilityHandler` does for the activated
- * twin ([ActivateAbilityOpponentChooserContinuation]). The resumer pins the chosen opponent onto
+ * twin ([OpponentTargetChooserContinuation]). The resumer pins the chosen opponent onto
  * the trigger and re-enters target selection, so the target decision itself is raised by the one
  * ordinary code path.
  *
@@ -339,11 +361,12 @@ sealed interface ForEachItem {
     data class OfPlayer(
         val playerId: EntityId,
         val boundNumbers: Map<String, Int> = emptyMap(),
-        val keptCollections: Set<String>? = emptySet()
+        val keptCollections: Set<String>? = emptySet(),
+        val paidX: Int? = null
     ) : ForEachItem
 
     @Serializable
-    data class OfEntity(val entityId: EntityId) : ForEachItem
+    data class OfEntity(val entityId: EntityId, val pairedPlayer: EntityId? = null) : ForEachItem
 
     @Serializable
     data class OfColor(val color: com.wingedsheep.sdk.core.Color) : ForEachItem
@@ -450,6 +473,7 @@ data class FlipCoinsUntilLossContinuation(
     val storeWinsAs: String,
     val winsSoFar: Int,
     val sourceId: EntityId?,
+    val maxFlips: Int? = null,
     val objectReferences: com.wingedsheep.engine.handlers.ObjectReferenceEnvironment = com.wingedsheep.engine.handlers.ObjectReferenceEnvironment(),
 ) : AnswerContinuation
 
@@ -506,5 +530,7 @@ data class ReflexiveTriggerTargetContinuation(
     val effectContext: EffectContext,
     /** Optional human-readable description override, carried through to the emitted
      *  [com.wingedsheep.engine.core.ReflexiveAbilityTriggeredEvent]. */
-    val descriptionOverride: String? = null
+    val descriptionOverride: String? = null,
+    /** Previous number of sacrifices when the action must sacrifice at least one. */
+    val requireNewSacrifice: Int? = null
 ) : AutomaticContinuation

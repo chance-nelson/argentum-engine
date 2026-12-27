@@ -280,6 +280,14 @@ data class ManaPoolComponent(
         snowColorless = snowColorless + other.snowColorless
     )
 
+    /** Every colored unit as [color] instead; colorless mana, restrictions, snow and provenance stay. */
+    fun withColoredManaAs(color: Color): ManaPoolComponent = copy(
+        white = 0, blue = 0, black = 0, red = 0, green = 0,
+        snowMana = emptyMap(),
+        manaUnits = manaUnits.map { if (it.color == null) it else it.copy(color = color) },
+        restrictedMana = restrictedMana.map { if (it.color == null) it else it.copy(color = color) },
+    ).add(color, white + blue + black + red + green).markSnow(color, snowMana.values.sum())
+
     private fun <K> sumCounts(a: Map<K, Int>, b: Map<K, Int>): Map<K, Int> =
         if (b.isEmpty()) a else a + b.mapValues { (k, v) -> (a[k] ?: 0) + v }
 
@@ -499,6 +507,8 @@ data class MulliganStateComponent(
      * self-play drivers that can't answer one). A restarted game (CR 727) skips it too.
      */
     val skipped: Boolean = false,
+    /** This hand has already paid its London mulligan before a pre-keep action. */
+    val bottomedBeforeDecision: Boolean = false,
 ) : Component {
     companion object {
         const val STARTING_HAND_SIZE = 7
@@ -508,19 +518,20 @@ data class MulliganStateComponent(
      * The number of cards this player must put on the bottom after keeping. With [freeMulligan]
      * (CR 800.6) the first mulligan is discounted, so an N-mulligan keep bottoms N−1 cards.
      */
-    val cardsToBottom: Int get() = if (freeMulligan) maxOf(0, mulligansTaken - 1) else mulligansTaken
+    val cardsToBottom: Int get() = if (bottomedBeforeDecision) 0 else countedMulligans
+    private val countedMulligans: Int get() = if (freeMulligan) maxOf(0, mulligansTaken - 1) else mulligansTaken
 
     /**
      * Check if the player can still mulligan. A player can mulligan until keeping would force
-     * them to bottom their whole hand — so the cap is on [cardsToBottom], not the raw mulligan
+     * them to bottom their whole hand — so the cap is on [countedMulligans], not the raw mulligan
      * count. With [freeMulligan] the free first mulligan grants one extra mulligan before that cap.
      */
-    val canMulligan: Boolean get() = !hasKept && cardsToBottom < STARTING_HAND_SIZE
+    val canMulligan: Boolean get() = !hasKept && countedMulligans < STARTING_HAND_SIZE
 
     /**
      * Record a mulligan taken.
      */
-    fun takeMulligan(): MulliganStateComponent = copy(mulligansTaken = mulligansTaken + 1)
+    fun takeMulligan(): MulliganStateComponent = copy(mulligansTaken = mulligansTaken + 1, bottomedBeforeDecision = false)
 
     /**
      * Record that the player keeps their hand.
@@ -811,6 +822,10 @@ data class SkipUntapComponent(
     val objects: Set<com.wingedsheep.engine.state.ObjectRef> = emptySet()
 ) : Component
 
+/** Permanents to return to hand as this player next untaps. A zone change breaks the reference. */
+@Serializable
+data class ReturnDuringUntapComponent(val objects: Set<ObjectRef>) : Component
+
 /**
  * This player skips their next [steps] untap steps entirely — Shisato, Whispering Hunter. Stacks
  * per CR 614.10a: each skip effect is satisfied by one skipped occurrence.
@@ -847,29 +862,29 @@ data class SkipNextCombatPhaseComponent(val phases: Int = 1) : Component
 data object SkippingCombatPhaseComponent : Component
 
 /**
- * The parts of the *current* turn this player skips every instance of — Fatespinner's "the player
- * skips each instance of the chosen step or phase this turn".
- *
- * Unlike the one-shot [SkipCombatPhasesComponent] / [SkipDrawStepComponent] markers, this is not
- * consumed by the first occurrence: it stands until end-of-turn cleanup removes it, so a second
- * main phase or an additional combat phase created later in the turn is skipped too.
+ * The player skips every occurrence of [parts] this turn (Fatespinner).
+ * [nextCombatPhases] counts one-shot skips of combat phases that expire at this turn's cleanup
+ * (Moment of Silence). Each such skip consumes one natural or additional combat phase.
  * `TurnManager.advanceStepFromEndedStep` reads it *before* emitting the step's `StepChangedEvent`,
  * which is what makes the skip faithful to CR 500.11 — no priority, and no "at the beginning of"
  * trigger for a step that never happened.
  */
 @Serializable
-data class SkippedTurnPartsComponent(val parts: Set<TurnPart>) : Component
+data class SkippedTurnPartsComponent(
+    val parts: Set<TurnPart> = emptySet(),
+    val nextCombatPhases: Int = 0
+) : Component
 
 /**
- * Marker component indicating that a player should skip their next draw step.
+ * This player skips their next [steps] draw steps, stacking per CR 614.10a.
  * Applied by effects like Elfhame Sanctuary ("you skip your draw step this turn").
  *
- * This component is consumed (removed) the next time that player's draw step would
+ * One skip is consumed the next time that player's draw step would
  * occur — the same turn when applied during that turn's upkeep, or the player's next
  * turn otherwise. When consumed, the draw step performs no draw.
  */
 @Serializable
-data object SkipDrawStepComponent : Component
+data class SkipDrawStepComponent(val steps: Int = 1) : Component
 
 /**
  * Component marking that a player has lost the game.
@@ -1003,11 +1018,12 @@ data class PlayerProtectionComponent(
     @Serializable
     data class Grant(
         val scope: com.wingedsheep.sdk.scripting.ProtectionScope,
-        val removeOn: PlayerEffectRemoval = PlayerEffectRemoval.UntilYourNextTurn
+        val removeOn: PlayerEffectRemoval = PlayerEffectRemoval.UntilYourNextTurn,
+        val fromPlayer: EntityId? = null,
     )
 
     /** Every quality the player is currently protected from. */
-    val scopes: List<com.wingedsheep.sdk.scripting.ProtectionScope> get() = grants.map { it.scope }
+    val scopes: List<com.wingedsheep.sdk.scripting.ProtectionScope> get() = grants.filter { it.fromPlayer == null }.map { it.scope }
 
     /** This component with the grants that end at [removal] dropped, or null when none remain. */
     fun expire(removal: PlayerEffectRemoval): PlayerProtectionComponent? =
@@ -1538,7 +1554,9 @@ data class MayCastCreaturesFromGraveyardWithForageComponent(
  */
 @Serializable
 data class CardsDrawnThisTurnComponent(
-    val count: Int = 0
+    val count: Int = 0,
+    /** Excludes the first card actually drawn in each of this player's draw steps. */
+    val outsideNormalDrawCount: Int = 0
 ) : Component
 
 /**
@@ -1633,7 +1651,14 @@ data class ExhaustAbilitiesActivatedThisTurnComponent(
  */
 @Serializable
 data class PermanentAbilitiesActivatedThisTurnComponent(
-    val sources: List<com.wingedsheep.engine.state.components.stack.EntitySnapshot> = emptyList()
+    val sources: List<com.wingedsheep.engine.state.components.stack.EntitySnapshot> = emptyList(),
+    val graveyardActivations: Int = 0,
+    /** Count activations separately from the deduplicated list of sources. */
+    val landsTappedForMana: Int = 0,
+    /** Which of exhaust, power-up and boast this player has activated an ability of. */
+    val onceOnlyKinds: Set<com.wingedsheep.sdk.scripting.OnceOnlyAbilityKind> = emptySet(),
+    /** Permanent targets as of announcement, even when the activation source was in another zone. */
+    val targetedPermanents: List<com.wingedsheep.engine.state.components.stack.EntitySnapshot> = emptyList(),
 ) : Component
 
 /**
@@ -1924,7 +1949,7 @@ data class OpponentCreaturesExiledThisTurnComponent(
  * turn", Valiant Rescuer).
  */
 @Serializable
-data object CycledThisTurnComponent : Component
+data class CycledThisTurnComponent(val count: Int = 1) : Component
 
 /**
  * Marks that this player has investigated (CR 701.16a) during the current turn. Set by the
@@ -1987,7 +2012,7 @@ data class LifeLostAmountThisTurnComponent(val amount: Int = 0) : Component
  * (Bonecache Overseer).
  */
 @Serializable
-data class CardsLeftGraveyardThisTurnComponent(val count: Int = 0) : Component
+data class CardsLeftGraveyardThisTurnComponent(val count: Int = 0, val creatures: Int = 0) : Component
 
 /**
  * Counts the cards this player has cycled this game, keyed on the cycled card's name. Never
@@ -2039,6 +2064,8 @@ data class SpellsCastThisGameComponent(
  * @property damageCantBePrevented "During that turn, damage can't be prevented" (Alchemist's
  *   Gambit) — global too.
  * @property skipUntapStep "Skip the untap step of that turn" (Savor the Moment).
+ * @property created When this turn was created relative to the other pending ones, whoever takes
+ *   them: the highest goes first (CR 500.7). See [com.wingedsheep.engine.core.ExtraTurnQueue].
  */
 @Serializable
 data class PendingExtraTurn(
@@ -2046,22 +2073,16 @@ data class PendingExtraTurn(
     val powerUpAbilitiesCantBeActivated: Boolean = false,
     val damageCantBePrevented: Boolean = false,
     val skipUntapStep: Boolean = false,
+    val created: Int = 0,
 )
 
 /**
  * A player's extra turns (CR 500.7). [pending] holds the extra turns created for them that haven't
- * begun yet, the one that begins next first: each is pushed on by `TakeExtraTurnExecutor.insertExtraTurn`
- * ("if a player is given multiple extra turns, the extra turn created last takes place first"), and
- * one is spent by `TurnManager` when their next turn begins or is skipped. [begun] is never cleared:
+ * begun yet, the one that begins next first: each is pushed on by `TakeExtraTurnExecutor.insertExtraTurn`,
+ * and spent by `TurnManager` when it begins or is skipped. Which player's comes first is
+ * [com.wingedsheep.engine.core.ExtraTurnQueue]'s to say. [begun] is never cleared:
  * it backs [com.wingedsheep.sdk.scripting.values.DynamicAmount.ExtraTurnsBegunThisGame] — "if you
  * haven't begun an extra turn this game" (H.M.S. Bounty, Unlikely Timeship).
- *
- * The scheduling itself still runs through the opponents' `SkipNextTurnComponent.extraTurnBypasses`;
- * this component only gives the taker's turn its extra-turn identity, which the bypass walk can't:
- * when the taker isn't the active player, the bypass on the active player is spent a turn later.
- * Skipping a pending extra turn needs no repair of those bypasses: the walk simply carries on to the
- * next seat, and the bypassed seats' regular turns come round exactly as if the extra turn never
- * existed.
  */
 @Serializable
 data class ExtraTurnsComponent(val pending: List<PendingExtraTurn> = emptyList(), val begun: Int = 0) : Component
@@ -2226,10 +2247,15 @@ data class DamageSourceIdentity(
  */
 @Serializable
 data class DamageSourcesThisTurnComponent(
-    val sources: Set<DamageSourceIdentity> = emptySet()
+    val sources: Set<DamageSourceIdentity> = emptySet(),
+    val greatestAmount: Int = 0,
+    /** Those that were creatures dealing combat damage to a player (`CREATURES_DEALT_COMBAT_DAMAGE_TO_PLAYER`). */
+    val creaturesThatHitPlayersInCombat: Set<DamageSourceIdentity> = emptySet(),
 ) : Component {
-    fun adding(source: DamageSourceIdentity): DamageSourcesThisTurnComponent =
-        if (source in sources) this else copy(sources = sources + source)
+    fun adding(source: DamageSourceIdentity, amount: Int = 0): DamageSourcesThisTurnComponent = copy(
+        sources = if (source in sources) sources else sources + source,
+        greatestAmount = maxOf(greatestAmount, amount),
+    )
 }
 
 /**
@@ -2640,6 +2666,20 @@ data class CardTypesPutIntoGraveyardFromBattlefieldThisTurnComponent(
 }
 
 /**
+ * The card types of permanents this player controlled that were put into a graveyard from the
+ * battlefield this turn, whoever owned them ("if a land you controlled was put into a graveyard from
+ * the battlefield this turn", The Lady of Otaria). The controller-keyed sibling of
+ * [CardTypesPutIntoGraveyardFromBattlefieldThisTurnComponent].
+ */
+@Serializable
+data class ControlledCardTypesPutIntoGraveyardThisTurnComponent(
+    val types: Set<CardType> = emptySet()
+) : Component {
+    fun with(added: Collection<CardType>): ControlledCardTypesPutIntoGraveyardThisTurnComponent =
+        if (types.containsAll(added)) this else copy(types = types + added)
+}
+
+/**
  * The card types of permanents returned to this player's hand from the battlefield this turn, read
  * off each one's last-known type line — the hand-destination sibling of
  * [CardTypesPutIntoGraveyardFromBattlefieldThisTurnComponent], keyed on the owner the same way
@@ -2681,6 +2721,10 @@ data class CombatDamageReceivedThisTurnComponent(
     val amount: Int = 0
 ) : Component
 
+/** Names captured at combat damage time, independent of the source object's later identity. */
+@Serializable
+data class CombatDamageCreatureNamesComponent(val names: Set<String>) : Component
+
 /**
  * Every source that dealt damage to this player this turn, each frozen as it stood when it dealt the
  * damage ([com.wingedsheep.engine.state.components.battlefield.DamageSourceLki]: controller,
@@ -2703,7 +2747,7 @@ data class DamageReceivedSourcesThisTurnComponent(
     val combatSources: Set<com.wingedsheep.engine.state.components.battlefield.DamageSourceLki> = emptySet(),
     val noncombatSources: Set<com.wingedsheep.engine.state.components.battlefield.DamageSourceLki> = emptySet(),
 ) : Component {
-    /** Record a hit; a source already on record with the same snapshot is not added twice. */
+    /** Keep each noncombat source once in order of its latest hit, for "the last ... that dealt damage". */
     fun adding(
         source: com.wingedsheep.engine.state.components.battlefield.DamageSourceLki,
         isCombatDamage: Boolean,
@@ -2711,7 +2755,7 @@ data class DamageReceivedSourcesThisTurnComponent(
         val key = source.copy(amount = 0)
         return when {
             isCombatDamage -> if (key in combatSources) this else copy(combatSources = combatSources + key)
-            else -> if (key in noncombatSources) this else copy(noncombatSources = noncombatSources + key)
+            else -> copy(noncombatSources = (noncombatSources - key) + key)
         }
     }
 
@@ -2721,29 +2765,24 @@ data class DamageReceivedSourcesThisTurnComponent(
      * snapshots (it changed between first-strike and regular damage) is one source, matching if
      * either snapshot does.
      */
-    fun countMatching(filter: GameObjectFilter, youId: EntityId, combatOnly: Boolean): Int =
+    fun countMatching(filter: GameObjectFilter, youId: EntityId, combatOnly: Boolean, state: com.wingedsheep.engine.state.GameState): Int =
         (if (combatOnly) combatSources else combatSources + noncombatSources)
-            .filter { it.matches(filter, youId) }.distinctBy { it.sourceId ?: it }.size
+            .filter { it.matches(filter, youId, state) }.distinctBy { it.sourceId ?: it }.size
 }
 
 
 /**
- * Pending real turn skips and scheduling bypasses used to insert another player's extra turns.
- * Real skips wait for actual turn occurrences; bypasses are consumed before turn replacements.
- * Re-applying either kind accumulates it without replacing the other kind.
+ * Turns this player will skip ("skip your next turn"). Each waits for a turn of theirs that would
+ * begin, ordinary or extra. Applying it again adds up.
  *
- * @property turns Total pending skips and bypasses (positive while this component is present).
+ * @property turns How many (positive while this component is present).
  */
 @Serializable
-data class SkipNextTurnComponent(
-    val turns: Int = 1,
-    /** Scheduling bypasses for another player's extra turns; these are not actual turn occurrences. */
-    val extraTurnBypasses: Int = 0,
-) : Component
+data class SkipNextTurnComponent(val turns: Int = 1) : Component
 
 /**
  * Marks that an "end the turn" effect (CR 724.1) has resolved this turn and the end-the-turn
- * sequence still needs to run. Placed on the active player when [EndTheTurnEffect] resolves; the
+ * sequence still needs to run. Placed on the active player when [EndTurnOrPhaseEffect] resolves; the
  * executor cannot end the turn itself (it has no access to the turn machinery and the rest of the
  * stack has not finished resolving), so it records the request and the settle boundary
  * ([com.wingedsheep.engine.core.Settler]) carries out the sequence via
@@ -2754,7 +2793,10 @@ data class SkipNextTurnComponent(
  *   source is unknown (defensive — the sequence still runs).
  */
 @Serializable
-data class EndTheTurnRequestedComponent(val sourceId: EntityId? = null) : Component
+data class EndTheTurnRequestedComponent(
+    val sourceId: EntityId? = null,
+    val scope: com.wingedsheep.sdk.scripting.effects.EndingScope = com.wingedsheep.sdk.scripting.effects.EndingScope.TURN,
+) : Component
 
 /**
  * "You choose which creatures attack this turn. You choose which creatures block this turn and how

@@ -126,7 +126,8 @@
                                     "zone": "Library",
                                     "filter": "basicland"
                                 },
-                                "storeAs": "gathered0"
+                                "storeAs": "gathered0",
+                                "search": true
                             },
                             {
                                 "type": "SelectFromCollection",
@@ -148,7 +149,8 @@
                                     "zone": "Library",
                                     "filter": "Shrine"
                                 },
-                                "storeAs": "gathered2"
+                                "storeAs": "gathered2",
+                                "search": true
                             },
                             {
                                 "type": "SelectFromCollection",
@@ -181,7 +183,8 @@
                                 },
                                 "revealed": true
                             },
-                            "ShuffleLibrary"
+                            "ShuffleLibrary",
+                            "EmitLibrarySearchedEvent"
                         ]
                     },
                     "otherwise": {
@@ -4430,7 +4433,7 @@
                 },
                 "binding": "OTHER",
                 "effect": {
-                    "type": "MoveAllLastKnownCounters",
+                    "type": "PutSameCounters",
                     "target": "Self"
                 },
                 "interveningIf": "TriggeringEntityHadCounters",
@@ -7451,27 +7454,32 @@
                             {
                                 "type": "AddSubtype",
                                 "subtype": "Plains",
-                                "target": "IterationEntity"
+                                "target": "IterationEntity",
+                                "fixedWord": true
                             },
                             {
                                 "type": "AddSubtype",
                                 "subtype": "Island",
-                                "target": "IterationEntity"
+                                "target": "IterationEntity",
+                                "fixedWord": true
                             },
                             {
                                 "type": "AddSubtype",
                                 "subtype": "Swamp",
-                                "target": "IterationEntity"
+                                "target": "IterationEntity",
+                                "fixedWord": true
                             },
                             {
                                 "type": "AddSubtype",
                                 "subtype": "Mountain",
-                                "target": "IterationEntity"
+                                "target": "IterationEntity",
+                                "fixedWord": true
                             },
                             {
                                 "type": "AddSubtype",
                                 "subtype": "Forest",
-                                "target": "IterationEntity"
+                                "target": "IterationEntity",
+                                "fixedWord": true
                             }
                         ]
                     }
@@ -10291,7 +10299,7 @@
                     "from": "Battlefield"
                 },
                 "effect": {
-                    "type": "MoveAllLastKnownCounters",
+                    "type": "PutSameCounters",
                     "target": {
                         "type": "BoundVariable",
                         "name": "t0"

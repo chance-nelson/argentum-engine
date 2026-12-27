@@ -1,8 +1,7 @@
 package com.wingedsheep.engine.handlers.actions.ability
 
-import com.wingedsheep.engine.state.components.stack.ChosenTarget
-import com.wingedsheep.engine.state.nameVisibleToAll
-import com.wingedsheep.engine.mechanics.targeting.ControllingOpponentTargets
+import com.wingedsheep.engine.core.ActivateAbilityPutOnLibraryContinuation
+import com.wingedsheep.engine.mechanics.cost.PutOnLibraryCost
 import com.wingedsheep.engine.mechanics.targeting.withTargetConstraints
 
 import com.wingedsheep.engine.handlers.TargetingSourceType
@@ -13,8 +12,6 @@ import com.wingedsheep.engine.core.ActivateAbilityControllerTargetContinuation
 import com.wingedsheep.engine.core.ActivateAbilityDiscardXContinuation
 import com.wingedsheep.engine.core.ActivateAbilityExileFromGraveyardContinuation
 import com.wingedsheep.engine.core.ActivateAbilityExileXFromGraveyardContinuation
-import com.wingedsheep.engine.core.ActivateAbilityOpponentChooserContinuation
-import com.wingedsheep.engine.core.ActivateAbilityOpponentTargetContinuation
 import com.wingedsheep.engine.core.ActivateAbilitySacrificeContinuation
 import com.wingedsheep.engine.core.ActivateAbilityVariablePermanentsContinuation
 import com.wingedsheep.engine.core.ChooseNumberDecision
@@ -62,6 +59,7 @@ internal class ActivationChoicePauses(
     private val castPermissionUtils: com.wingedsheep.engine.legalactions.utils.CastPermissionUtils,
     private val amountEvaluator: com.wingedsheep.engine.handlers.DynamicAmountEvaluator,
 ) {
+    private val opponentTargets = com.wingedsheep.engine.handlers.actions.OpponentChosenTargets(targetFinder)
 
     /**
      * The first choice [activation] still needs, as a paused [ExecutionResult] — or an error when a
@@ -79,6 +77,7 @@ internal class ActivationChoicePauses(
             ?: sacrificeChoice(state, activation)
             ?: putOnLibraryChoice(state, activation)
             ?: revealChoice(state, activation)
+            ?: revealXChoice(state, activation)
             ?: millOrderChoice(state, activation)
             ?: variablePermanentsChoice(state, activation)
             ?: variablePermanentsTargetChoice(state, activation)
@@ -95,12 +94,7 @@ internal class ActivationChoicePauses(
     private fun opponentChosenTargets(state: GameState, activation: Activation): ExecutionResult? {
         val action = activation.action
         if (action.opponentTargetsChosen) return null
-        val fullTargetReqs = activation.targetRequirements
-        val opponentReqs = fullTargetReqs.filter(ControllingOpponentTargets::isOpponentChosen)
-        if (opponentReqs.isEmpty()) return null
-        return pauseForOpponentChosenTargets(
-            state, action, activation.sourceName, fullTargetReqs, opponentReqs
-        )
+        return opponentTargets.ask(state, action, activation.sourceName, activation.targetRequirements)
     }
 
     // -------------------------------------------------------------------
@@ -172,17 +166,24 @@ internal class ActivationChoicePauses(
         val fixedMana = manaXCost?.let { manaSolver.leastManaOwed(state, action.playerId, it) } ?: 0
         val manaMaxX = if (manaXCost?.hasX == true) {
             (manaSolver.getAvailableManaCount(state, action.playerId, spellContext = buildAbilityPaymentContext(
-                activation.cardComponent, state.projectedState, action.sourceId, activation.ability)
+                activation.cardComponent, state.projectedState, action.sourceId, activation.ability, action.playerId)
             ) - fixedMana).coerceAtLeast(0) /
                 manaXCost.xCount.coerceAtLeast(1)
         } else null
         val loyaltyMaxX = if (loyaltyX) {
             castPermissionUtils.maxLoyaltyX(state, action.sourceId, action.playerId)
         } else null
-        val maxX = listOfNotNull(manaMaxX, loyaltyMaxX, counterMaxX).minOrNull() ?: 0
+        val manaCap = listOfNotNull(manaMaxX, loyaltyMaxX, counterMaxX).minOrNull() ?: 0
         // "X can't be 0" abilities (Gogo, Master of Mimicry) set a minimum; clamp it to what the
         // player can actually pay so the decision bounds stay valid.
-        val minX = activation.ability.minimumXValue.coerceAtMost(maxX)
+        val lowestX = activation.ability.minimumXValue.coerceAtMost(manaCap)
+        // "Untap X target lands": the targets are already chosen, so they leave one legal X.
+        val targetsX = effectiveCost.xFixedByTargets(action, activation.targetRequirements)
+        if (targetsX != null && targetsX !in lowestX..manaCap) {
+            return ExecutionResult.error(state, "Can't pay X = $targetsX for $sourceName")
+        }
+        val minX = targetsX ?: lowestX
+        val maxX = targetsX ?: manaCap
         val continuation = ActivateAbilityChooseManaXContinuation(
             action = action
         )
@@ -387,8 +388,7 @@ internal class ActivationChoicePauses(
     }
 
     // -------------------------------------------------------------------
-    // Chosen-card exile cost pause (graveyard or hand; legal-actions submission path).
-    // Also asks for a hand exile cost ("Exile a card from your hand"), same shape.
+    // Chosen-card exile cost pause, including mana abilities that exile a permanent.
     //
     // When the cost is `ExileFromGraveyard(count, filter)` (Rust Harvester:
     // "{2}, {T}, Exile an artifact card from your graveyard: ...") and the
@@ -413,7 +413,7 @@ internal class ActivationChoicePauses(
         // in the pool, and a graveyard holding fewer than `count` matches is dropped because
         // it can't legally supply the whole payment on its own.
         val exileCandidatesByOwner = costHandler
-            .exileCandidatesByOwner(state, exileCost, action.playerId, action.sourceId)
+            .exileCandidatesByOwner(state, exileCost, action.playerId, action.sourceId, activation.effectiveXValue)
             .values
         val matchingCandidates =
             if (exileCost.singleZone) {
@@ -429,7 +429,7 @@ internal class ActivationChoicePauses(
             state, action.playerId, activation.effectiveCost, matchingCandidates, manaSolver,
             excludeSources = if (activation.effectiveCost.hasTapCost()) setOf(action.sourceId) else emptySet(),
             spellContext = buildAbilityPaymentContext(
-                activation.cardComponent, state.projectedState, action.sourceId, activation.ability
+                activation.cardComponent, state.projectedState, action.sourceId, activation.ability, action.playerId
             ),
         )
         if (pricedByCard && exileCandidates.size < exileCost.count) {
@@ -439,6 +439,8 @@ internal class ActivationChoicePauses(
         val plural = if (exileCost.count > 1) "s" else ""
         val prompt = if (exileCost.zone == Zone.STACK) {
             "Select ${exileCost.count} spell$plural you control to exile for ${sourceName}"
+        } else if (exileCost.zone == Zone.BATTLEFIELD && exileCost.exiles) {
+            "Select ${exileCost.count} permanent$plural to exile for $sourceName"
         } else if (exileCost.exiles) {
             val zoneLabel = if (exileCost.zone == Zone.HAND) "your hand" else "graveyard"
             "Select ${exileCost.count} card$plural to exile from $zoneLabel for ${sourceName}"
@@ -614,48 +616,30 @@ internal class ActivationChoicePauses(
         return activation.copy(action = action.copy(costPayment = payment))
     }
 
-    // -------------------------------------------------------------------
-    // Put-from-hand-on-library cost-choice pause (Leashling). Which card goes back is always the
-    // player's choice — it decides their next draw — so pause whenever the choice isn't pre-filled
-    // and there is more than one way to pay. An exactly-sized hand is forced and CostHandler pays it
-    // without a prompt.
-    // -------------------------------------------------------------------
+    /** Pick which cards to move, then their draw order, before spending any of the cost. */
     private fun putOnLibraryChoice(state: GameState, activation: Activation): ExecutionResult? {
         val action = activation.action
-        val putOnLibraryCost = activation.effectiveCost.extractPutOnLibraryCost() ?: return null
-        if (!action.costPayment?.cardsPutOnLibrary.isNullOrEmpty()) return null
-        val hand = state.getZone(com.wingedsheep.engine.state.ZoneKey(action.playerId, Zone.HAND))
-        val candidates = costHandler.findMatchingCardsUnified(
-            state,
-            hand,
-            putOnLibraryCost.filter,
-            action.playerId
-        )
-        if (candidates.size < putOnLibraryCost.count) {
-            return ExecutionResult.error(state, "Not enough cards in hand to pay ${putOnLibraryCost.description}")
+        val cost = activation.effectiveCost.extractPutOnLibraryCost() ?: return null
+        if (cost.count == 0 || !action.costPayment?.cardsPutOnLibrary.isNullOrEmpty()) return null
+        val cards = PutOnLibraryCost.candidates(state, action.playerId, action.sourceId, cost, costHandler.predicateEvaluator)
+        if (cards.size < cost.count) {
+            return ExecutionResult.error(state, "Not enough cards to ${cost.description}")
         }
-        // Forced only when the hand's size says so; a filter that leaves exactly enough matches is
-        // still asked, so the skip doesn't reveal the rest of the hand (#3340).
-        if (hand.size == putOnLibraryCost.count) return null
-        val n = putOnLibraryCost.count
-        val prompt = "Choose ${if (n == 1) "a card" else "$n cards"} to put on top of your library for ${activation.sourceName}"
+        val context = castingContext(action, activation.sourceName)
+        val answer = ActivateAbilityPutOnLibraryContinuation(action, cards, cost.count, cost.placement)
+        // Only a public fact may skip a question. The hand size is public, the number
+        // of cards that pass a filter on the hand is private.
+        val poolSize = if (cost.zone.isHidden) state.getZone(action.playerId, cost.zone).size else cards.size
+        if (poolSize == cost.count) {
+            if (cost.count == 1) return null
+            return PutOnLibraryCost.order(state, action.playerId, context, cards, cost.placement, answer)
+        }
         return state.suspendForDecision(
-            question = { decisionId ->
-                SelectCardsDecision(
-                    id = decisionId,
-                    playerId = action.playerId,
-                    prompt = prompt,
-                    context = castingContext(action, activation.sourceName),
-                    options = candidates,
-                    minSelections = n,
-                    maxSelections = n
-                )
-            },
-            answer = com.wingedsheep.engine.core.ActivateAbilityPutOnLibraryContinuation(
-                action = action,
-                candidates = candidates,
-                count = n
-            )
+            question = { id -> SelectCardsDecision(
+                id, action.playerId, cost.description.replaceFirstChar { it.uppercase() },
+                context, cards, minSelections = cost.count, maxSelections = cost.count
+            ) },
+            answer = answer
         )
     }
 
@@ -664,7 +648,46 @@ internal class ActivationChoicePauses(
     // player's choice — it decides what the opponents learn — so pause whenever the choice isn't
     // pre-filled and the hand isn't exactly the cost's size, as for the put-on-library pause. A
     // shared-color reveal sends its color groups, so the pick stays inside one color.
+    //
+    // "Reveal X cards" (Martyr of Sands) asks the same way with any number allowed, and how many are
+    // picked becomes X; `{X}` mana alongside fixes the number. It is asked even when no card in the
+    // hand matches, since a skip would tell the opponent so. An empty hand has X = 0 already.
     // -------------------------------------------------------------------
+    private fun revealXChoice(state: GameState, activation: Activation): ExecutionResult? {
+        val action = activation.action
+        val cost = activation.effectiveCost.extractRevealXCost() ?: return null
+        if (!action.costPayment?.revealedCards.isNullOrEmpty() || activation.effectiveXValue == 0) return null
+        val hand = state.getZone(ZoneKey(action.playerId, Zone.HAND))
+        val candidates = costHandler.findMatchingCardsUnified(state, hand, cost.filter, action.playerId, action.sourceId)
+        val fixedCount = activation.effectiveXValue
+        if (fixedCount != null) {
+            if (candidates.size < fixedCount) {
+                return ExecutionResult.error(state, "Not enough cards in hand to pay ${cost.description} (X = $fixedCount)")
+            }
+            if (hand.size == fixedCount) return null
+        }
+        val prompt = if (fixedCount != null) "Choose ${quantify(fixedCount, cost.cardNoun)} to reveal for ${activation.sourceName}"
+        else "Choose any number of ${cost.cardNoun}s to reveal for ${activation.sourceName} (X is the number you choose)"
+        return state.suspendForDecision(
+            question = { decisionId ->
+                SelectCardsDecision(
+                    id = decisionId,
+                    playerId = action.playerId,
+                    prompt = prompt,
+                    context = castingContext(action, activation.sourceName),
+                    options = candidates,
+                    minSelections = fixedCount ?: 0,
+                    maxSelections = fixedCount ?: candidates.size
+                )
+            },
+            answer = com.wingedsheep.engine.core.ActivateAbilityRevealContinuation(
+                action = action,
+                candidates = candidates,
+                count = fixedCount
+            )
+        )
+    }
+
     private fun revealChoice(state: GameState, activation: Activation): ExecutionResult? {
         val action = activation.action
         val revealCost = activation.effectiveCost.extractRevealFromHandCost() ?: return null
@@ -672,7 +695,7 @@ internal class ActivationChoicePauses(
         val hand = state.getZone(com.wingedsheep.engine.state.ZoneKey(action.playerId, Zone.HAND))
         val candidates = com.wingedsheep.engine.mechanics.cost.SharedColorRevealCost.eligible(
             state, revealCost,
-            costHandler.findMatchingCardsUnified(state, hand, revealCost.filter, action.playerId)
+            costHandler.findMatchingCardsUnified(state, hand, revealCost.filter, action.playerId, action.sourceId)
         )
         if (candidates.size < revealCost.count) {
             return ExecutionResult.error(state, "Not enough cards in hand to pay ${revealCost.description}")
@@ -809,7 +832,8 @@ internal class ActivationChoicePauses(
 
     // -------------------------------------------------------------------
     // Target pause for an ability whose cost pick announces X — a VariablePermanents cost
-    // (Fabrication Foundry, Radiant Lotus) or a measured discard (Kozilek, the Great Distortion).
+    // (Fabrication Foundry, Radiant Lotus), a measured discard (Kozilek, the Great Distortion) or
+    // "reveal X cards" (Martyr of Bones).
     //
     // The enumerator deliberately surfaces these abilities with no target gathered up front,
     // because a target may be bounded by X ("mana value X or less") and X isn't known until the
@@ -838,7 +862,10 @@ internal class ActivationChoicePauses(
                 amountEvaluator.evaluate(state, amount, boundsContext)
             }
         }
-        if (bounds.none { it.min > 0 }) return null
+        // Optional targets ("up to X target cards", Martyr of Bones) are asked for once: choosing none
+        // is a legal answer, which the resumer records in the group counts.
+        val optionalOnly = bounds.none { it.min > 0 }
+        if (optionalOnly && action.targetGroupCounts != null) return null
         val finder = targetFinder
         val pipelineContext = PredicateContext(
             controllerId = action.playerId,
@@ -864,6 +891,10 @@ internal class ActivationChoicePauses(
                 maxTargets = reqBounds.max ?: if (req.unlimited) legal.size else req.count
             ).withTargetConstraints(state, req, legal)
         }
+        // Nothing to choose: X is 0, or no legal target exists for an optional requirement.
+        if (optionalOnly && requirementInfos.none { it.maxTargets > 0 && legalTargets[it.index].orEmpty().isNotEmpty() }) {
+            return null
+        }
         val prompt = "Choose ${controllerTargetReqsExec.joinToString(" and ") { it.description }} for ${sourceName}"
         val continuation = ActivateAbilityControllerTargetContinuation(
             action = action,
@@ -877,184 +908,13 @@ internal class ActivationChoicePauses(
                     prompt = prompt,
                     context = castingContext(action, sourceName),
                     targetRequirements = requirementInfos,
-                    legalTargets = legalTargets
+                    legalTargets = com.wingedsheep.engine.mechanics.targeting.RequiredTargets.forDecision(
+                        state, action.playerId, requirementInfos, legalTargets
+                    )
                 )
             },
             answer = continuation
         )
-    }
-
-    /**
-     * Raise a [ChooseTargetsDecision] routed to an opponent for an
-     * activated ability's "… of an opponent's choice" target requirement(s) (Cuombajj Witches),
-     * and push the continuation that resumes the activation once the opponent has chosen.
-     *
-     * Legal targets are computed relative to [action].playerId (the ability's controller), so
-     * hexproof/protection/shroud are measured against the controller — exactly the printed ruling
-     * ("an opponent can't target a creature they control with hexproof"). The pause happens before
-     * any cost is paid; cancellation simply pops the frame.
-     */
-    private fun pauseForOpponentChosenTargets(
-        state: GameState,
-        action: ActivateAbility,
-        sourceName: String,
-        fullTargetReqs: List<TargetRequirement>,
-        opponentReqs: List<TargetRequirement>
-    ): ExecutionResult {
-        // The resumer interleaves the controller's and opponent's targets back into one list by
-        // consuming exactly `count` targets per requirement (the positional model
-        // EffectContext.buildNamedTargets uses on resolution). That holds only for fixed-count
-        // requirements; an optional/variable/unlimited one would misalign the cursors. Cuombajj is
-        // the only printed use and is fixed-count — reject the unsupported shape here, before
-        // bothering an opponent with a decision, rather than after the pick on the resume path.
-        if (fullTargetReqs.any { it.minCount != it.count || it.optional || it.unlimited }) {
-            return ExecutionResult.error(
-                state,
-                "Opponent-chosen targets are only supported with fixed-count requirements"
-            )
-        }
-
-        // Only an opponent with something legal to name can make the choice (CR 602.3a).
-        val opponentIds = opponentReqs.fold(state.getOpponents(action.playerId)) { opponents, req ->
-            ControllingOpponentTargets.deciders(state, req, opponents, opponentLegalTargets(state, action, req))
-        }
-        if (opponentIds.isEmpty()) {
-            return ExecutionResult.error(state, "No opponent available to choose a target")
-        }
-        if (opponentIds.size > 1) {
-            return pauseForOpponentTargetChooser(
-                state, action, sourceName, fullTargetReqs, opponentReqs, opponentIds
-            )
-        }
-
-        return pauseForOpponentChosenTargetsForDecider(
-            state = state,
-            action = action,
-            sourceName = sourceName,
-            fullTargetReqs = fullTargetReqs,
-            opponentReqs = opponentReqs,
-            deciderId = opponentIds.single()
-        )
-    }
-
-    private fun pauseForOpponentTargetChooser(
-        state: GameState,
-        action: ActivateAbility,
-        sourceName: String,
-        fullTargetReqs: List<TargetRequirement>,
-        opponentReqs: List<TargetRequirement>,
-        opponentIds: List<EntityId>
-    ): ExecutionResult {
-        val opponentNames = opponentIds.map { opponentId ->
-            state.getEntity(opponentId)
-                ?.get<PlayerComponent>()?.name
-                ?: "Player ${opponentId.value}"
-        }
-        val prompt = "Choose an opponent to choose a target for $sourceName"
-        val continuation = ActivateAbilityOpponentChooserContinuation(
-            action = action,
-            sourceName = sourceName,
-            opponentRequirements = opponentReqs,
-            fullRequirements = fullTargetReqs,
-            opponentIds = opponentIds
-        )
-        return state.suspendForDecision(
-            question = { decisionId ->
-                ChooseOptionDecision(
-                    id = decisionId,
-                    playerId = action.playerId,
-                    prompt = prompt,
-                    context = castingContext(action, sourceName),
-                    options = opponentNames
-                )
-            },
-            answer = continuation
-        )
-    }
-
-    fun pauseForOpponentChosenTargetsForDecider(
-        state: GameState,
-        action: ActivateAbility,
-        sourceName: String,
-        fullTargetReqs: List<TargetRequirement>,
-        opponentReqs: List<TargetRequirement>,
-        deciderId: EntityId
-    ): ExecutionResult {
-        if (!state.getOpponents(action.playerId).contains(deciderId)) {
-            return ExecutionResult.error(state, "Chosen player is not an opponent")
-        }
-
-        val boundOpponentReqs = opponentReqs.map { ControllingOpponentTargets.bind(it, deciderId) }
-        val legalTargets = mutableMapOf<Int, List<EntityId>>()
-        val requirementInfos = boundOpponentReqs.mapIndexed { index, req ->
-            val legal = opponentLegalTargets(state, action, req)
-            if (com.wingedsheep.engine.mechanics.targeting.NumericTargetEquality.eligible(state, legal, req).size < req.effectiveMinCount) {
-                // A required target with no legal choice means the ability can't be activated
-                // (the enumerator gates on this; guard the engine-direct path too).
-                return ExecutionResult.error(state, "No legal target for opponent's choice")
-            }
-            legalTargets[index] = com.wingedsheep.engine.mechanics.targeting.NumericTargetEquality.eligible(state, legal, req)
-            TargetRequirementInfo(
-                index = index,
-                description = ControllingOpponentTargets.describeTo(req, deciderId),
-                mustDifferFromEarlier = req is com.wingedsheep.sdk.scripting.targets.TargetOther,
-                minTargets = req.effectiveMinCount,
-                maxTargets = if (req.unlimited) legal.size else req.count
-            ).withTargetConstraints(state, req, legal)
-        }
-
-        // The prompt is shown to the opponent who is making the choice, so the "of an opponent's
-        // choice" suffix the requirement description carries is redundant noise here — strip it.
-        val prompt = "Choose ${boundOpponentReqs.joinToString(" and ") {
-            ControllingOpponentTargets.describeTo(it, deciderId).removeSuffix(" of an opponent's choice")
-        }} for $sourceName"
-        val continuation = ActivateAbilityOpponentTargetContinuation(
-            action = action,
-            opponentRequirements = boundOpponentReqs,
-            fullRequirements = fullTargetReqs.map { ControllingOpponentTargets.bind(it, deciderId) },
-            deciderId = deciderId
-        )
-        return state.suspendForDecision(
-            question = { decisionId ->
-                ChooseTargetsDecision(
-                    id = decisionId,
-                    playerId = deciderId,
-                    prompt = prompt,
-                    context = castingContext(action, sourceName)
-                        .copy(effectHint = controllerTargetsHint(state, action)),
-                    targetRequirements = requirementInfos,
-                    legalTargets = legalTargets
-                )
-            },
-            answer = continuation
-        )
-    }
-
-    private fun opponentLegalTargets(state: GameState, action: ActivateAbility, req: TargetRequirement): List<EntityId> =
-        targetFinder.findLegalTargets(
-            state, req, action.playerId, action.sourceId,
-            targetingSourceType = TargetingSourceType.ACTIVATED_ABILITY
-        )
-
-    /**
-     * "Alice targets Hill Giant" — the controller chose first (CR 602.3b), and what they chose is
-     * what the opponent's own pick turns on (which creature theirs will fight). Nothing else shows
-     * it yet: the ability isn't on the stack while its targets are being chosen.
-     */
-    private fun controllerTargetsHint(state: GameState, action: ActivateAbility): String? {
-        val names = action.targets.mapNotNull { target ->
-            val id = when (target) {
-                is ChosenTarget.Player -> return@mapNotNull state.getEntity(target.playerId)?.get<PlayerComponent>()?.name
-                is ChosenTarget.Permanent -> target.entityId
-                is ChosenTarget.Spell -> target.spellEntityId
-                is ChosenTarget.Card -> target.cardId
-            }
-            val entity = state.getEntity(id) ?: return@mapNotNull null
-            entity.get<CardComponent>()?.name?.let { nameVisibleToAll(state, id, it) }
-        }
-        if (names.isEmpty()) return null
-        val controller = state.getEntity(action.playerId)?.get<PlayerComponent>()?.name ?: return null
-        return "$controller targets ${names.joinToString(" and ")}"
     }
 
     private fun castingContext(action: ActivateAbility, sourceName: String) = DecisionContext(

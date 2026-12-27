@@ -2,7 +2,9 @@ package com.wingedsheep.engine.handlers.effects
 
 import com.wingedsheep.engine.mechanics.targeting.TargetValidator
 import com.wingedsheep.engine.core.EffectResult
+import com.wingedsheep.engine.core.ZoneChangeEvent
 import com.wingedsheep.engine.core.Outcome
+import com.wingedsheep.engine.handlers.continuations.stateWithOutputsHandedOn
 import com.wingedsheep.engine.event.StateTriggerPoller
 import com.wingedsheep.engine.handlers.DecisionHandler
 import com.wingedsheep.engine.handlers.actions.land.PlayLandHandler
@@ -81,16 +83,16 @@ class EffectExecutorRegistry(
         registerModule(LifeExecutors(zones, amountEvaluator, cardRegistry, replacementProcessor, ::recurse))
         registerModule(DamageExecutors(zones, amountEvaluator, decisionHandler))
         registerModule(PermanentExecutors(::recurse, zones, decisionHandler, amountEvaluator, cardRegistry))
-        registerModule(ManaExecutors(amountEvaluator, cardRegistry, legalActionEnumerator, activateAbilityHandler))
+        registerModule(ManaExecutors(amountEvaluator, cardRegistry, legalActionEnumerator, activateAbilityHandler, ::execute))
         registerModule(TokenExecutors(zones, ::recurse, amountEvaluator, StaticAbilityHandler(cardRegistry), cardRegistry, tokenArtRegistry, targetFinder = targetFinder))
         registerModule(
             LibraryExecutors(::recurse, zones, cardRegistry, castSpellHandler, playLandHandler, targetFinder, legalActionEnumerator)
         )
-        registerModule(StackExecutors(zones, amountEvaluator, cardRegistry, spellCounterer, targetFinder = targetFinder))
+        registerModule(StackExecutors(zones, amountEvaluator, cardRegistry, spellCounterer, targetFinder, ::execute))
         registerModule(InformationExecutors(cardRegistry))
         registerModule(CombatExecutors(amountEvaluator, cardRegistry))
         registerModule(ZonesExecutors(::recurse, zones, cardRegistry, targetFinder = targetFinder))
-        registerModule(LinkedExileExecutors(zones))
+        registerModule(LinkedExileExecutors(zones, ::recurse))
         registerModule(RegenerationExecutors())
         registerModule(BendExecutors())
         registerModule(CompositeExecutors(::recurse, zones, cardRegistry, targetFinder, decisionHandler, amountEvaluator = amountEvaluator, targetValidator = targetValidator, programs = programs))
@@ -172,6 +174,7 @@ class EffectExecutorRegistry(
         val instructionContext = context.withCurrentObjectReferences(state,
             com.wingedsheep.engine.handlers.effects.composite.EffectProgramInterpreter.originFor(effect, context))
         val executed = executor.execute(state, effect, instructionContext)
+            .withDepartureController(context.effectControllerId ?: context.controllerId)
         // An entrant this put onto the battlefield owes its controller an entry-copy order
         // (CR 616.1): ask, then replay this instruction with the answer.
         com.wingedsheep.engine.handlers.effects.copy.GrantedEntryCopy.askIfUnasked(
@@ -186,8 +189,15 @@ class EffectExecutorRegistry(
                 }))
         } else executed
         val references = instructionContext.objectReferences.authorize(result.events)
-        val finished = result.copy(state = com.wingedsheep.engine.handlers.continuations.propagateObjectReferences(result.state, references))
-        val recorded = finished.copy(state = com.wingedsheep.engine.core.ControlHistory.record(finished.state, finished.events))
+        val afterMoves = if (result.events.any { it is ZoneChangeEvent }) {
+            com.wingedsheep.engine.mechanics.GraveyardText.refresh(result.state, cardRegistry)
+        } else result.state
+        val finished = result.copy(state = com.wingedsheep.engine.handlers.continuations.propagateObjectReferences(afterMoves, references))
+        val recorded = finished.copy(
+            state = com.wingedsheep.engine.core.ControlHistory.record(finished.state, finished.events),
+            events = com.wingedsheep.engine.event.ConditionalSelfGrants.freeze(
+                finished.events, finished.state, cardRegistry, predicateEvaluator.conditions),
+        )
         val completed = runReplacementRiders(recorded, context).let { done ->
             // An instruction is one event for "the next time …" replacement grants: one it spent
             // has done its job once the instruction is over (see ActiveReplacements.purgeSpent).
@@ -208,14 +218,15 @@ class EffectExecutorRegistry(
         val drained = com.wingedsheep.engine.replacement.ReplacementRiders.drain(result.state) { s, e, c ->
             execute(s, e, c.copy(resolutionDepth = context.resolutionDepth + 1))
         }
-        return result.copy(state = drained.state, events = result.events + drained.events, outcome = drained.outcome)
+        // A rider that asks a question pauses an instruction that is otherwise over, and a pause
+        // drops a result's outputs: leave them ("the cards put onto the battlefield this way") in
+        // the frame that was on top before the riders ran, for the instructions after this one.
+        val settled = if (drained.outcome !is Outcome.Paused) drained.state else {
+            val beneath = result.stateWithOutputsHandedOn().continuationStack
+            drained.state.copy(continuationStack = beneath + drained.state.continuationStack.drop(beneath.size))
+        }
+        return result.copy(state = settled, events = result.events + drained.events, outcome = drained.outcome)
     }
-
-    /**
-     * Returns the number of registered executors.
-     * Useful for testing and diagnostics.
-     */
-    fun executorCount(): Int = executors.size
 
     /**
      * Returns the effect types that have a registered executor.

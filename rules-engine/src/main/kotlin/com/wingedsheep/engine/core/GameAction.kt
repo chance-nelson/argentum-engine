@@ -96,6 +96,8 @@ data class CastSpell(
      * Ignored when [declaredCostSlot] is null.
      */
     val declaredCostTimes: Int = 1,
+    /** How many of those payments use the second of two repeatable mana costs. */
+    val declaredSecondCostTimes: Int = 0,
     /**
      * Which of the card's optional costs under [declaredCostSlot] this cast pays, by printed
      * position (0 = first). Only meaningful for a card that lists two costs under one slot —
@@ -119,7 +121,11 @@ data class CastSpell(
      * A cast an effect makes while it resolves (cascade, discover, "cast it without paying its mana
      * cost") has no client to announce how it pays an either/or additional cost, so an empty
      * payment would silently take the mana half. When true and [costLeg] is null, the handler asks
-     * the caster which half before any cost is paid (CR 601.2b, 601.2f).
+     * the caster which half before any cost is paid (CR 601.2b, 601.2f). It likewise asks for the X
+     * of an additional cost when [xValue] is null — "sacrifice X creatures", "pay X life", "discard
+     * X cards", any cost whose `SpellCostKind.announceableX` has one. An X inside an either/or cost
+     * ("sacrifice X creatures or pay {3}", which no card prints) is asked once that half is chosen,
+     * so for a spell with targets it comes after them.
      */
     val askCostLeg: Boolean = false,
     /**
@@ -148,6 +154,8 @@ data class CastSpell(
      * caster to choose one before payment. The recipient is independent of targets.
      */
     val giftRecipient: EntityId? = null,
+    /** The opponent who chose the mode, recorded by the casting continuation. */
+    val modeChooserId: EntityId? = null,
     /**
      * Cards in the caster's hand revealed and **spliced** onto this spell (CR 702.47a), in the order
      * their text will be added — the order the effects happen in, after the main spell's own effects
@@ -178,10 +186,9 @@ data class CastSpell(
      * part of casting), exactly as [alternativeCostType] does for alternative costs.
      *
      * `null` means "unspecified" — the handler falls back to its rider-preferring auto-pick. The
-     * graveyard-cast enumerator always stamps it (the chosen permission's entry rider, possibly the
-     * no-rider `GraveyardCastRiderSelection()`); hand-constructed actions and the forage path (whose
-     * finality counter comes from `MayCastCreaturesFromGraveyardWithForageComponent`, not a
-     * `MayCastFromGraveyard` grant) leave it null.
+     * graveyard-cast enumerator stamps the chosen grant's rider (possibly the no-rider
+     * `GraveyardCastRiderSelection()`), forage permission, per-type allowance or competing
+     * once-per-turn play grant so those offers remain distinct from an unspecified cast.
      */
     val graveyardCastRider: GraveyardCastRiderSelection? = null,
     /**
@@ -235,12 +242,22 @@ data class CastSpell(
      */
     val alternativeCostType: AlternativeCostType? = null,
     /**
+     * Whose alternative cost this cast uses when several permanents grant one (Jodah's five colors,
+     * Conspiracy Unraveler's collected evidence), echoed from the legal action. Read only when
+     * [alternativeCostType] is `GRANTED`; null takes the first that covers the spell.
+     */
+    val alternativeCostSource: EntityId? = null,
+    /**
      * The permanent granting the beam me up this cast uses (Scotty), echoed from the legal action;
      * null for the card's printed beam me up. Read only when [alternativeCostType] is `BEAM_ME_UP`.
      */
     val beamMeUpSource: EntityId? = null,
     /** The selected escape cost, echoed from a legal action and checked against current abilities. */
     val escapeAbility: com.wingedsheep.sdk.scripting.KeywordAbility.Escape? = null,
+    /** The selected flashback cost. The server verifies the complete cost against live grants. */
+    val flashbackAbility: com.wingedsheep.sdk.scripting.KeywordAbility.Flashback? = null,
+    /** The selected harmonize payment, checked against the card's live abilities. */
+    val harmonizeAbility: com.wingedsheep.sdk.scripting.KeywordAbility.Harmonize? = null,
     /**
      * How many of [targets] each of the spell's target requirements owns, in requirement order —
      * the boundaries between its instances of the word "target" (CR 601.2c), which a flat list loses
@@ -257,6 +274,20 @@ data class CastSpell(
      * rider, so naming any other one does nothing.
      */
     val topLibraryCastRider: com.wingedsheep.sdk.scripting.effects.ManaSpellRider? = null,
+    /** Use this card's flash permission with delayed sacrifice. Null prefers a free timing grant. */
+    val useFlashSacrifice: Boolean? = null,
+    /** Choose the second fixed price when a card in exile has two foretell costs. */
+    val useOtherFixedCost: Boolean = false,
+    /** The creature type chosen during announcement, before paying for the spell. */
+    val chosenCreatureType: String? = null,
+    /**
+     * Internal resume marker: the opponent who picked this spell's targets "of an opponent's choice"
+     * (Evangelize), now merged into [targets]. Until it is set, [targets] holds only the caster's own
+     * and the cast pauses for the opponent's; a target that opponent has to control is then bound to
+     * them. Only the engine's resumer sets it, re-entering via execute(); validate() rejects a
+     * client action that carries it, as for [ActivateAbility.opponentTargetChooserId].
+     */
+    val opponentTargetChooserId: EntityId? = null,
 ) : GameAction
 
 /**
@@ -290,7 +321,18 @@ data class GraveyardCastRiderSelection(
      * graveyard from the battlefield, exile it and you gain 2 life.'"). Part of the identity so a
      * player holding a riderless grant beside it picks whether their permanent takes the ability.
      */
-    val grantedAbilityOnEntry: com.wingedsheep.sdk.scripting.TriggeredAbility? = null
+    val grantedAbilityOnEntry: com.wingedsheep.sdk.scripting.TriggeredAbility? = null,
+    /** Distinguish a one-shot grant relaxing colored costs from a normal-cost permission. */
+    val withAnyManaColor: Boolean = false,
+    /** A permanent played under this permission is exiled if it would leave the battlefield. */
+    val exileOnLeave: Boolean = false,
+    val entersTapped: Boolean = false,
+    /** Use the permission that requires foraging and gives the creature a finality counter. */
+    val forage: Boolean = false,
+    /** Spend a per-type graveyard play allowance for this permanent type. */
+    val permanentType: com.wingedsheep.sdk.core.CardType? = null,
+    /** Choose this once-per-turn play grant when a per-type allowance could also pay. */
+    val oncePerTurnPlaySource: EntityId? = null,
 )
 
 /**
@@ -564,8 +606,18 @@ data class ActivateAbility(
     /** Explicit per-requirement target counts for each mode occurrence. */
     val modeTargetGroupCountsOrdered: List<List<Int>> = emptyList(),
     /** Per-mode target bindings, aligned with chosenModes, in addition to outer ability targets. */
-    val modeTargetsOrdered: List<List<ChosenTarget>> = emptyList()
-) : GameAction
+    val modeTargetsOrdered: List<List<ChosenTarget>> = emptyList(),
+    /** Decline the optional {0} alternative and pay the ordinary power-up cost, including reductions. */
+    val payPrintedCost: Boolean = false,
+    /** Player whose state defines X for this activation. This is an announcement, not a target. */
+    val xPlayerId: EntityId? = null,
+) : GameAction {
+    companion object {
+        // The hand menu uses an ability id as its wire handle. This is a permission on the
+        // card, never an activated ability that could be copied, countered or prohibited.
+        internal val DISCARD_FROM_HAND = AbilityId("special_discard_from_hand")
+    }
+}
 
 // =============================================================================
 // Cycling Actions
@@ -598,7 +650,9 @@ data class CycleCard(
     val paymentStrategy: PaymentStrategy = PaymentStrategy.AutoPay,
     val xValue: Int? = null,
     val grantedBy: EntityId? = null,
-    val costPayment: AdditionalCostPayment? = null
+    val costPayment: AdditionalCostPayment? = null,
+    /** Decline an available {0} alternative and pay the ordinary cycling cost. */
+    val payPrintedCost: Boolean = false
 ) : GameAction
 
 /**
@@ -661,7 +715,10 @@ data class ForetellCard(
 data class IgnoreStaticEffect(
     override val playerId: EntityId,
     val sourceId: EntityId,
-    val paymentStrategy: PaymentStrategy = PaymentStrategy.AutoPay
+    val paymentStrategy: PaymentStrategy = PaymentStrategy.AutoPay,
+    val sacrificeId: EntityId? = null,
+    /** The cards the payer chose from their graveyard instead of sacrificing a permanent. */
+    val exiledCards: List<EntityId> = emptyList(),
 ) : GameAction
 
 /**
@@ -745,6 +802,8 @@ data class SuspendCardFromHand(
  *   set it counts that permanent's typecycling grants instead.
  * @property grantedBy Null for a printed typecycling ability, else the permanent whose
  *   `GrantCyclingToCardsInHand` grants it (Homing Sliver).
+ * @property costPayment The permanents chosen for a sacrifice the board adds to the cost (Drought), in
+ *   `sacrificedPermanents`. Null on a bare submission — the handler then asks when there is a choice.
  */
 @Serializable
 @SerialName("TypecycleCard")
@@ -753,7 +812,10 @@ data class TypecycleCard(
     val cardId: EntityId,
     val paymentStrategy: PaymentStrategy = PaymentStrategy.AutoPay,
     val variantIndex: Int = 0,
-    val grantedBy: EntityId? = null
+    val grantedBy: EntityId? = null,
+    val costPayment: AdditionalCostPayment? = null,
+    /** Decline an available {0} alternative and pay the ordinary cycling cost. */
+    val payPrintedCost: Boolean = false
 ) : GameAction
 
 // =============================================================================
@@ -863,7 +925,9 @@ data class SubmitDecision(
 @Serializable
 @SerialName("TakeMulligan")
 data class TakeMulligan(
-    override val playerId: EntityId
+    override val playerId: EntityId,
+    /** Use the opening-hand action instead of taking a mulligan. */
+    val exileAndRedraw: Boolean = false
 ) : GameAction
 
 /**

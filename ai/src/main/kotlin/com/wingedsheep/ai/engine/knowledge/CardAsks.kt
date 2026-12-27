@@ -28,6 +28,7 @@ import com.wingedsheep.sdk.scripting.GrantFlashToSpellType
 import com.wingedsheep.sdk.scripting.GrantKeyword
 import com.wingedsheep.sdk.scripting.GrantKeywordToOwnSpells
 import com.wingedsheep.sdk.scripting.GrantProtection
+import com.wingedsheep.sdk.scripting.GrantProtectionFromToGroup
 import com.wingedsheep.sdk.scripting.GrantTriggeredAbility
 import com.wingedsheep.sdk.scripting.GrantWard
 import com.wingedsheep.sdk.scripting.KeywordAbility
@@ -245,7 +246,8 @@ internal object CardAsks {
 
     /**
      * Whether a sacrifice cost over [filter] can only take permanents that aren't creatures —
-     * "Sacrifice a land" (Hammer of Purphoros), "sacrifice a noncreature artifact". Such a cost is
+     * "Sacrifice a land" (Hammer of Purphoros), "sacrifice a noncreature artifact", "sacrifice a
+     * Food" (Gilded Goose). Such a cost is
      * no outlet for a death deck: what it eats doesn't die. (A land creature such as Dryad Arbor
      * is the rare exception; a static reading takes the printed filter at its word.)
      */
@@ -253,8 +255,19 @@ internal object CardAsks {
         if (filter.anyOf.isNotEmpty()) return false
         val predicates = filter.cardPredicates
         return CardPredicate.IsCreature !in predicates &&
-            (CardPredicate.IsNoncreature in predicates || CardPredicate.IsLand in predicates)
+            (CardPredicate.IsNoncreature in predicates || CardPredicate.IsLand in predicates || predicates.any(::namesInertArtifacts))
     }
+
+    /** "Food", "Clue or Treasure": usually a noncreature token. A Gingerbrute is the rare exception, as Dryad Arbor is above. */
+    private fun namesInertArtifacts(predicate: CardPredicate): Boolean = when (predicate) {
+        is CardPredicate.HasSubtype -> predicate.subtype.value in INERT_ARTIFACT_TYPES
+        is CardPredicate.HasAnyOfSubtypes ->
+            predicate.subtypes.isNotEmpty() && predicate.subtypes.all { it.value in INERT_ARTIFACT_TYPES }
+        else -> false
+    }
+
+    /** Every artifact type but the ones crewing or stationing turns into creatures. */
+    private val INERT_ARTIFACT_TYPES: Set<String> = Subtype.ALL_ARTIFACT_TYPES - setOf("Vehicle", "Spacecraft")
 
     /** Whether [atom] sacrifices something that can be a creature — a cost a death deck can feed. */
     internal fun sacrificesCreatures(atom: CostAtom): Boolean =
@@ -439,6 +452,7 @@ internal object CardAsks {
             is GrantActivatedAbility -> ability.filter
             is GrantWard -> ability.filter
             is GrantProtection -> ability.filter
+            is GrantProtectionFromToGroup -> ability.filter
             is CantBeBlocked -> ability.filter
             // "Creatures with defender you control can attack as though they didn't have defender",
             // "as long as equipped creature has defender, it can attack …" (Warmonger's Chariot):
@@ -469,7 +483,7 @@ internal object CardAsks {
     }
 
     private fun opponents(filter: GameObjectFilter): Boolean =
-        filter.controllerPredicate in OPPONENT_SCOPES || filter.anyOf.any(::opponents)
+        filter.controllerPredicate in OPPONENT_SCOPES || CardIntentAnalyzer.someoneElsesOrOwned(filter.controllerPredicate) || filter.anyOf.any(::opponents)
 
     private fun namesCreatureType(filter: GameObjectFilter): Boolean = namesSubtypeIn(filter, CREATURE_TYPES)
 
@@ -495,8 +509,6 @@ internal object CardAsks {
     )
 
     private val OPPONENT_SCOPES: Set<ControllerPredicate> = setOf(
-        ControllerPredicate.ControlledByOpponent,
-        ControllerPredicate.OwnedByOpponent,
         ControllerPredicate.ControlledByDefendingPlayer,
         ControllerPredicate.ControlledByTargetOpponent,
     )

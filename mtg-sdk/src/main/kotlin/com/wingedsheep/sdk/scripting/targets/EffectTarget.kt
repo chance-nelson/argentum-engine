@@ -1,9 +1,12 @@
 package com.wingedsheep.sdk.scripting.targets
 
+import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.filters.unified.TargetFilter
+import com.wingedsheep.sdk.scripting.text.TextReplaceable
+import com.wingedsheep.sdk.scripting.text.TextReplacer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -19,14 +22,14 @@ import kotlinx.serialization.Serializable
  * (CR 400.7), while a value read of it falls back to last-known information (CR 608.2h).
  */
 @Serializable
-sealed interface EffectTarget {
+sealed interface EffectTarget : TextReplaceable<EffectTarget> {
     val description: String
 
     /**
      * A reference that names exactly one entity — the source, a chosen target, the triggering
      * object, a permanent paid as a cost, the object a loop is visiting, and so on — as opposed to
      * a player role ([Controller], [PlayerRef], the `ControllerOf…` family) or a set of objects
-     * ([GroupRef], [FilteredTarget], [EachDamagedBySourceThisGame]).
+     * ([GroupRef], [EachDamagedBySourceThisGame]).
      *
      * Slots that read one object's characteristics take this type, so a group or a player role is
      * unrepresentable there: `CardPredicate.SharesColorWith(entity)`,
@@ -255,17 +258,11 @@ sealed interface EffectTarget {
     @Serializable
     data class GroupRef(val filter: GroupFilter) : EffectTarget {
         override val description: String = filter.description
-    }
 
-    /**
-     * FILTERED TARGET: Refers to a target matching a composable filter.
-     * For cases where ContextTarget isn't appropriate (e.g., dynamic effect targets
-     * not bound at cast time).
-     */
-    @SerialName("FilteredTarget")
-    @Serializable
-    data class FilteredTarget(val filter: TargetFilter) : EffectTarget {
-        override val description: String = "target ${filter.description}"
+        override fun applyTextReplacement(replacer: TextReplacer): EffectTarget {
+            val newFilter = filter.applyTextReplacement(replacer)
+            return if (newFilter !== filter) copy(filter = newFilter) else this
+        }
     }
 
     /**
@@ -501,10 +498,29 @@ sealed interface EffectTarget {
     }
 
     /**
+     * PUT INTO GRAVEYARD AS COST: a card put from exile into its owner's graveyard to pay this
+     * spell's or ability's cost (`Costs.PutFromExileIntoGraveyard(...)`), by index — "that card".
+     * A value or name read of it always uses what was captured as the cost was paid (CR 608.2h), so
+     * it survives the card leaving the graveyard, or a replacement effect sending it elsewhere.
+     *
+     * **Resolution-only** (no projection meaning). Used by Jester's Scepter: "Counter target spell if
+     * it has the same name as that card."
+     *
+     * @property index Which card to reference (defaults to the first/only one).
+     */
+    @SerialName("PutIntoGraveyardAsCost")
+    @Serializable
+    data class PutIntoGraveyardAsCost(val index: Int = 0) : SingleEntity {
+        override val description: String = "that card"
+    }
+
+    /**
      * SACRIFICED AS COST: a permanent sacrificed to pay this spell/ability's cost, by index —
      * "the sacrificed creature". A value read of it ("damage equal to the sacrificed creature's
      * power") uses the snapshot taken as the cost was paid (CR 608.2h), since the permanent is
-     * gone by resolution.
+     * gone by resolution. What the resolution itself sacrifices is appended to the same list, after
+     * every permanent sacrificed as a cost, a casualty creature included: a spell reads the one its
+     * own instruction sacrifices through `PipelineBuilder.sacrificing`.
      */
     @SerialName("SacrificedAsCost")
     @Serializable
@@ -663,6 +679,19 @@ sealed interface EffectTarget {
     @Serializable
     data object ControllerOfDamageSource : EffectTarget {
         override val description: String = "its controller"
+    }
+
+    /** Controller at damage time, selected on resolution without targeting that player. */
+    @SerialName("LastDamageSourceController")
+    @Serializable
+    data class LastDamageSourceController(val filter: GameObjectFilter) : EffectTarget {
+        override val description: String =
+            "the controller of the last ${filter.description} that dealt noncombat damage to you this turn"
+
+        override fun applyTextReplacement(replacer: TextReplacer): EffectTarget {
+            val newFilter = filter.applyTextReplacement(replacer)
+            return if (newFilter !== filter) copy(filter = newFilter) else this
+        }
     }
 }
 

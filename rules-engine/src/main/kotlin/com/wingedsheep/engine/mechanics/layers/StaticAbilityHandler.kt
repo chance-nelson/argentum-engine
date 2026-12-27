@@ -1,8 +1,10 @@
 package com.wingedsheep.engine.mechanics.layers
 
 import com.wingedsheep.engine.state.components.battlefield.GrantsDamageAsThoughSourceHadComponent
+import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.scripting.DamageAsThoughSourceHad
+import com.wingedsheep.sdk.scripting.RevealChosenOpponentDraws
 import com.wingedsheep.sdk.scripting.SpendManaAsColor
 import com.wingedsheep.sdk.scripting.SetColors
 import com.wingedsheep.sdk.scripting.conditions.Condition
@@ -30,6 +32,7 @@ import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.GrantsDredgeToGraveyardCardsComponent
 import com.wingedsheep.engine.state.components.identity.GrantsMadnessToOwnedCardsComponent
 import com.wingedsheep.engine.state.components.identity.RoomFaceStatics
+import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.model.CardDefinition
 import com.wingedsheep.sdk.scripting.DoubleDamage
 import com.wingedsheep.sdk.scripting.ModifyDamageAmount
@@ -58,6 +61,7 @@ import com.wingedsheep.sdk.scripting.GrantProtection
 import com.wingedsheep.sdk.scripting.GrantSubtype
 import com.wingedsheep.sdk.scripting.GrantChosenSubtype
 import com.wingedsheep.sdk.scripting.IsAllCreatureTypes
+import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.GrantCardType
 import com.wingedsheep.sdk.scripting.RemoveCardType
 import com.wingedsheep.sdk.scripting.GrantSupertype
@@ -96,6 +100,7 @@ import com.wingedsheep.sdk.scripting.OpponentsCantCauseYouTo
 import com.wingedsheep.sdk.scripting.StationUsingToughness
 import com.wingedsheep.sdk.scripting.AdditionalAttackTriggers
 import com.wingedsheep.sdk.scripting.AdditionalCastOrCopyTriggers
+import com.wingedsheep.sdk.scripting.AdditionalDamageTriggers
 import com.wingedsheep.sdk.scripting.AdditionalLifeGainTriggers
 import com.wingedsheep.sdk.scripting.AdditionalDungeonRoomTriggers
 import com.wingedsheep.sdk.scripting.AdditionalDeathTriggers
@@ -178,16 +183,19 @@ import com.wingedsheep.sdk.scripting.RestrictSpellsCastPerTurn
 import com.wingedsheep.sdk.scripting.RevealFirstDrawEachTurn
 import com.wingedsheep.sdk.scripting.WinCoinFlips
 import com.wingedsheep.sdk.scripting.RevealTopOfLibrary
-import com.wingedsheep.sdk.scripting.SuppressHexproofForGroup
+import com.wingedsheep.sdk.scripting.SuppressTargetingKeywordForGroup
 import com.wingedsheep.sdk.scripting.SuppressWardForGroup
 import com.wingedsheep.sdk.scripting.UntapDuringOtherUntapSteps
 import com.wingedsheep.sdk.scripting.UntapFilteredDuringOtherUntapSteps
 import com.wingedsheep.sdk.scripting.UntapLimitPerStep
+import com.wingedsheep.sdk.scripting.SacrificePerManaSymbol
+import com.wingedsheep.sdk.scripting.ReplaceUntapWithCounterRemoval
 import com.wingedsheep.sdk.scripting.UntapSelfDuringOtherUntapSteps
 import com.wingedsheep.sdk.scripting.conditions.Exists
 import com.wingedsheep.sdk.scripting.conditions.IsYourTurn
 import com.wingedsheep.sdk.scripting.conditions.NotCondition
 import com.wingedsheep.sdk.scripting.GrantKeyword
+import com.wingedsheep.sdk.scripting.KeywordGrantReach
 import com.wingedsheep.sdk.scripting.GrantLandwalkOfChosenType
 import com.wingedsheep.sdk.scripting.RemoveKeywordStatic
 import com.wingedsheep.sdk.scripting.CantBeBlockedWhilePropertyAtMost
@@ -237,7 +245,9 @@ class StaticAbilityHandler(
         fun lowerZoneScoped(staticAbilities: List<StaticAbility>): ZoneStaticEffectsComponent? {
             val scoped = staticAbilities.filterIsInstance<ZoneScopedStaticAbility>()
             if (scoped.isEmpty()) return null
-            val zones = scoped.flatMapTo(LinkedHashSet()) { it.activeZones }
+            // Stack statics are read from the spell at query time, including copies.
+            val zones = scoped.flatMapTo(LinkedHashSet()) { it.activeZones } - com.wingedsheep.sdk.core.Zone.STACK
+            if (zones.isEmpty()) return null
             val effects = LinkedHashMap<com.wingedsheep.sdk.core.Zone, List<ContinuousEffectData>>()
             val costModifiers = LinkedHashMap<com.wingedsheep.sdk.core.Zone, List<ModifySpellCost>>()
             for (zone in zones) {
@@ -310,7 +320,7 @@ class StaticAbilityHandler(
         // would wrongly override an older "all creatures are black" (CR 613.3: CDAs apply first).
         val foldedCdas = cardDefinition.selfDefinedSubtypes
         val foldsColorCda = cardDefinition.selfDefinedColors != null
-        val allStaticAbilities = RoomFaceStatics.activeStaticAbilities(container, cardDefinition)
+        val allStaticAbilities = RoomFaceStatics.printedStaticAbilities(container, cardDefinition)
             .filterNot { it is GrantSubtype && it.filter == GroupFilter.source() && com.wingedsheep.sdk.core.Subtype(it.subtype) in foldedCdas }
             .filterNot { foldsColorCda && it is com.wingedsheep.sdk.scripting.SetColors && it.isSelfColorShape } +
             container.get<CardComponent>()?.copyStaticAbilities.orEmpty() +
@@ -468,14 +478,16 @@ class StaticAbilityHandler(
         }
 
         // Add component for "permanents matching filter (and the named players) can be targeted as
-        // though they didn't have hexproof"
-        val suppressHexproof = allStaticAbilities
-            .filterIsInstance<com.wingedsheep.sdk.scripting.SuppressHexproofForGroup>()
-        if (suppressHexproof.isNotEmpty()) {
+        // though they didn't have hexproof / shroud"
+        val suppressTargeting = allStaticAbilities
+            .filterIsInstance<com.wingedsheep.sdk.scripting.SuppressTargetingKeywordForGroup>()
+        if (suppressTargeting.isNotEmpty()) {
+            val (hexproof, shroud) = suppressTargeting.partition { it.keyword == Keyword.HEXPROOF }
             result = result.with(
                 SuppressesHexproofForGroupComponent(
-                    filters = suppressHexproof.map { it.filter },
-                    players = suppressHexproof.mapNotNull { it.players }
+                    filters = hexproof.map { it.filter },
+                    players = hexproof.mapNotNull { it.players },
+                    shroudFilters = shroud.map { it.filter }
                 )
             )
         }
@@ -610,8 +622,8 @@ class StaticAbilityHandler(
      *
      * An ability that lowers to more than one effect (an animate/transform ability, a
      * [com.wingedsheep.sdk.scripting.CompositeStaticAbility], Blood Moon's type+ability pair, ...)
-     * is one continuous effect spanning multiple layers: its affected-object set must be locked in
-     * at the first layer and reused in the rest, and it keeps applying even if the ability is
+     * is one continuous effect spanning multiple layers: each affected-object set it names must be
+     * locked in at the first layer that uses it and reused in the rest, and it keeps applying even if the ability is
      * removed mid-sequence. The shared groupId lets [StateProjector] enforce that. Single-effect
      * abilities need no grouping and keep a null groupId. The id is the ability's index in this
      * list — stable and unique per source permanent (the lock key also includes the source id, so
@@ -640,7 +652,7 @@ class StaticAbilityHandler(
             is TransformPermanent -> convertTransformPermanent(ability)
             // A CompositeStaticAbility is one printed ability whose single effect spans several
             // layers (CR 613.6): flatten its component abilities. The shared groupId is stamped by
-            // toGroupedEffectData at the call site, so the whole bundle locks one affected set.
+            // toGroupedEffectData at the call site, so parts with the same filter lock one affected set.
             is CompositeStaticAbility -> ability.abilities.flatMap { convertStaticAbilities(it) }
             // A ConditionalStaticAbility wrapping a multi-effect ability (e.g. TransformPermanent)
             // must lower through the plural converter too, then gate every resulting effect on the
@@ -710,9 +722,11 @@ class StaticAbilityHandler(
             ))
         }
 
+        // All five together are "every basic land type", which prints none of them.
+        val unprinted = Subtype.ALL_BASIC_LAND_TYPES.takeIf(ability.addSubtypes::containsAll).orEmpty()
         for (subtype in ability.addSubtypes) {
             effects.add(ContinuousEffectData(
-                modification = Modification.AddSubtype(subtype),
+                modification = Modification.AddSubtype(subtype, fixedWord = subtype in unprinted),
                 affectsFilter = filter
             ))
         }
@@ -746,7 +760,7 @@ class StaticAbilityHandler(
         val filter = convertGroupFilter(ability.filter)
         return listOf(
             ContinuousEffectData(
-                modification = Modification.SetBasicLandTypes(ability.landTypes),
+                modification = Modification.SetBasicLandTypes(ability.landTypes, ability.fixedWord),
                 affectsFilter = filter
             ),
             // Setting basic land types strips only rules-text abilities (CR 305.7); the empty set
@@ -794,7 +808,7 @@ class StaticAbilityHandler(
         }
 
         // Layer 4 (TYPE): "is a [creature type]" — replace only the creature types (CR 205.1a).
-        if (ability.setCreatureSubtypes.isNotEmpty()) {
+        if (ability.setCreatureSubtypes.isNotEmpty() || ability.clearCreatureSubtypes) {
             effects.add(ContinuousEffectData(
                 modification = Modification.SetCreatureSubtypes(ability.setCreatureSubtypes),
                 affectsFilter = filter
@@ -824,6 +838,7 @@ class StaticAbilityHandler(
             is ModifySpellCost -> if (ability.optionalLifePayment != null) ContinuousEffectData(
                 modification = Modification.GrantStaticAbility(ability), affectsFilter = AffectsFilter.Self,
             ) else null
+            is com.wingedsheep.sdk.scripting.ColorlessDamageSources,
             is com.wingedsheep.sdk.scripting.Enlist -> ContinuousEffectData(
                 modification = Modification.GrantStaticAbility(ability),
                 affectsFilter = AffectsFilter.Self,
@@ -845,6 +860,9 @@ class StaticAbilityHandler(
             // and a ConditionalStaticAbility gate is honored by projection itself.
             // Read by the untap step (BeginningPhaseManager) from each permanent's projected statics,
             // so a printed one and one granted by GrantStaticAbility (Urban Burgeoning) both count.
+            is com.wingedsheep.sdk.scripting.ReplaceColoredMana,
+            is SacrificePerManaSymbol,
+            is ReplaceUntapWithCounterRemoval,
             is UntapSelfDuringOtherUntapSteps -> ContinuousEffectData(
                 modification = Modification.GrantStaticAbility(ability),
                 affectsFilter = AffectsFilter.Self,
@@ -866,6 +884,7 @@ class StaticAbilityHandler(
             )
             // Read at every targeting site from the holder's projected statics
             // (UntargetableByRules.zoneLocks), so losing all abilities lifts the lock.
+            is com.wingedsheep.sdk.scripting.OpponentsMustTargetSubtype,
             is com.wingedsheep.sdk.scripting.CardsInZonesCantBeTargeted -> ContinuousEffectData(
                 modification = Modification.GrantStaticAbility(ability),
                 affectsFilter = AffectsFilter.Self,
@@ -901,7 +920,7 @@ class StaticAbilityHandler(
             )
             is com.wingedsheep.sdk.scripting.CanAttackAsThoughHasty -> {
                 ContinuousEffectData(
-                    modification = Modification.CanAttackAsThoughHasty,
+                    modification = Modification.CanAttackAsThoughHasty(ability.defendingPlayers),
                     affectsFilter = if (ability.filter.scope is com.wingedsheep.sdk.scripting.filters.unified.Scope.Battlefield) {
                         AffectsFilter.Generic(ability.filter)
                     } else {
@@ -915,10 +934,19 @@ class StaticAbilityHandler(
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
             }
-            is GrantKeyword -> {
-                ContinuousEffectData(
-                    modification = Modification.GrantKeyword(ability.keyword),
+            is GrantKeyword -> when (ability.reach) {
+                KeywordGrantReach.PERMANENTS -> ContinuousEffectData(
+                    modification = Modification.GrantKeyword(ability.keyword, ability.fixedWord),
                     affectsFilter = convertGroupFilter(ability.filter)
+                )
+                // No affectsFilter: the effect marks its own source, and the readers of a card off
+                // the battlefield ask [ProjectedState.offBattlefieldGrantedKeywords].
+                KeywordGrantReach.OWNED_CARDS_OFF_BATTLEFIELD -> ContinuousEffectData(
+                    modification = Modification.GrantKeywordOffBattlefield(
+                        ability.keyword,
+                        com.wingedsheep.sdk.scripting.GameObjectFilter(cardPredicates = ability.filter.baseFilter.cardPredicates),
+                        ability.fixedWord
+                    )
                 )
             }
             is GrantWard -> {
@@ -954,10 +982,11 @@ class StaticAbilityHandler(
                 ContinuousEffectData(
                     // A chosen card type or subtype is bound to this permanent's entry choice, read at apply time.
                     modification = if (com.wingedsheep.engine.mechanics.targeting.ProtectionKeywords.isSourceBound(scope)) {
-                        Modification.GrantProtectionFromChosen(scope)
+                        Modification.GrantProtectionFromChosen(scope, ability.spares)
                     } else {
                         Modification.GrantProtectionFrom(
-                            com.wingedsheep.engine.mechanics.targeting.ProtectionKeywords.keywordsFor(scope)
+                            com.wingedsheep.engine.mechanics.targeting.ProtectionKeywords.keywordsFor(scope),
+                            ability.spares
                         )
                     },
                     affectsFilter = convertGroupFilter(ability.filter)
@@ -965,7 +994,7 @@ class StaticAbilityHandler(
             }
             is GrantProtectionFromControlledColors -> {
                 ContinuousEffectData(
-                    modification = Modification.GrantProtectionFromControlledColors(ability.spares),
+                    modification = Modification.GrantProtectionFromControlledColors(ability.spares, ability.qualities),
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
             }
@@ -974,7 +1003,8 @@ class StaticAbilityHandler(
                     modification = Modification.GrantKeywordsOfCards(
                         keywords = ability.keywords.mapTo(linkedSetOf()) { it.name },
                         families = ability.families,
-                        cards = ability.cards
+                        cards = ability.cards,
+                        requiredCounter = ability.requiredCounter,
                     ),
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
@@ -986,12 +1016,8 @@ class StaticAbilityHandler(
                 )
             }
             is GrantProtectionFromCardType -> {
-                // Projected as the keyword PROTECTION_FROM_CARDTYPE_<TYPE>; enforced at targeting
-                // by TargetValidator.checkProtectionFromCardType.
                 ContinuousEffectData(
-                    modification = Modification.GrantKeyword(
-                        "PROTECTION_FROM_CARDTYPE_${ability.cardType.name}"
-                    ),
+                    modification = Modification.GrantProtectionFromCardType(ability.cardType.name, ability.spares),
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
             }
@@ -1019,7 +1045,10 @@ class StaticAbilityHandler(
             }
             is ModifyStats -> {
                 ContinuousEffectData(
-                    modification = Modification.ModifyPowerToughness(ability.powerBonus, ability.toughnessBonus),
+                    modification = Modification.ModifyPowerToughness(
+                        ability.powerBonus, ability.toughnessBonus,
+                        crossZoneReach(ability.filter, ability.includeControlledSpells, ability.includeOwnedCardsOutsideBattlefield)
+                    ),
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
             }
@@ -1079,7 +1108,7 @@ class StaticAbilityHandler(
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
             }
-            is MustAttack -> when (ability.defender) {
+            is MustAttack -> if (ability.joins != null) null else when (ability.defender) {
                 MustAttackDefender.Any -> ContinuousEffectData(
                     modification = Modification.SetMustAttack,
                     affectsFilter = convertGroupFilter(ability.filter)
@@ -1096,10 +1125,15 @@ class StaticAbilityHandler(
                 )
                 // Whether it binds a creature depends on who is declaring attackers, so it is
                 // enforced at declaration (DirectedAttackRequirements), never projected.
+                MustAttackDefender.OpponentWithMostLife,
                 MustAttackDefender.EnchantedCreatureController -> null
                 // Rejected by MustAttack's init: only a resolved group effect names its source.
                 MustAttackDefender.Source -> null
             }
+            is com.wingedsheep.sdk.scripting.DesignationControlsEnchantedPermanent -> ContinuousEffectData(
+                modification = Modification.ChangeControllerToHolder(ability.designation),
+                affectsFilter = AffectsFilter.AttachedPermanent
+            )
             is ControlEnchantedPermanent -> {
                 // "You control enchanted permanent" - Layer 2 control-changing effect
                 // The actual newControllerId is resolved dynamically by the StateProjector
@@ -1120,7 +1154,10 @@ class StaticAbilityHandler(
             }
             is GrantSubtype -> {
                 ContinuousEffectData(
-                    modification = Modification.AddSubtype(ability.subtype),
+                    modification = Modification.AddSubtype(
+                        ability.subtype,
+                        crossZoneReach(ability.filter, spells = false, ownedCards = ability.includeOwnedCardsOutsideBattlefield)
+                    ),
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
             }
@@ -1128,7 +1165,8 @@ class StaticAbilityHandler(
                 ContinuousEffectData(
                     modification = Modification.AddChosenSubtype(
                         includeControlledSpells = ability.includeControlledSpells,
-                        includeOwnedCardsOutsideBattlefield = ability.includeOwnedCardsOutsideBattlefield
+                        includeOwnedCardsOutsideBattlefield = ability.includeOwnedCardsOutsideBattlefield,
+                        replacesCreatureTypes = ability.replacesCreatureTypes
                     ),
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
@@ -1144,22 +1182,20 @@ class StaticAbilityHandler(
             }
             is GrantSupertype -> {
                 ContinuousEffectData(
-                    modification = Modification.AddType(ability.supertype),
+                    modification = Modification.AddType(
+                        ability.supertype.uppercase(),
+                        crossZoneReach(
+                            ability.filter, spells = false, ownedCards = ability.ownedZones.isNotEmpty(),
+                            zones = ability.ownedZones
+                        )
+                    ),
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
             }
             is GrantCardType -> {
-                val crossZone = if (ability.includeControlledSpells || ability.includeOwnedCardsOutsideBattlefield) {
-                    Modification.CrossZoneReach(
-                        includeControlledSpells = ability.includeControlledSpells,
-                        includeOwnedCardsOutsideBattlefield = ability.includeOwnedCardsOutsideBattlefield,
-                        // Off the battlefield only the card predicates qualify an object; the
-                        // controller/state half of the filter describes the battlefield group.
-                        eligibility = com.wingedsheep.sdk.scripting.GameObjectFilter(
-                            cardPredicates = ability.filter.baseFilter.cardPredicates
-                        )
-                    )
-                } else null
+                val crossZone = crossZoneReach(
+                    ability.filter, ability.includeControlledSpells, ability.includeOwnedCardsOutsideBattlefield
+                )
                 ContinuousEffectData(
                     modification = Modification.AddType(ability.cardType.uppercase(), crossZone),
                     affectsFilter = convertGroupFilter(ability.filter)
@@ -1173,7 +1209,7 @@ class StaticAbilityHandler(
             }
             is GrantProtection -> {
                 ContinuousEffectData(
-                    modification = Modification.GrantProtectionFromColor(ability.color.name, ability.spares),
+                    modification = Modification.GrantProtectionFromColor(ability.color.name, ability.spares, ability.fixedColor),
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
             }
@@ -1227,7 +1263,8 @@ class StaticAbilityHandler(
                                     cardPredicates = ability.filter.baseFilter.cardPredicates
                                 )
                             )
-                        }
+                        },
+                        ability.fixedColor
                     ),
                     affectsFilter = convertGroupFilter(ability.filter)
                 )
@@ -1337,6 +1374,7 @@ class StaticAbilityHandler(
             is AdditionalCastOrCopyTriggers,
             is AdditionalDungeonRoomTriggers,
             is AdditionalETBOrLTBTriggers,
+            is AdditionalDamageTriggers,
             is AdditionalLifeGainTriggers,
             is AdditionalSourceTriggers,
 
@@ -1411,6 +1449,7 @@ class StaticAbilityHandler(
             is GrantMiracleToCardsInHand,
             is com.wingedsheep.sdk.scripting.GrantCyclingToCardsInHand,
             is MayCastFromGraveyard,
+            is com.wingedsheep.sdk.scripting.GraveyardPlayRule,
             is GraveyardCardsHaveCastKeyword,
             is com.wingedsheep.sdk.scripting.GraveyardCardsHaveEscape,
             is com.wingedsheep.sdk.scripting.GraveyardCreaturesHaveSneak,
@@ -1422,6 +1461,7 @@ class StaticAbilityHandler(
             // ActivatedAbilityEnumerator / ActivateAbilityHandler, not continuous effects):
             is EquipAbilitiesAtInstantSpeed,
             is FreeFirstEquipEachTurn,
+            is com.wingedsheep.sdk.scripting.FreeFirstOnceOnlyAbilityEachTurn,
             is com.wingedsheep.sdk.scripting.FreeCyclingCosts,
             is com.wingedsheep.sdk.scripting.FreeKeywordCosts,
             is ReduceEquipCost,
@@ -1460,6 +1500,7 @@ class StaticAbilityHandler(
             // Spells on the stack (StackResolver / GrantedKeywordResolver):
             is GrantCantBeCountered,
             is GrantKeywordToOwnSpells,
+            is com.wingedsheep.sdk.scripting.GrantAssist,
             is com.wingedsheep.sdk.scripting.GrantWebSlingingToSpells,
             // Cast-time optional additional mana (AdditionalManaForCounters / CastSpellHandler /
             // CastSpellEnumerator; counters placed by StackResolver):
@@ -1488,6 +1529,7 @@ class StaticAbilityHandler(
             is com.wingedsheep.sdk.scripting.SkipStepOrPhase,
             is SetMaximumHandSize,
             is PreventManaPoolEmptying,
+            is com.wingedsheep.sdk.scripting.LoseLifeForUnspentMana,
             is ConvertEmptyingMana,
             is RetainUnspentColoredMana,
             is com.wingedsheep.sdk.scripting.LegendRuleDoesNotApplyTo,
@@ -1503,6 +1545,7 @@ class StaticAbilityHandler(
             is OpponentsPlayWithHandsRevealed,
             is com.wingedsheep.sdk.scripting.PlayersPlayWithHandsRevealed,
             is com.wingedsheep.sdk.scripting.PlayWithHandRevealed,
+            RevealChosenOpponentDraws,
             is RevealFirstDrawEachTurn,
             is RevealTopOfLibrary,
             is com.wingedsheep.sdk.scripting.PlayersRevealTopOfLibrary,
@@ -1533,7 +1576,7 @@ class StaticAbilityHandler(
             is GrantShroudToController,
             is OpponentsCantCauseYouTo,
             is StationUsingToughness,
-            is SuppressHexproofForGroup,
+            is SuppressTargetingKeywordForGroup,
             is com.wingedsheep.sdk.scripting.GrantMadnessToOwnedCards,
             is com.wingedsheep.sdk.scripting.GraveyardCardsHaveDredge,
             is SuppressWardForGroup -> null
@@ -1617,6 +1660,8 @@ class StaticAbilityHandler(
      */
     private fun isRuntimeReplacementEffect(it: com.wingedsheep.sdk.scripting.ReplacementEffect): Boolean =
         when (it) {
+            is com.wingedsheep.sdk.scripting.OnEnterRun ->
+                it.appliesTo is com.wingedsheep.sdk.scripting.EventPattern.BecomesAttachedEvent
             // Damage replacement/modification:
             is PreventDamage,
             is com.wingedsheep.sdk.scripting.PreventDamageByRemovingCounter,
@@ -1624,7 +1669,7 @@ class StaticAbilityHandler(
             is DoubleDamage,
             is com.wingedsheep.sdk.scripting.HalveDamage,
             is ModifyDamageAmount,
-            is com.wingedsheep.sdk.scripting.CapDamage,
+            is com.wingedsheep.sdk.scripting.SetDamageAmount,
             is com.wingedsheep.sdk.scripting.SetMinimumDamage,
             is com.wingedsheep.sdk.scripting.RedirectDamage,
             is com.wingedsheep.sdk.scripting.DamageCantBePrevented,
@@ -1660,8 +1705,9 @@ class StaticAbilityHandler(
             is com.wingedsheep.sdk.scripting.ScaleCounterPlacement,
             is com.wingedsheep.sdk.scripting.CapCounterPlacementThisTurn,
             is com.wingedsheep.sdk.scripting.EntersWithCounters,
+            is com.wingedsheep.sdk.scripting.EntersRemovingCounters,
             is com.wingedsheep.sdk.scripting.EntersWithDynamicCounters,
-            is com.wingedsheep.sdk.scripting.EntersWithKeywords,
+            is com.wingedsheep.sdk.scripting.EntersWithAbilities,
             is com.wingedsheep.sdk.scripting.EntersAs,
             // "Lands you control enter untapped" (The Wandering Minstrel): a static effect
             // consulted from the battlefield against OTHER permanents as they enter.
@@ -1686,9 +1732,8 @@ class StaticAbilityHandler(
             is com.wingedsheep.sdk.scripting.ReplaceKeywordAction,
             // Token creation:
             is com.wingedsheep.sdk.scripting.RedirectEntryController,
-            is com.wingedsheep.sdk.scripting.ReplaceTokenCreationWithAttachedCopy,
+            is com.wingedsheep.sdk.scripting.ReplaceTokenCreationWithCopy,
             is com.wingedsheep.sdk.scripting.MultiplyTokenCreation,
-            is com.wingedsheep.sdk.scripting.ModifyTokenCount,
             is com.wingedsheep.sdk.scripting.CreateAdditionalToken,
             is com.wingedsheep.sdk.scripting.ReplaceTokenCreationWithToken -> true
 
@@ -1720,6 +1765,23 @@ class StaticAbilityHandler(
         // A permanent granting itself an ability prints that ability already.
         if (filter.scope is com.wingedsheep.sdk.scripting.filters.unified.Scope.Self) null
         else ContinuousEffectData(Modification.GrantUnprojectedAbility(donated, isManaAbility), convertGroupFilter(filter))
+
+    /**
+     * The off-battlefield half of a static over [filter], or null when it has none. Off the
+     * battlefield only the card predicates qualify an object; the controller and state half of the
+     * filter describes the battlefield group. [zones] narrows the owned cards; empty means every zone.
+     */
+    private fun crossZoneReach(
+        filter: GroupFilter,
+        spells: Boolean,
+        ownedCards: Boolean,
+        zones: Set<com.wingedsheep.sdk.core.Zone> = emptySet(),
+    ): Modification.CrossZoneReach? {
+        if (!spells && !ownedCards) return null
+        fun cardHalf(node: GameObjectFilter): GameObjectFilter =
+            GameObjectFilter(cardPredicates = node.cardPredicates, anyOf = node.anyOf.map(::cardHalf))
+        return Modification.CrossZoneReach(spells, ownedCards, cardHalf(filter.baseFilter), zones.ifEmpty { null })
+    }
 
     /**
      * Convert a GroupFilter to an AffectsFilter.

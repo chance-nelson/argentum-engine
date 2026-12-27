@@ -1,10 +1,12 @@
 package com.wingedsheep.engine.handlers.effects
+import com.wingedsheep.engine.state.components.player.DamageReceivedSourcesThisTurnComponent
 import com.wingedsheep.engine.state.components.battlefield.chosenCreatureOf
 import com.wingedsheep.engine.state.components.battlefield.currentIn
 import com.wingedsheep.engine.state.components.battlefield.chosenOpponent
 
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.state.LinkedTargetPlayers
 import com.wingedsheep.engine.state.ObjectRef
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.ControllerComponent
@@ -120,6 +122,8 @@ object TargetResolutionUtils {
         EffectTarget.DamageRecipient -> context.triggerContext?.damageRecipientId
         is EffectTarget.DiscardedAsCost -> context.discardedAsCostCards.getOrNull(target.index)
         is EffectTarget.RevealedAsCost -> context.revealedAsCostSnapshots.getOrNull(target.index)?.entityId
+        is EffectTarget.PutIntoGraveyardAsCost ->
+            context.putIntoGraveyardAsCostSnapshots.getOrNull(target.index)?.entityId
         is EffectTarget.SacrificedAsCost -> context.sacrificedPermanents.getOrNull(target.index)?.entityId
         is EffectTarget.TappedAsCost -> context.tappedPermanents.getOrNull(target.index)
         is EffectTarget.ExiledAsCost -> context.exiledAsCostCards.getOrNull(target.index)
@@ -162,8 +166,11 @@ object TargetResolutionUtils {
         // Inside a damage replacement ControllerOfDamageSource is resolved by the damage pipeline
         // from the damage in flight; inside a damage trigger it is the source's controller.
         EffectTarget.ControllerOfDamageSource -> state?.let { damageSourceController(context, it) }
+        is EffectTarget.LastDamageSourceController -> state?.getEntity(context.controllerId)
+            ?.get<DamageReceivedSourcesThisTurnComponent>()?.noncombatSources
+            ?.lastOrNull { it.matches(target.filter, context.controllerId, state) }
+            ?.sourceControllerId?.takeIf { it in state.activePlayers }
         is EffectTarget.GroupRef,
-        is EffectTarget.FilteredTarget,
         EffectTarget.EachDamagedBySourceThisGame -> null
     }
 
@@ -260,6 +267,8 @@ object TargetResolutionUtils {
      */
     private fun controllerOf(reference: EffectTarget.SingleEntity, context: EffectContext, state: GameState): EntityId? {
         val chosen = chosenTargetOf(reference, context)
+        // A mixed player/permanent target reads as "that player or that permanent's controller".
+        if (chosen is ChosenTarget.Player) return chosen.playerId
         val id = chosen?.toEntityId() ?: resolveEntity(reference, context, state) ?: return null
         if (reference == EffectTarget.DamageRecipient) return damageRecipientController(id, context, state)
         if (reference == EffectTarget.TriggeringEntity) damageSourceControllerOfTrigger(context, state)?.let { return it }
@@ -479,7 +488,11 @@ object TargetResolutionUtils {
      * controller, the attacking player, the one player it cannot be.
      */
     fun defendingPlayerOfAttacker(state: GameState, attackerId: EntityId?): EntityId? {
-        val defenderId = attackedDefender(state, attackerId) ?: return null
+        return attackedDefender(state, attackerId)?.let { playerDefending(state, it) }
+    }
+
+    /** The defending player for an attack on [defenderId], a player, planeswalker or battle. */
+    fun playerDefending(state: GameState, defenderId: EntityId): EntityId? {
         // A player defends as themselves, a planeswalker for its controller, and a battle for its
         // protector (CR 310.9d) — which for a Siege is not its controller.
         if (defenderId in state.turnOrder) return defenderId
@@ -530,13 +543,20 @@ object TargetResolutionUtils {
             // A promise survives the recipient leaving, but no effect can act on that player.
             Player.ChosenOpponent -> context.chosenOpponent(state)?.takeIf { it in state.activePlayers }
             Player.ChosenPlayer -> context.chosenPlayer(state)
+            is Player.Neighbor -> resolvePlayerRef(player.from, context, state)?.let { from ->
+                if (from !in state.activePlayers) return null
+                val others = state.turnOrderStartingWith(from).drop(1)
+                val seats = if ((player.direction == com.wingedsheep.sdk.scripting.references.SeatDirection.LEFT) != state.turnOrderReversed) others
+                    else others.asReversed()
+                seats.firstOrNull { !player.opponentsOnly || state.isOpponentOf(from, it) }
+            }
             Player.EnchantedPlayer -> enchantedPlayer(context, state)
             is Player.OwnerOf -> ownerOf(player.entity, context, state)
             // "You", read off the source instead of the context — the one reference that survives
             // a per-player rebind of controllerId (CountPlayersWith / ForEach-over-players).
             // Falls back to the context controller for sources that aren't on the battlefield
             // (a resolving spell), where the two always agree anyway.
-            Player.ControllerOfSource -> context.sourceId
+            Player.ControllerOfSource -> context.effectControllerId ?: context.sourceId
                 ?.let { controllerOf(state, it) }
                 ?: context.controllerId
             is Player.ControllerOf -> controllerOf(player.entity, context, state)
@@ -584,7 +604,10 @@ object TargetResolutionUtils {
             // single-player arm.
             Player.Each, Player.EachOpponent, Player.EachOtherPlayer, Player.EachTeammate, Player.EachDefendingPlayer, Player.EachAttackedPlayer, Player.ActivePlayerFirst,
             Player.EachStartingWithYou, Player.EachStartingWithNextOpponent,
-            Player.EachTargetedPlayer, Player.OwnersOfLinkedExile, is Player.InCollection -> null
+            Player.EachTargetedPlayer, Player.OwnersOfLinkedExile -> null
+            // One recorded player is that player ("a single graveyard", Jötun Grunt); several are a group.
+            is Player.InCollection -> playersInCollection(state, context, player.collection).singleOrNull()
+            Player.TargetedByLinkedAbility -> LinkedTargetPlayers.of(state, context).singleOrNull()
         }
     }
 
@@ -768,7 +791,8 @@ object TargetResolutionUtils {
         // last-known controller → owner, so this delegates rather than duplicating that ladder.
         // "That creature's controller" in a damage trigger delegates the same way.
         if (effectTarget is EffectTarget.ControllerOfTriggeringEntity ||
-            effectTarget is EffectTarget.ControllerOfDamageSource) {
+            effectTarget is EffectTarget.ControllerOfDamageSource ||
+            effectTarget is EffectTarget.LastDamageSourceController) {
             return resolveTarget(effectTarget, context, state)
         }
 
@@ -812,6 +836,7 @@ object TargetResolutionUtils {
                 Player.EachOpponent -> state.getOpponents(context.controllerId)
                 Player.EachOtherPlayer -> state.getOtherPlayers(context.controllerId)
                 Player.EachTeammate -> state.getTeammates(context.controllerId)
+                Player.TargetedByLinkedAbility -> LinkedTargetPlayers.of(state, context)
                 else -> resolvePlayerRef(effectTarget.player, context, state)
                     ?.let { listOf(it) } ?: emptyList()
             }

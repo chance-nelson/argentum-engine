@@ -4,9 +4,11 @@ import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.core.Color
+import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.scripting.effects.protectionDescription
+import com.wingedsheep.sdk.scripting.effects.protectsPlayers
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.text.TextReplacer
 import kotlinx.serialization.SerialName
@@ -31,8 +33,9 @@ enum class ProtectionSpares(val clause: String?) {
     NONE(null),
     /** "This effect doesn't remove this Aura" — the Ward cycle, Pledge of Loyalty. */
     SELF("This effect doesn't remove this Aura."),
-    /** "This effect doesn't remove Auras" — Spectra Ward (one [GrantProtection] per color). */
-    AURAS("This effect doesn't remove Auras.");
+    /** "This effect doesn't remove Auras" — Spectra Ward ([GrantProtectionFromToGroup]). */
+    AURAS("This effect doesn't remove Auras."),
+    CONTROLLED_ATTACHMENTS("This effect doesn't remove Auras and Equipment you control that are already attached to it.");
 
     /** [base] with this sparing's clause appended, for a static ability's description. */
     fun describe(base: String): String = clause?.let { "$base. $it" } ?: base
@@ -45,19 +48,23 @@ enum class ProtectionSpares(val clause: String?) {
  * @property color The color to grant protection from
  * @property filter What this ability applies to (typically AttachedCreature for auras)
  * @property spares Which attachments this protection doesn't remove (the Ward cycle's [ProtectionSpares.SELF])
+ * @property fixedColor The text prints no word for [color], as "protection from each of its colors" given color by
+ *   color (Earnest Fellowship), so a text change leaves it (CR 612.2). "From each color" is [GrantProtectionFromToGroup].
  */
 @SerialName("GrantProtection")
 @Serializable
 data class GrantProtection(
     val color: Color,
     val filter: GroupFilter = GroupFilter.attachedCreature(),
-    val spares: ProtectionSpares = ProtectionSpares.NONE
+    val spares: ProtectionSpares = ProtectionSpares.NONE,
+    val fixedColor: Boolean = false
 ) : StaticAbility {
     override val description: String =
         spares.describe("${filter.description} have protection from ${color.displayName.lowercase()}")
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
-        return if (newFilter !== filter) copy(filter = newFilter) else this
+        val newColor = if (fixedColor) color else replacer.replaceColor(color)
+        return if (newFilter !== filter || newColor != color) copy(filter = newFilter, color = newColor) else this
     }
 }
 
@@ -81,10 +88,11 @@ data class GrantProtection(
 @Serializable
 data class GrantProtectionFromCardType(
     val cardType: CardType,
-    val filter: GroupFilter = GroupFilter.attachedCreature()
+    val filter: GroupFilter = GroupFilter.attachedCreature(),
+    val spares: ProtectionSpares = ProtectionSpares.NONE
 ) : StaticAbility {
     override val description: String =
-        "${filter.description} have protection from ${cardType.displayName.lowercase()}s"
+        spares.describe("${filter.description} have protection from ${cardType.displayName.lowercase()}s")
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
         return if (newFilter !== filter) copy(filter = newFilter) else this
@@ -173,17 +181,19 @@ data class GrantHexproofFromToGroup(
     override val description: String = "${filter.description} have hexproof from ${scope.protectionDescription()}"
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
-        return if (newFilter !== filter) copy(filter = newFilter) else this
+        val newScope = scope.applyTextReplacement(replacer)
+        return if (newFilter !== filter || newScope !== scope) copy(filter = newFilter, scope = newScope) else this
     }
 
     companion object {
         /** Whether the engine projects a `HEXPROOF_FROM_*` keyword for [scope]. */
         fun isSupported(scope: ProtectionScope): Boolean = when (scope) {
             is ProtectionScope.Color, is ProtectionScope.Colors, is ProtectionScope.NonColor,
-            ProtectionScope.Monocolored, ProtectionScope.Multicolored, is ProtectionScope.CardType,
+            ProtectionScope.Monocolored, ProtectionScope.Multicolored,
             ProtectionScope.Spells, ProtectionScope.ColoredSpells, ProtectionScope.PermanentsCastThisTurn, ProtectionScope.RingBearers,
             ProtectionScope.ActivatedAbilities, ProtectionScope.TriggeredAbilities,
             is ProtectionScope.ManaValueParity -> true
+            is ProtectionScope.CardType -> !scope.spellsOnly
             is ProtectionScope.Subtype, is ProtectionScope.Supertype, is ProtectionScope.ChosenCardType,
             is ProtectionScope.ChosenSubtype,
             is ProtectionScope.ChosenCardName, ProtectionScope.Everything, ProtectionScope.EachOpponent,
@@ -198,6 +208,8 @@ data class GrantHexproofFromToGroup(
  *
  * - `ProtectionScope.RingBearers` — Lord of the Nazgûl ("Wraiths you control have protection from
  *   Ring-bearers").
+ * - `ProtectionScope.Colors(Color.entries.toSet())` — "protection from each color" (Pristine Angel, Spectra
+ *   Ward). It prints no color word, so a text change leaves it (CR 612.2).
  *
  * Realized as the same projected `PROTECTION_FROM_*` keyword a printed [KeywordAbility.Protection]
  * with that scope projects, so every leg that enforces printed protection (targeting, damage,
@@ -208,21 +220,25 @@ data class GrantHexproofFromToGroup(
  * @property scope The quality the protection is from
  * @property filter The group of permanents that gain the protection (default: the equipped or
  *   enchanted creature)
+ * @property spares Which attachments this protection doesn't remove (Spectra Ward's [ProtectionSpares.AURAS])
  */
 @SerialName("GrantProtectionFromToGroup")
 @Serializable
 data class GrantProtectionFromToGroup(
     val scope: ProtectionScope,
-    val filter: GroupFilter = GroupFilter.attachedCreature()
+    val filter: GroupFilter = GroupFilter.attachedCreature(),
+    val spares: ProtectionSpares = ProtectionSpares.NONE
 ) : StaticAbility {
     init {
         require(isSupported(scope)) { "GrantProtectionFromToGroup has no protection keyword for $scope" }
     }
 
-    override val description: String = "${filter.description} have protection from ${scope.protectionDescription()}"
+    override val description: String =
+        spares.describe("${filter.description} have protection from ${scope.protectionDescription()}")
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
-        return if (newFilter !== filter) copy(filter = newFilter) else this
+        val newScope = scope.applyTextReplacement(replacer)
+        return if (newFilter !== filter || newScope !== scope) copy(filter = newFilter, scope = newScope) else this
     }
 
     companion object {
@@ -232,19 +248,32 @@ data class GrantProtectionFromToGroup(
          * [GrantProtectionFromCardType].
          */
         fun isSupported(scope: ProtectionScope): Boolean = when (scope) {
-            is ProtectionScope.Colors, ProtectionScope.Multicolored,
+            is ProtectionScope.Colors, ProtectionScope.Monocolored, ProtectionScope.Multicolored,
             is ProtectionScope.Subtype, is ProtectionScope.Supertype,
             ProtectionScope.EachOpponent, is ProtectionScope.ChosenCardType, is ProtectionScope.ChosenSubtype,
             ProtectionScope.Spells, ProtectionScope.ColoredSpells, ProtectionScope.PermanentsCastThisTurn, ProtectionScope.RingBearers,
-            ProtectionScope.ActivatedAbilities, ProtectionScope.TriggeredAbilities,
+            ProtectionScope.ActivatedAbilities, ProtectionScope.TriggeredAbilities, ProtectionScope.Everything,
             is ProtectionScope.ManaValueParity, is ProtectionScope.ManaValue -> true
             // A plain card type keeps its older spelling; one scoped to opponents has none.
             is ProtectionScope.CardType -> scope.controller != null
             is ProtectionScope.Color,
-            is ProtectionScope.NonColor, ProtectionScope.Monocolored, ProtectionScope.Everything,
+            is ProtectionScope.NonColor,
             is ProtectionScope.ChosenCardName -> false
         }
     }
+}
+
+/** What [GrantProtectionFromControlledColors] grants protection from; each is worked out from the source's controller. */
+@Serializable
+enum class ProtectionQualities {
+    /** The colors of the permanents they control. */
+    PERMANENT_COLORS,
+
+    /** Each color outside their commander's color identity (Commander's Plate). */
+    MISSING_COMMANDER_COLORS,
+
+    /** Each mana value among the artifacts they control (Rebbec, Architect of Ascension). */
+    ARTIFACT_MANA_VALUES
 }
 
 /**
@@ -257,17 +286,25 @@ data class GrantProtectionFromToGroup(
  * you control."). The "you" is the controller of the permanent holding this ability; the
  * default filter applies it to the enchanted creature.
  *
+ * The name is older than [qualities], which extends the same shape to other qualities read off the
+ * controller's permanents or commander.
+ *
  * @property filter The group of creatures that gain the dynamic protection
  */
 @SerialName("GrantProtectionFromControlledColors")
 @Serializable
 data class GrantProtectionFromControlledColors(
+    val qualities: ProtectionQualities = ProtectionQualities.PERMANENT_COLORS,
     val filter: GroupFilter = GroupFilter.attachedCreature(),
     /** Which attachments this protection doesn't remove (Pledge of Loyalty's [ProtectionSpares.SELF]). */
     val spares: ProtectionSpares = ProtectionSpares.NONE
 ) : StaticAbility {
     override val description: String =
-        spares.describe("${filter.description} have protection from the colors of permanents you control")
+        spares.describe("${filter.description} have protection from " + when (qualities) {
+            ProtectionQualities.PERMANENT_COLORS -> "the colors of permanents you control"
+            ProtectionQualities.MISSING_COMMANDER_COLORS -> "each color outside your commander's color identity"
+            ProtectionQualities.ARTIFACT_MANA_VALUES -> "each mana value among artifacts you control"
+        })
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
         return if (newFilter !== filter) copy(filter = newFilter) else this
@@ -568,6 +605,10 @@ data class OpponentsCantCauseYouTo(val actions: Set<CompelledAction>) : StaticAb
 data class GrantProtectionToController(
     val scope: ProtectionScope = ProtectionScope.EachOpponent
 ) : StaticAbility {
+    init {
+        require(scope.protectsPlayers()) { "A player can't have protection from $scope" }
+    }
+
     override val description: String =
         "You have protection from " + when (val s = scope) {
             is ProtectionScope.Color -> s.color.displayName.lowercase()
@@ -592,6 +633,11 @@ data class GrantProtectionToController(
             is ProtectionScope.ManaValueParity -> "each ${s.parity.displayName} mana value"
             is ProtectionScope.ManaValue -> s.describe()
         }
+
+    override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
+        val newScope = scope.applyTextReplacement(replacer)
+        return if (newScope !== scope) copy(scope = newScope) else this
+    }
 }
 
 /**
@@ -660,6 +706,13 @@ data class CantBeTargetedBySourceTypeAbilities(
 sealed interface UntargetableBy {
     val description: String
     fun applyTextReplacement(replacer: TextReplacer): UntargetableBy = this
+
+    /** All spells, regardless of subtype. Activated and triggered abilities still work. */
+    @SerialName("UntargetableBy.Spells")
+    @Serializable
+    data object Spells : UntargetableBy {
+        override val description: String = "spells"
+    }
 
     /**
      * Spells with [subtype] — "can't be the target of Aura spells" (Tetsuo Umezawa, Bartel
@@ -980,7 +1033,8 @@ enum class AsThoughDamageRecipients {
 
 /**
  * Permanents matching [filter], and the [players] named, can be the targets of spells and abilities
- * you control as though they didn't have hexproof.
+ * you control as though they didn't have [keyword]: hexproof (the default) or shroud. The keyword
+ * itself stays on them, and the other one still applies.
  *
  * Used for Nowhere to Run: "Creatures your opponents control can be the targets of
  * spells and abilities as though they didn't have hexproof."
@@ -996,25 +1050,34 @@ enum class AsThoughDamageRecipients {
  * `players = Player.EachOpponent` over a permanents-opponents-control [filter]. Null (the
  * default) leaves players' hexproof alone.
  *
- * Only spells and abilities this permanent's controller controls get the bypass, and it reaches
- * "hexproof from [quality]" as well (CR 702.11e). Does NOT suppress shroud (shroud still prevents
- * targeting by all players).
+ * Only spells and abilities this permanent's controller controls get the bypass. Ignoring hexproof
+ * reaches "hexproof from [quality]" as well (CR 702.11e).
  *
  * A resolving effect can hand it out for a duration with
  * [com.wingedsheep.sdk.dsl.Effects.GrantStaticAbility]; granted to a player
  * (`EffectTarget.Controller`) that player is the "you", and the bypass outlives the source.
  * Detection Tower — "{1}, {T}: Until end of turn, your opponents and creatures your opponents
- * control with hexproof can be the targets …" — grants it to its activator for end of turn.
+ * control with hexproof can be the targets …" — grants it to its activator for end of turn. A
+ * player-held grant can name one object: Autumn Willow — "Until end of turn, Autumn Willow can be
+ * the target of spells and abilities controlled by target player as though it didn't have shroud" —
+ * grants `keyword = Keyword.SHROUD` over `StatePredicate.IsEntity(EffectTarget.Self)` to the target
+ * player. The source is pinned as the grant resolves, and the grant ends when it leaves.
  */
-@SerialName("SuppressHexproofForGroup")
+@SerialName("SuppressTargetingKeywordForGroup")
 @Serializable
-data class SuppressHexproofForGroup(
+data class SuppressTargetingKeywordForGroup(
     val filter: GroupFilter = GroupFilter.AllCreaturesOpponentsControl,
-    val players: Player? = null
+    val players: Player? = null,
+    val keyword: Keyword = Keyword.HEXPROOF
 ) : StaticAbility {
+    init {
+        require(keyword == Keyword.HEXPROOF || keyword == Keyword.SHROUD) { "$keyword doesn't stop targeting" }
+        require(players == null || keyword == Keyword.HEXPROOF) { "Only players' hexproof can be ignored" }
+    }
+
     override val description: String =
         (players?.let { "${it.description.replaceFirstChar(Char::uppercase)} and " } ?: "") +
-            "${filter.description} can be targeted as though they didn't have hexproof"
+            "${filter.description} can be targeted as though they didn't have ${keyword.displayName.lowercase()}"
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
         return if (newFilter !== filter) copy(filter = newFilter) else this
@@ -1039,5 +1102,22 @@ data class SuppressWardForGroup(
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
         return if (newFilter !== filter) copy(filter = newFilter) else this
+    }
+}
+
+/**
+ * While an opponent announces a spell or activated ability, at least one target must be a
+ * battlefield permanent of [subtype] if possible. Any player's permanent counts, and the holder
+ * of this ability needn't have that subtype itself (Coalition Flag).
+ */
+@SerialName("OpponentsMustTargetSubtype")
+@Serializable
+data class OpponentsMustTargetSubtype(val subtype: String) : ProjectedStaticAbility {
+    override val description: String =
+        "Opponents must target at least one $subtype if able when casting spells or activating abilities"
+
+    override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
+        val replaced = replacer.replaceCreatureType(subtype)
+        return if (replaced == subtype) this else copy(subtype = replaced)
     }
 }

@@ -15,6 +15,7 @@ import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.text.TextReplacer
 import com.wingedsheep.sdk.scripting.text.applyTextReplacement
 import com.wingedsheep.sdk.scripting.text.replaceColorWords
+import com.wingedsheep.sdk.scripting.text.replaceWords
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -23,9 +24,16 @@ import kotlinx.serialization.Serializable
 // Token Effects
 // =============================================================================
 
-/** Keyword rules define fixed token characteristics outside the card's editable rules text. */
+/**
+ * Where a token's characteristics are written. [NOT_PRINTED] ones stand on the creating card at most as reminder
+ * text, so a text change leaves them (CR 612.2): a keyword's rules fix them, or the card a token is named for
+ * ("create a Tarmogoyf token"). Its stored name is KEYWORD, the one saved games and replays hold.
+ */
 @Serializable
-enum class TokenTemplateSource { RULES_TEXT, KEYWORD }
+enum class TokenTemplateSource {
+    RULES_TEXT,
+    @SerialName("KEYWORD") NOT_PRINTED,
+}
 
 /**
  * Create mixed token groups as one token-creation event, under one controller.
@@ -160,6 +168,7 @@ data class CreateTokenEffect(
     val sacrificeAtStep: Step? = null,
     /** Counters to place on the token when it enters the battlefield. */
     val initialCounters: Map<CounterType, Int> = emptyMap(),
+    val dynamicInitialCounters: Map<CounterType, DynamicAmount> = emptyMap(),
     /**
      * If set, the token's color is the color the source locked into this cast-choice slot
      * (rather than the fixed [colors]) — e.g. Riptide Replicator "of the chosen color".
@@ -235,6 +244,10 @@ data class CreateTokenEffect(
      */
     val devour: com.wingedsheep.sdk.scripting.EntersWithDevour? = null,
     val templateSource: TokenTemplateSource = TokenTemplateSource.RULES_TEXT,
+    /** Copiable characteristics of a token with a mana cost, a CDA or the land card type. */
+    val manaCost: com.wingedsheep.sdk.core.ManaCost = com.wingedsheep.sdk.core.ManaCost.ZERO,
+    val characteristicStats: com.wingedsheep.sdk.model.CreatureStats? = null,
+    val landToken: Boolean = false,
 ) : Effect {
     init {
         require(attackDefender != EnteringAttackDefender.RETURNED_ATTACKER) { "RETURNED_ATTACKER is for MoveToZoneEffect only" }
@@ -299,13 +312,31 @@ data class CreateTokenEffect(
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
         val newCount = count.applyTextReplacement(replacer)
         val printed = templateSource == TokenTemplateSource.RULES_TEXT
-        val newTypes = if (printed && creatureTypesFromChoice == null)
+        val newCounters = dynamicInitialCounters.mapValues { (_, amount) -> amount.applyTextReplacement(replacer) }
+        if (!printed) {
+            return if (newCount === count && newCounters == dynamicInitialCounters) this
+            else copy(count = newCount, dynamicInitialCounters = newCounters)
+        }
+        val newTypes = if (creatureTypesFromChoice == null)
             creatureTypes.mapTo(linkedSetOf(), replacer::replaceCreatureType) else creatureTypes
-        val newAbilities = activatedAbilities.applyTextReplacement(replacer)
-        val newColors = if (printed && colorsFromChoice == null) colors.replaceColorWords(replacer) else colors
-        return if (newCount === count && newTypes == creatureTypes && newColors == colors &&
-            newAbilities === activatedAbilities) this
-        else copy(count = newCount, creatureTypes = newTypes, colors = newColors, activatedAbilities = newAbilities)
+        val newColors = if (colorsFromChoice == null) colors.replaceColorWords(replacer) else colors
+        val newPower = dynamicPower?.applyTextReplacement(replacer)
+        val newToughness = dynamicToughness?.applyTextReplacement(replacer)
+        val newStats = characteristicStats?.applyTextReplacement(replacer)
+        val newStatics = staticAbilities.applyTextReplacement(replacer)
+        val newTriggered = triggeredAbilities.applyTextReplacement(replacer)
+        val newActivated = activatedAbilities.applyTextReplacement(replacer)
+        val newKeywords = keywords.replaceWords(replacer)
+        val newNumeric = numericKeywords.map { it.applyTextReplacement(replacer) }
+        val newDevour = devour?.applyTextReplacement(replacer) as com.wingedsheep.sdk.scripting.EntersWithDevour?
+        return if (newCount === count && newCounters == dynamicInitialCounters && newTypes == creatureTypes &&
+            newColors == colors && newPower === dynamicPower && newToughness === dynamicToughness &&
+            newStats === characteristicStats && newStatics === staticAbilities && newTriggered === triggeredAbilities &&
+            newActivated === activatedAbilities && newKeywords === keywords && newNumeric == numericKeywords && newDevour === devour) this
+        else copy(count = newCount, dynamicInitialCounters = newCounters, creatureTypes = newTypes, colors = newColors,
+            dynamicPower = newPower, dynamicToughness = newToughness, characteristicStats = newStats,
+            staticAbilities = newStatics, triggeredAbilities = newTriggered, activatedAbilities = newActivated,
+            keywords = newKeywords, numericKeywords = newNumeric, devour = newDevour)
     }
 }
 
@@ -356,14 +387,37 @@ data class CreatePredefinedTokenEffect(
      * art in every set. A card can pass its set's printing here so it mints the in-set version;
      * `null` falls back to the predefined token's own image.
      */
-    val imageUri: String? = null
+    val imageUri: String? = null,
+    /** When the token shares its name with a printed card, its registry key must be distinct. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val nameOverride: String? = null,
+    /** Copiable power and toughness fixed at creation, including on noncreature Vehicles. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val dynamicPower: DynamicAmount? = null,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val dynamicToughness: DynamicAmount? = null
 ) : Effect {
+    init {
+        require((dynamicPower == null) == (dynamicToughness == null)) { "Supply both power and toughness" }
+    }
+
     override val description: String = buildString {
         append(if (dynamicCount != null) "Create " else if (count == 1) "Create a " else "Create $count ")
         if (dynamicCount != null) append("X ")
         if (tapped) append("tapped ")
-        append(tokenType)
+        append(nameOverride ?: tokenType)
         append(if (dynamicCount != null || count != 1) " tokens" else " token")
+    }
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newDynamicCount = dynamicCount?.applyTextReplacement(replacer)
+        val newPower = dynamicPower?.applyTextReplacement(replacer)
+        val newToughness = dynamicToughness?.applyTextReplacement(replacer)
+        return if (newDynamicCount === dynamicCount && newPower === dynamicPower && newToughness === dynamicToughness) this
+        else copy(dynamicCount = newDynamicCount, dynamicPower = newPower, dynamicToughness = newToughness)
     }
 }
 
@@ -907,12 +961,30 @@ data class CreateTokenCopyOfTargetEffect(
     }
 
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
-        if (templateSource == TokenTemplateSource.KEYWORD) return this
+        if (templateSource == TokenTemplateSource.NOT_PRINTED) return this
         val newExceptions = exceptions.applyTextReplacement(replacer)
         val added = addedColors.replaceColorWords(replacer)
         val overrides = overrideColors?.replaceColorWords(replacer)
-        return if (newExceptions === exceptions && added == addedColors && overrides == overrideColors) this
-        else copy(exceptions = newExceptions, addedColors = added, overrideColors = overrides)
+        val newCount = count.applyTextReplacement(replacer)
+        val newStatics = addedStaticAbilities.applyTextReplacement(replacer)
+        val newOverrideSubtypes = overrideSubtypes?.mapTo(linkedSetOf(), replacer::replaceSubtype)
+        val newAddedSubtypes = addedSubtypes.mapTo(linkedSetOf(), replacer::replaceSubtype)
+        val newTriggeredAbilities = triggeredAbilities.applyTextReplacement(replacer)
+        val newActivatedAbilities = activatedAbilities.applyTextReplacement(replacer)
+        val newKeywords = addedKeywords.replaceWords(replacer)
+        val newBasePower = basePower?.applyTextReplacement(replacer)
+        val newBaseToughness = baseToughness?.applyTextReplacement(replacer)
+        val newInitialCounters = initialCounters.mapValues { (_, amount) -> amount.applyTextReplacement(replacer) }
+        return if (newCount === count && newStatics === addedStaticAbilities && newExceptions === exceptions &&
+            added == addedColors && overrides == overrideColors && newOverrideSubtypes == overrideSubtypes &&
+            newAddedSubtypes == addedSubtypes && newTriggeredAbilities === triggeredAbilities &&
+            newActivatedAbilities === activatedAbilities && newKeywords === addedKeywords && newBasePower === basePower &&
+            newBaseToughness === baseToughness && newInitialCounters == initialCounters) this
+        else copy(exceptions = newExceptions, addedColors = added, overrideColors = overrides, count = newCount,
+            addedStaticAbilities = newStatics, overrideSubtypes = newOverrideSubtypes,
+            addedSubtypes = newAddedSubtypes, triggeredAbilities = newTriggeredAbilities,
+            activatedAbilities = newActivatedAbilities, addedKeywords = newKeywords, basePower = newBasePower, baseToughness = newBaseToughness,
+            initialCounters = newInitialCounters)
     }
 
 }
@@ -945,4 +1017,9 @@ data class CreateRandomCreatureTokenWithManaValueEffect(
 ) : Effect {
     override val description: String =
         "Create a token that's a copy of a randomly chosen creature card with mana value ${manaValue.description}"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newManaValue = manaValue.applyTextReplacement(replacer)
+        return if (newManaValue === manaValue) this else copy(manaValue = newManaValue)
+    }
 }

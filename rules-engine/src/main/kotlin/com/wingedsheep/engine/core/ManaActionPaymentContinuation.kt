@@ -14,5 +14,9 @@ data class ManaActionPaymentContinuation(
     val lockedAbilityCost: AbilityCost? = null,
     val lockedAbilityX: Int? = null,
     val excludedSources: Set<com.wingedsheep.sdk.model.EntityId> = emptySet(),
+    /** Another player's agreed part of the cast, already taken off the locked price. */
+    val assist: com.wingedsheep.engine.handlers.actions.spell.Assist.Share? = null,
     val paymentContext: com.wingedsheep.engine.mechanics.mana.SpellPaymentContext? = null,
+    /** The becomes-target self-grants as targets were chosen: mana made since doesn't count (CR 601.2c, 601.2g). */
+    val selfGrantsAsTargeted: Map<com.wingedsheep.sdk.model.EntityId, List<com.wingedsheep.sdk.scripting.AbilityId>>? = null,
 ) : AnswerContinuation

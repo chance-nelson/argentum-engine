@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.mechanics.stack
 
+import com.wingedsheep.engine.state.components.identity.entryReplacements
 import com.wingedsheep.engine.handlers.ConditionEvaluator
 import com.wingedsheep.engine.core.*
 import com.wingedsheep.engine.event.DelayedTriggeredAbility
@@ -7,6 +8,7 @@ import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.effects.EntersWithReplacements
 import com.wingedsheep.engine.handlers.effects.FaceDownTurnUp
 import com.wingedsheep.engine.mechanics.daynight.DayNightService
+import com.wingedsheep.engine.mechanics.EmergeCasts
 import com.wingedsheep.engine.mechanics.layers.Layer
 import com.wingedsheep.engine.mechanics.layers.SerializableModification
 import com.wingedsheep.engine.mechanics.layers.StaticAbilityHandler
@@ -126,7 +128,7 @@ internal class PermanentEntry(
         // Handle "enters with counters" replacement effects (before adding to battlefield)
         val counterEvents = mutableListOf<GameEvent>()
 
-        // CR 603.2f — an Aura entering attached to its enchant target "becomes attached"; emit the
+        // CR 603.2e — an Aura entering attached to its enchant target "becomes attached"; emit the
         // event so attachment triggers (Eriette, the Beguiler) fire.
         if (auraTargetId != null) {
             counterEvents.add(
@@ -173,7 +175,33 @@ internal class PermanentEntry(
                         referencedObjects = floating.referencedObjects.map { if (it == spellRef) permanentRef else it }
                     )
                 }
-                val mod = floating.effect.modification as? SerializableModification.RedirectNextDamage
+                // A chosen permanent spell remains the chosen damage source as it resolves.
+                // Follow just this transition, never a later exit and return of the same card.
+                val change = floating.effect.modification
+                if (change is SerializableModification.AmplifyDamage && change.nextInstanceOf == spellRef) {
+                    return@map floating.copy(effect = floating.effect.copy(
+                        modification = change.copy(nextInstanceOf = permanentRef)
+                    ))
+                }
+                if (change is SerializableModification.PreventNextDamageFromSourceShield && change.chosenSourceRef == spellRef) {
+                    return@map floating.copy(
+                        effect = floating.effect.copy(modification = change.copy(chosenSourceRef = permanentRef)),
+                        referencedObjects = floating.referencedObjects.map { if (it == spellRef) permanentRef else it }
+                    )
+                }
+                val shieldedAgainst = when (change) {
+                    is SerializableModification.PreventAllDamageDealtBy -> spellId.takeIf { it in floating.effect.affectedEntities }
+                    is SerializableModification.PreventNextDamageInstanceFromSource -> change.damageSourceId
+                    is SerializableModification.PreventAllDamageFromSource -> change.damageSourceId
+                    is SerializableModification.PreventNextDamage -> change.onlyFromSource
+                    else -> null
+                }
+                if (shieldedAgainst == spellId && spellRef in floating.referencedObjects) {
+                    return@map floating.copy(
+                        referencedObjects = floating.referencedObjects.map { if (it == spellRef) permanentRef else it }
+                    )
+                }
+                val mod = change as? SerializableModification.RedirectNextDamage
                 val chosen = mod?.chosenSource
                 if (chosen?.permanentSpell == true && chosen.reference == spellRef) {
                     floating.copy(effect = floating.effect.copy(modification = mod.copy(
@@ -204,7 +232,13 @@ internal class PermanentEntry(
         addCastFaceDoorUnlockedEvents(newState, spellId, cardComponent, controllerId, counterEvents)
         newState = scheduleWarpExile(newState, spellId, spellComponent, cardComponent, controllerId)
         newState = scheduleDashReturn(newState, spellId, spellComponent, cardComponent, controllerId)
-        newState = scheduleBlitzSacrifice(newState, spellId, spellComponent, cardComponent, controllerId)
+        if (spellComponent.wasBlitzed) {
+            newState = scheduleCastSacrifice(newState, spellId, cardComponent, controllerId, Step.END)
+        }
+        if (!resolvingAsSpellCopy) spellComponent.flashSacrificeAtStep?.let { step ->
+            newState = scheduleCastSacrifice(newState, spellId, cardComponent, spellComponent.casterId, step,
+                sacrificedByItsController = true)
+        }
         newState = enterPreparedIfKeyworded(newState, spellId, spellComponent, cardDef, controllerId)
         newState = grantEntryKeywords(newState, spellId, spellComponent, controllerId)
         // The rest of an as-enters creature choice ("…, you may exchange his text box and another
@@ -220,6 +254,7 @@ internal class PermanentEntry(
         counterEvents.add(0, ZoneChangeEvent(
             spellId, nameVisibleToAll(newState, spellId, cardComponent?.name ?: "Unknown"),
             Zone.STACK, Zone.BATTLEFIELD, cardComponent?.ownerId ?: controllerId,
+            putOntoBattlefieldBy = spellComponent.casterId.takeIf { it != (cardComponent?.ownerId ?: controllerId) },
             xValue = spellComponent.xValue,
             // An "enters as a copy" spell (Clone) enters under the copied name; say what it was.
             copyOfOriginalName = copyOf?.originalCardComponent?.name?.takeIf { it != cardComponent?.name },
@@ -311,8 +346,17 @@ internal class PermanentEntry(
         // Track that this permanent entered the battlefield this turn
         updated = updated.with(EnteredThisTurnComponent)
 
-        updated = withCastOriginMarkers(updated, spellComponent)
+        updated = withCastOriginMarkers(updated, spellComponent, cardDef)
         updated = withCastChoices(updated, spellComponent, resolvingAsSpellCopy)
+        // A payment of delve or escape links those cards to the resolving permanent. A card
+        // that left exile and came back while the spell was on the stack is a new object.
+        val exiled = spellComponent.escapedWith.ifEmpty { spellComponent.delvedCards }
+        if (!resolvingAsSpellCopy && exiled.isNotEmpty()) {
+            val linked = exiled.filter { (card, stamp) ->
+                state.objectRef(card)?.generation == stamp
+            }.keys.toList()
+            updated = updated.with(com.wingedsheep.engine.state.components.battlefield.LinkedExileComponent(linked))
+        }
         updated = withAlternativeCostMarkers(updated, spellComponent, cardDef)
         updated = withRoomDoors(updated, spellComponent, cardDef)
         updated = withCastRecord(updated, spellComponent)
@@ -347,13 +391,21 @@ internal class PermanentEntry(
     /** The zone the permanent was cast from, for "if it was cast from …" payoffs. */
     private fun withCastOriginMarkers(
         container: ComponentContainer,
-        spellComponent: SpellOnStackComponent
+        spellComponent: SpellOnStackComponent,
+        cardDef: com.wingedsheep.sdk.model.CardDefinition?
     ): ComponentContainer {
         var updated = container
         if (spellComponent.castFromZone != null) {
             updated = updated.with(
                 com.wingedsheep.engine.state.components.battlefield.WasCastComponent(
-                    castBy = spellComponent.castBy
+                    castBy = spellComponent.castBy,
+                    // Offering shares emerge's cost payment path but is a different keyword.
+                    sacrificed = spellComponent.sacrificedPermanents,
+                    castUsing = when (val cost = spellComponent.alternativeCost) {
+                        AlternativeCostType.EMERGE ->
+                            Keyword.EMERGE.takeIf { EmergeCasts.printedEmerge(cardDef)?.offeringType == null }
+                        else -> cost?.castUsing
+                    }
                 )
             )
         }
@@ -400,6 +452,12 @@ internal class PermanentEntry(
         val entered = updated.get<com.wingedsheep.engine.state.components.battlefield.CastChoicesComponent>()
         var bag = entered ?: com.wingedsheep.engine.state.components.battlefield.CastChoicesComponent()
         spellComponent.xValue?.let { bag = bag.copy(x = it) }
+        spellComponent.chosenCreatureType?.let { type ->
+            bag = bag.withChoice(
+                com.wingedsheep.sdk.scripting.ChoiceSlot.CREATURE_TYPE,
+                com.wingedsheep.engine.state.components.battlefield.ChoiceValue.TextChoice(type)
+            )
+        }
         spellComponent.additionalCostChoices.forEach { (slot, index) ->
             bag = bag.withChoice(slot, com.wingedsheep.engine.state.components.battlefield.ChoiceValue.NumberChoice(index))
         }
@@ -742,7 +800,7 @@ internal class PermanentEntry(
         // Handle "enters the battlefield tapped" replacement effect
         // Note: payLifeCost shock lands are handled in resolvePermanentSpell before this method is called.
         if (cardDef != null && !spellComponent.castFaceDown) {
-            val entersTapped = cardDef.script.replacementEffects.filterIsInstance<EntersTapped>().firstOrNull()
+            val entersTapped = cardDef.entryReplacements(state, spellId).filterIsInstance<EntersTapped>().firstOrNull()
             if (entersTapped != null && entersTapped.payLifeCost == null) {
                 val shouldEnterTapped = if (entersTapped.unlessCondition != null) {
                     val context = EffectContext(
@@ -786,6 +844,7 @@ internal class PermanentEntry(
             val (counterState, events) = applyEntersWithReplacements(
                 newState, spellId, cardDef, controllerId, spellComponent.xValue, totalManaSpent,
                 grantedReplacements = spellComponent.entryReplacementGrants,
+                enteringSpell = spellComponent,
                 faceDown = spellComponent.castFaceDown
             )
             newState = counterState
@@ -801,6 +860,7 @@ internal class PermanentEntry(
                     newState, spellId, controllerId,
                     castRider.entersWithCounter, castRider.addedSubtype,
                     castRider.grantedAbility,
+                    exileOnLeave = castRider.exileOnLeave,
                     predicateEvaluator = conditionEvaluator.predicates
                 )
             newState = riderState
@@ -992,7 +1052,8 @@ internal class PermanentEntry(
                 .entersUntapped(newState, spellId, controllerId, predicateEvaluator = conditionEvaluator.predicates)
             if (!alreadyTapped && !entersUntapped &&
                 com.wingedsheep.engine.handlers.effects.EnterTappedReplacements
-                    .entersTapped(newState, spellId, controllerId, predicateEvaluator = conditionEvaluator.predicates)
+                    .entersTapped(newState, spellId, controllerId, predicateEvaluator = conditionEvaluator.predicates,
+                        playedBy = spellComponent.castBy.takeIf { spellComponent.castFromZone != null })
             ) {
                 newState = newState.updateEntity(spellId) { c -> c.with(TappedComponent) }
             }
@@ -1137,24 +1198,23 @@ internal class PermanentEntry(
         return newState
     }
 
-    private fun scheduleBlitzSacrifice(
+    // Both blitz and flash with a sacrifice rider follow only this battlefield object.
+    private fun scheduleCastSacrifice(
         state: GameState,
         spellId: EntityId,
-        spellComponent: SpellOnStackComponent,
         cardComponent: CardComponent?,
-        controllerId: EntityId
+        controllerId: EntityId,
+        step: Step,
+        sacrificedByItsController: Boolean = false
     ): GameState {
-        // Blitz (CR 702.152a): "sacrifice the permanent this spell becomes at the beginning of the
-        // next end step". `Self` is checked against the captured source reference, so the
-        // sacrifice only hits this battlefield object: one that was flickered or died and came back
-        // before the end step is a new object the trigger no longer tracks (CR 400.7 / 603.7c).
-        if (!spellComponent.wasBlitzed) return state
         val (triggerId, allocatedState) = state.newRoutingId()
         return allocatedState.addDelayedTrigger(
             DelayedTriggeredAbility(
                 id = triggerId,
-                effect = com.wingedsheep.sdk.scripting.effects.SacrificeTargetEffect(EffectTarget.Self),
-                fireAtStep = Step.END,
+                effect = com.wingedsheep.sdk.scripting.effects.SacrificeTargetEffect(
+                    EffectTarget.Self, sacrificedByItsController = sacrificedByItsController
+                ),
+                fireAtStep = step,
                 sourceId = spellId,
                 objectReferences = com.wingedsheep.engine.handlers.ObjectReferenceEnvironment(captured = true,
                     origin = state.objectRef(spellId), source = state.objectRef(spellId)),
@@ -1183,7 +1243,7 @@ internal class PermanentEntry(
 
     /**
      * Apply the resolving permanent's "enters with …" replacement effects — counters
-     * (EntersWithCounters / EntersWithDynamicCounters) and keywords (EntersWithKeywords) —
+     * (EntersWithCounters / EntersWithDynamicCounters) and abilities (EntersWithAbilities) —
      * plus any global ones sourced from other battlefield permanents (e.g., Gev, Scaled
      * Scorch: "Other creatures you control enter with additional +1/+1 counters").
      * Thin wrapper over [EntersWithReplacements] carrying the cast context (X, mana spent).
@@ -1196,7 +1256,8 @@ internal class PermanentEntry(
         xValue: Int? = null,
         totalManaSpent: Int = 0,
         grantedReplacements: List<com.wingedsheep.sdk.scripting.ReplacementEffect> = emptyList(),
-        faceDown: Boolean = false
+        faceDown: Boolean = false,
+        enteringSpell: SpellOnStackComponent? = null
     ): Pair<GameState, List<GameEvent>> {
         var newState = state
         val events = mutableListOf<GameEvent>()
@@ -1206,14 +1267,20 @@ internal class PermanentEntry(
             val (ownState, ownEvents) = EntersWithReplacements.applyFromDefinition(
                 newState, entityId, cardDef, controllerId, xValue, totalManaSpent,
                 predicateEvaluator = conditionEvaluator.predicates,
-                grantedReplacements = grantedReplacements
+                grantedReplacements = grantedReplacements,
+                discardedAsCostCards = enteringSpell?.discardedAsCostCards.orEmpty()
             )
             newState = ownState
             events.addAll(ownEvents)
 
-            val (sunburstState, sunburstEvents) = applySunburst(newState, entityId, cardDef, controllerId)
-            newState = sunburstState
-            events.addAll(sunburstEvents)
+            // Each instance of sunburst is a separate entry replacement (CR 702.44c).
+            val printedSunburst = if (Keyword.SUNBURST in cardDef.keywords) 1 else 0
+            val grantedSunburst = enteringSpell?.entryKeywordGrants.orEmpty().count { it.keyword == Keyword.SUNBURST.name }
+            repeat(printedSunburst + grantedSunburst) {
+                val (sunburstState, sunburstEvents) = applySunburst(newState, entityId, controllerId, enteringSpell)
+                newState = sunburstState
+                events.addAll(sunburstEvents)
+            }
         }
 
         val (globalState, globalEvents) = EntersWithReplacements.applyGlobal(
@@ -1236,22 +1303,30 @@ internal class PermanentEntry(
      * gets no counters. Whether it enters as a creature — and whether it still has sunburst at all —
      * is read off the object as it would exist on the battlefield (CR 614.12,
      * [com.wingedsheep.engine.handlers.effects.EntryCharacteristics]), so an artifact March of the
-     * Machines animates gets +1/+1 counters. The printed keyword gates the scratch projection so
+     * Machines animates gets +1/+1 counters. Printed and granted instances gate the projection so
      * ordinary permanents never pay for it. Colorless mana is not a color (CR 105.1), so a spell paid
      * only with colorless mana enters with no counters.
      */
     private fun applySunburst(
         state: GameState,
         entityId: EntityId,
-        cardDef: com.wingedsheep.sdk.model.CardDefinition,
         controllerId: EntityId,
+        enteringSpell: SpellOnStackComponent?,
     ): Pair<GameState, List<GameEvent>> {
-        if (com.wingedsheep.sdk.core.Keyword.SUNBURST !in cardDef.keywords) return state to emptyList()
         val predicates = conditionEvaluator.predicates
-        val entering = com.wingedsheep.engine.handlers.effects.EntryCharacteristics.projectedAsEntering(
-            state, entityId, controllerId, entryCopy = null, cardRegistry, predicates
-        ) ?: return state to emptyList()
-        if (!entering.hasKeyword(entityId, com.wingedsheep.sdk.core.Keyword.SUNBURST)) return state to emptyList()
+        // The spell grant follows the permanent under CR 400.7a. Install it in the scratch
+        // battlefield, with the entering object's identity, before checking the projected keyword.
+        val entering = if (enteringSpell != null && enteringSpell.entryKeywordGrants.isNotEmpty()) {
+            val battlefield = com.wingedsheep.engine.handlers.effects.EntryCharacteristics.asEntering(
+                state, entityId, controllerId, cardRegistry, predicates
+            )
+            grantEntryKeywords(battlefield, entityId, enteringSpell, controllerId).projectedState
+        } else {
+            com.wingedsheep.engine.handlers.effects.EntryCharacteristics.projectedAsEntering(
+                state, entityId, controllerId, entryCopy = null, cardRegistry, predicates
+            ) ?: return state to emptyList()
+        }
+        if (!entering.hasKeyword(entityId, Keyword.SUNBURST)) return state to emptyList()
         val colors = predicates.amounts.evaluate(
             state,
             com.wingedsheep.sdk.scripting.values.DynamicAmount.DistinctColorsManaSpent(),

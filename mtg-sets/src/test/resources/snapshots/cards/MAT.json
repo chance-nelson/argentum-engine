@@ -39,7 +39,21 @@
             {
                 "type": "TargetObject",
                 "filter": {
-                    "baseFilter": "creature|planeswalker ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            {
+                                "type": "Or",
+                                "predicates": [
+                                    "IsCreature",
+                                    "IsPlaneswalker"
+                                ]
+                            }
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t1"
             }
@@ -3066,7 +3080,8 @@
                                     "amount": 1
                                 }
                             },
-                            "storeSelected": "selected1"
+                            "storeSelected": "selected1",
+                            "randomDiscard": true
                         },
                         {
                             "type": "MoveCollection",

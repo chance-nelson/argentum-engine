@@ -3376,7 +3376,8 @@
                                 "type": "ContextTarget",
                                 "index": 0
                             },
-                            "destination": "Battlefield"
+                            "destination": "Battlefield",
+                            "fromZone": "Exile"
                         }
                     }
                 ]
@@ -8688,7 +8689,7 @@
                     "from": "Battlefield"
                 },
                 "effect": {
-                    "type": "MoveAllLastKnownCounters",
+                    "type": "PutSameCounters",
                     "target": {
                         "type": "BoundVariable",
                         "name": "t0"

@@ -14,6 +14,7 @@ import com.wingedsheep.sdk.scripting.AbilityCost
 import com.wingedsheep.sdk.scripting.AdditionalCost
 import com.wingedsheep.sdk.scripting.CardCostAction
 import com.wingedsheep.sdk.scripting.CostZone
+import com.wingedsheep.sdk.scripting.Duration
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.costs.CardMeasure
 import com.wingedsheep.sdk.scripting.costs.CostAtom
@@ -100,7 +101,8 @@ object Costs {
      * `PayLife(DynamicAmounts.commanderColorIdentityCount())`; Hand of Vecna's "Pay 1 life for
      * each card in your hand" is `PayLife(DynamicAmounts.cardsInYourHand())`. Only
      * amounts [CostAtom.PayLife] admits (a [DynamicAmount.CommanderColorIdentityCount] or a
-     * `DynamicAmounts.count` for `Player.You`) are accepted.
+     * `DynamicAmounts.count` for `Player.You`, or a positive multiple of a counter
+     * count on the source) are accepted.
      */
     fun PayLife(amount: DynamicAmount): AbilityCost =
         AbilityCost.Atom(CostAtom.PayLife(amount))
@@ -183,7 +185,13 @@ object Costs {
     fun PutFromHandOnTopOfLibrary(
         count: Int = 1,
         filter: GameObjectFilter = GameObjectFilter.Any
-    ): AbilityCost = AbilityCost.Atom(CostAtom.PutFromHandOnTopOfLibrary(count, filter))
+    ): AbilityCost = AbilityCost.Atom(CostAtom.PutOnLibrary(count, filter))
+
+    /** Put matching cards from your graveyard on the bottom of your library in any order. */
+    fun PutFromGraveyardOnBottomOfLibrary(
+        count: Int = 1,
+        filter: GameObjectFilter = GameObjectFilter.Any
+    ): AbilityCost = AbilityCost.Atom(CostAtom.PutOnLibrary(count, filter, Zone.GRAVEYARD, ZonePlacement.Bottom))
 
     /**
      * Reveal [count] cards matching [filter] from your hand as an activation cost; the cards stay
@@ -235,7 +243,13 @@ object Costs {
      * Reveal this card from your hand (Tetzimoc, Primal Death) — pair with
      * `activateFromZone = Zone.HAND`. The card stays in hand; no player selection.
      */
-    val RevealSelf: AbilityCost = AbilityCost.RevealSelf
+    val RevealSelf: AbilityCost = AbilityCost.RevealSelf()
+
+    /**
+     * Reveal this card from your hand and play with it revealed [until] that duration ends or it
+     * leaves your hand — forecast's reveal (CR 702.57b). [RevealSelf] is the momentary reveal.
+     */
+    fun RevealSelf(until: Duration): AbilityCost = AbilityCost.RevealSelf(until)
 
     /**
      * Discard the specific card you drew most recently this turn (Jandor's Ring).
@@ -318,7 +332,7 @@ object Costs {
 
     /**
      * Tap the creature this aura is attached to.
-     * Used by auras that grant activated abilities to enchanted creature (e.g., Lavamancer's Skill).
+     * The Aura activates this ability. A granted ability with the tap symbol uses [Tap] instead.
      */
     val TapAttachedCreature: AbilityCost = AbilityCost.TapAttachedCreature
 
@@ -329,6 +343,9 @@ object Costs {
      * the note can pay it; see [CostAtom.RevealNotedCreatureType].
      */
     val RevealNotedCreatureType: AbilityCost = AbilityCost.Atom(CostAtom.RevealNotedCreatureType)
+
+    /** Reveal the opponent this player secretly chose for this object. */
+    val RevealChosenOpponent: AbilityCost = AbilityCost.Atom(CostAtom.RevealChosenOpponent)
 
     /**
      * "Unattach this Equipment" (Sunforger) — detach the source from the permanent it is attached
@@ -353,6 +370,10 @@ object Costs {
      */
     fun ExileFromGraveyard(count: Int, filter: GameObjectFilter = GameObjectFilter.Any): AbilityCost =
         AbilityCost.Atom(CostAtom.ExileFrom(Zone.GRAVEYARD, filter, count))
+
+    /** Read graveyard order after filtering, e.g. the top creature card for Necratog. */
+    fun ExileTopOfGraveyard(filter: GameObjectFilter = GameObjectFilter.Any): AbilityCost =
+        AbilityCost.Atom(CostAtom.ExileFrom(Zone.GRAVEYARD, filter, topOnly = true))
 
     /**
      * "Exile a creature card from your graveyard and pay its mana cost" (Back from the Brink): the
@@ -391,7 +412,8 @@ object Costs {
      * "Put a card an opponent owns from exile into that player's graveyard" — the BFZ *processor*
      * activation cost (Cryptic Cruiser, Oracle of Dust, Void Attendant). Every player's exile is in
      * the pool and [filter] (an opponent's card, by default) narrows it; each chosen card goes to
-     * its owner's graveyard. A [CostAtom.ExileFrom] with `destination = GRAVEYARD`.
+     * its owner's graveyard. A [CostAtom.ExileFrom] with `destination = GRAVEYARD`. The resolving
+     * effect names the card with `EffectTarget.PutIntoGraveyardAsCost`.
      */
     fun PutFromExileIntoGraveyard(
         count: Int = 1,
@@ -419,8 +441,7 @@ object Costs {
      * ability's X from what was exiled. Use this one whenever the card names a specific number and
      * nothing downstream reads an X.
      *
-     * Pass a controller-scoped [filter] (`.youControl()`): the battlefield zone map is keyed by
-     * **owner**, so the filter is what actually enforces "you control". Pass [excludeSelf] for
+     * Only permanents you control can pay it, whoever owns them. Pass [excludeSelf] for
      * "exile **another** …" (Curie, Emergent Intelligence), which the source can't pay with itself.
      *
      * The exile is a full zone transition, and the resolving ability can name what it exiled as
@@ -454,6 +475,15 @@ object Costs {
      */
     fun DiscardX(filter: GameObjectFilter = GameObjectFilter.Any): AbilityCost =
         AbilityCost.DiscardX(filter)
+
+    /**
+     * Reveal X cards matching [filter] from your hand, where X is the ability's X value — chosen by
+     * how many cards are revealed when there is no `{X}` mana (Martyr of Sands: "{1}, Reveal X white
+     * cards from your hand, Sacrifice this creature: You gain three times X life."). The cards stay
+     * in hand, revealing none makes X = 0, and targets are chosen once X is known.
+     */
+    fun RevealX(filter: GameObjectFilter = GameObjectFilter.Any): AbilityCost =
+        AbilityCost.RevealX(filter)
 
     /**
      * Discard a card with mana value X — "Discard a card with mana value X: Counter target spell
@@ -726,9 +756,12 @@ object Costs {
         count: Int = 1,
         counterType: CounterType? = null,
         filter: GameObjectFilter = GameObjectFilter.Permanent,
-        exileFilter: GameObjectFilter? = null
+        exileFilter: GameObjectFilter? = null,
+        allowedTypes: Set<CounterType> = emptySet(),
     ): AbilityCost = AbilityCost.Atom(
-        CostAtom.RemoveCounters(counterType, DynamicAmount.Fixed(count), filter, exileFilter = exileFilter)
+        CostAtom.RemoveCounters(
+            counterType, DynamicAmount.Fixed(count), filter, exileFilter = exileFilter, allowedTypes = allowedTypes
+        )
     )
 
     /**
@@ -744,8 +777,11 @@ object Costs {
             counterType: CounterType? = null,
             count: DynamicAmount = DynamicAmount.XValue,
             filter: GameObjectFilter = GameObjectFilter.Permanent,
-            self: Boolean = false
-        ): AbilityCost = AbilityCost.Atom(CostAtom.RemoveCounters(counterType, count, filter, self))
+            self: Boolean = false,
+            singleObject: Boolean = false
+        ): AbilityCost = AbilityCost.Atom(
+            CostAtom.RemoveCounters(counterType, count, filter, self, singleObject = singleObject)
+        )
 
     // =========================================================================
     // Composite Costs
@@ -910,9 +946,20 @@ object Costs {
             youControl: Boolean = true
         ): AdditionalCost = AdditionalCost.Atom(CostAtom.ReturnToHand(filter, count, youControl))
 
+        /** Return exactly the announced X permanents of this kind as a casting cost. */
+        fun ReturnXToHand(filter: GameObjectFilter): AdditionalCost = AdditionalCost.Atom(
+            CostAtom.ReturnToHand(filter, count = 0, exactly = DynamicAmount.XValue)
+        )
+
         /** Discard [count] cards matching [filter] (Force of Will). */
-        fun DiscardCards(count: Int = 1, filter: GameObjectFilter = GameObjectFilter.Any): AdditionalCost =
-            AdditionalCost.Atom(CostAtom.Discard(count, filter))
+        fun DiscardCards(
+            count: Int = 1,
+            filter: GameObjectFilter = GameObjectFilter.Any,
+            random: Boolean = false
+        ): AdditionalCost = AdditionalCost.Atom(CostAtom.Discard(count, filter, random = random))
+
+        /** Discard the entire remaining hand as a casting cost (Kaervek's Spite). */
+        val DiscardHand: AdditionalCost = AdditionalCost.Atom(CostAtom.DiscardHand)
 
         /** Pay [amount] life. */
         fun PayLife(amount: Int): AdditionalCost = AdditionalCost.Atom(CostAtom.PayLife(amount))
@@ -939,8 +986,12 @@ object Costs {
         fun ExileCards(
             count: Int = 1,
             filter: GameObjectFilter = GameObjectFilter.Any,
-            fromZone: CostZone = CostZone.GRAVEYARD
-        ): AdditionalCost = AdditionalCost.Atom(CostAtom.ExileFrom(fromZone.toZone(), filter, count))
+            fromZone: CostZone = CostZone.GRAVEYARD,
+            topOnly: Boolean = false,
+            linkToSource: Boolean = false,
+        ): AdditionalCost = AdditionalCost.Atom(
+            CostAtom.ExileFrom(fromZone.toZone(), filter, count, topOnly = topOnly, linkToSource = linkToSource)
+        )
 
         /**
          * "As an additional cost to cast this spell, put a card an opponent owns from exile into
@@ -997,12 +1048,15 @@ object Costs {
         /**
          * Discard X (at least [minCount]) cards matching [filter] — "as an additional cost to cast this
          * spell, discard X cards" (Channeled Force). X may be 0 by default; the number discarded is the
-         * spell's X, read with `DynamicAmount.XValue`.
+         * spell's X, read with `DynamicAmount.XValue`. With [random], "discard X cards at random"
+         * (Devastating Dreams): the caster announces X and the engine picks the cards.
          */
         fun DiscardVariableCards(
             minCount: Int = 0,
             filter: GameObjectFilter = GameObjectFilter.Any,
-        ): AdditionalCost = AdditionalCost.VariableCards(CardCostAction.DISCARD, minCount, filter, CostZone.HAND)
+            random: Boolean = false,
+        ): AdditionalCost =
+            AdditionalCost.VariableCards(CardCostAction.DISCARD, minCount, filter, CostZone.HAND, random)
 
         /**
          * "You may sacrifice any number of [filter]. This spell costs {[reductionPerUnit]} less to cast
@@ -1091,8 +1145,8 @@ object Costs {
         /**
          * Pay X life — the caster declares X at cast time and pays X life (X declared at cast time,
          * min [minCount]). X is surfaced to the spell's effects via the resolution context's X value
-         * (read by `DynamicAmount.XValue` / `manaValueAtMostX()`). The card must not also
-         * carry an `{X}` mana cost (they share the same X slot).
+         * (read by `DynamicAmount.XValue` / `manaValueAtMostX()`). A card with an `{X}` in its mana cost
+         * announces one X and pays it in both mana and life.
          */
         fun PayXLife(minCount: Int = 0): AdditionalCost = AdditionalCost.PayXLife(minCount)
 
@@ -1116,6 +1170,9 @@ object Costs {
          */
         fun OrPay(cost: AdditionalCost, alternativeManaCost: String): AdditionalCost =
             AdditionalCost.OrPay(cost, alternativeManaCost)
+
+        /** Reveal every card remaining in the caster's hand, including an empty hand. */
+        val RevealHand: AdditionalCost = AdditionalCost.Atom(CostAtom.RevealFromHand(count = 0, entireHand = true))
 
         /**
          * Reveal [count] cards matching [filter] from your hand. The cards stay in hand
@@ -1233,8 +1290,11 @@ object Costs {
          */
         fun RemoveXCounters(
             counterType: CounterType? = null,
-            filter: GameObjectFilter = GameObjectFilter.Permanent
-        ): AdditionalCost = AdditionalCost.Atom(CostAtom.RemoveCounters(counterType, DynamicAmount.XValue, filter))
+            filter: GameObjectFilter = GameObjectFilter.Permanent,
+            reductionPerCounter: Int = 0,
+        ): AdditionalCost = AdditionalCost.Atom(
+            CostAtom.RemoveCounters(counterType, DynamicAmount.XValue, filter, reductionPerCounter = reductionPerCounter)
+        )
 
         /**
          * Put [count] [counterType] counters on a [filter] permanent you control — "As an additional

@@ -1,12 +1,15 @@
 package com.wingedsheep.engine.handlers.actions.decision
 
 import com.wingedsheep.engine.core.*
+import com.wingedsheep.engine.core.ChooseOpponentForSourceContinuation
 import com.wingedsheep.engine.handlers.ContinuationHandler
 import com.wingedsheep.engine.core.EngineServices
+import com.wingedsheep.engine.core.NoteCreatureTypePipelineContinuation
 import com.wingedsheep.engine.handlers.actions.ActionHandler
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.nameVisibleToAll
 import com.wingedsheep.engine.state.components.identity.CardComponent
+import com.wingedsheep.engine.state.components.identity.PlayerComponent
 import kotlin.reflect.KClass
 
 /**
@@ -35,6 +38,16 @@ class SubmitDecisionHandler(
         return DecisionValidators.validate(pending, action.response, state)
     }
 
+    /** Whether the pending answer is one only its player may know, though everyone sees the question. */
+    private fun answersSecretly(state: GameState): Boolean =
+        when (val answer = (state.peekContinuation() as? Suspension)?.answer) {
+            is SecretChoiceContinuation -> true
+            is VoteContinuation -> answer.secret
+            is ChooseOpponentForSourceContinuation -> answer.secret
+            is NoteCreatureTypePipelineContinuation -> answer.secret
+            else -> false
+        }
+
     override fun execute(state: GameState, action: SubmitDecision): ExecutionResult {
         val pending = state.pendingDecision
             ?: return ExecutionResult.error(state, "No pending decision")
@@ -45,8 +58,7 @@ class SubmitDecisionHandler(
             action.playerId,
             // A secret answer stays out of the shared log until it is revealed, and a private
             // question's answer never enters it: the line alone would say the question was asked.
-            description = if ((state.peekContinuation() as? Suspension)?.answer is SecretChoiceContinuation ||
-                state.pendingQuestionIsPrivate) null
+            description = if (answersSecretly(state) || state.pendingQuestionIsPrivate) null
                 else buildDecisionDescription(state, pending, action.response, nameSource = !privateSource),
             privateSourceName = pending.context.sourceName?.takeIf { privateSource },
         )
@@ -73,7 +85,11 @@ class SubmitDecisionHandler(
         // priority (CR 117.3c).
         val finishedInStep = result.state.turnNumber == state.turnNumber && result.state.step == state.step
         val answer = (state.continuationStack.lastOrNull() as? Suspension)?.answer
-        val finishedBlockerPiles = answer is BlockerPilesContinuation || answer is BlockerPileRestrictionChoiceContinuation
+        // Declaring blockers is a turn-based action too: its resumers hand priority to the next
+        // defender who still owes a declaration, else to the active player (CR 802.4, 509.2).
+        val declaredBlocks = answer is BlockerPilesContinuation || answer is BlockerPileRestrictionChoiceContinuation ||
+            answer is BlockTaxManaSelectionContinuation ||
+            (answer is CombatTapSelectionContinuation && answer.blockers != null)
         val finishedResolution = state.continuationStack.any { it is EndResolutionControlContinuation }
         val finishedDrawStepDraw = answer.isDrawStepDraw() || state.continuationStack.any {
             it is DrawStepTeamDrawsContinuation || it is DrawStepOtherDrawsContinuation ||
@@ -90,12 +106,12 @@ class SubmitDecisionHandler(
                 result.state.activePlayerId ?: action.playerId
             answer.placesTrigger() || answer is TurnedFaceUpChoiceContinuation ||
                 answer is com.wingedsheep.engine.core.TurnedFaceUpCopyContinuation -> state.priorityPlayerId ?: result.state.activePlayerId ?: action.playerId
-            // An opponent answered for the player activating ("… of an opponent's choice"): the
-            // activator receives priority once the ability is on the stack (CR 117.3c).
-            answer is ActivateAbilityOpponentTargetContinuation -> answer.action.playerId
+            // An opponent answered for the player casting or activating ("… of an opponent's
+            // choice"): that player receives priority once the object is on the stack (CR 117.3c).
+            answer is OpponentChosenTargetsContinuation -> answer.announcement.action.playerId
             else -> action.playerId
         }
-        val settled = if (finishedInStep && !finishedBlockerPiles) result.state.withPriority(recipient) else result.state
+        val settled = if (finishedInStep && !declaredBlocks) result.state.withPriority(recipient) else result.state
         return ExecutionResult.success(settled, events)
     }
 
@@ -109,8 +125,7 @@ class SubmitDecisionHandler(
         is AssignUnblockedToCreatureContinuation,
         is CombatResolutionContinuation,
         is DamageAssignmentContinuation,
-        is CombatDamageReplacementContinuation,
-        is CombatOptionalRedirectContinuation -> true
+        is CombatDamageReplacementContinuation -> true
         else -> false
     }
 
@@ -179,7 +194,7 @@ class SubmitDecisionHandler(
                 val targetNames = response.selectedTargets.values.flatten().mapNotNull { targetId ->
                     state.getEntity(targetId)?.get<CardComponent>()?.name
                         ?.let { nameVisibleToAll(state, targetId, it) }
-                        ?: if (state.turnOrder.contains(targetId)) "player" else null
+                        ?: state.getEntity(targetId)?.get<PlayerComponent>()?.name
                 }
                 if (targetNames.isNotEmpty()) {
                     "${sourcePrefix}Targeting ${targetNames.joinToString(", ")}"
@@ -190,7 +205,7 @@ class SubmitDecisionHandler(
                 val parts = response.distribution.mapNotNull { (targetId, amount) ->
                     val name = state.getEntity(targetId)?.get<CardComponent>()?.name
                         ?.let { nameVisibleToAll(state, targetId, it) }
-                        ?: if (state.turnOrder.contains(targetId)) "player" else null
+                        ?: state.getEntity(targetId)?.get<PlayerComponent>()?.name
                     name?.let { "$amount to $it" }
                 }
                 if (parts.isNotEmpty()) {

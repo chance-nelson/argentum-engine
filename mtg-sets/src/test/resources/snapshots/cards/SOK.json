@@ -1,3 +1,92 @@
+// Arashi, the Sky Asunder
+{
+    "name": "Arashi, the Sky Asunder",
+    "manaCost": "{3}{G}{G}",
+    "typeLine": "Legendary Creature — Spirit",
+    "oracleText": "{X}{G}, {T}: Arashi deals X damage to target creature with flying.\nChannel — {X}{G}{G}, Discard this card: It deals X damage to each creature with flying.",
+    "creatureStats": {
+        "power": 5,
+        "toughness": 5
+    },
+    "script": {
+        "activatedAbilities": [
+            {
+                "id": "Arashi, the Sky Asunder:1",
+                "cost": {
+                    "type": "CostComposite",
+                    "costs": [
+                        {
+                            "type": "CostAtomWrapper",
+                            "atom": {
+                                "type": "AtomMana",
+                                "cost": "{X}{G}"
+                            }
+                        },
+                        "CostTap"
+                    ]
+                },
+                "effect": {
+                    "type": "DealDamage",
+                    "amount": "XValue",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    }
+                },
+                "targetRequirements": [
+                    {
+                        "type": "TargetObject",
+                        "filter": {
+                            "baseFilter": "creature kw:flying"
+                        },
+                        "id": "t0"
+                    }
+                ]
+            },
+            {
+                "id": "Arashi, the Sky Asunder:2",
+                "cost": {
+                    "type": "CostComposite",
+                    "costs": [
+                        {
+                            "type": "CostAtomWrapper",
+                            "atom": {
+                                "type": "AtomMana",
+                                "cost": "{X}{G}{G}"
+                            }
+                        },
+                        "CostDiscardSelf"
+                    ]
+                },
+                "effect": {
+                    "type": "ForEach",
+                    "space": {
+                        "type": "IterationSpace.Group",
+                        "filter": {
+                            "baseFilter": "creature kw:flying"
+                        }
+                    },
+                    "body": {
+                        "type": "DealDamage",
+                        "amount": "XValue",
+                        "target": "IterationEntity"
+                    }
+                },
+                "activateFromZone": "Hand"
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "121",
+        "rarity": "RARE",
+        "artist": "Kev Walker",
+        "imageUri": "https://cards.scryfall.io/normal/front/2/7/27d627b2-5298-45f5-acd2-56de59209820.jpg?1783944141"
+    },
+    "colorIdentityOverride": [
+        "GREEN"
+    ]
+}
+
 // Freed from the Real
 {
     "name": "Freed from the Real",
@@ -155,6 +244,140 @@
     ]
 }
 
+// Kaho, Minamo Historian
+{
+    "name": "Kaho, Minamo Historian",
+    "manaCost": "{2}{U}{U}",
+    "typeLine": "Legendary Creature — Human Wizard",
+    "oracleText": "When Kaho enters, search your library for up to three instant cards, exile them, then shuffle.\n{X}, {T}: You may cast a spell with mana value X from among cards exiled with Kaho without paying its mana cost.",
+    "creatureStats": {
+        "power": 2,
+        "toughness": 2
+    },
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Kaho, Minamo Historian:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "to": "Battlefield"
+                },
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "GatherCards",
+                            "source": {
+                                "type": "FromZone",
+                                "zone": "Library",
+                                "filter": "instant"
+                            },
+                            "storeAs": "gathered0",
+                            "search": true
+                        },
+                        {
+                            "type": "SelectFromCollection",
+                            "from": "gathered0",
+                            "selection": {
+                                "type": "ChooseUpTo",
+                                "count": {
+                                    "type": "Fixed",
+                                    "amount": 3
+                                }
+                            },
+                            "storeSelected": "selected1",
+                            "prompt": "Search for up to three instant cards"
+                        },
+                        "EmitLibrarySearchedEvent",
+                        {
+                            "type": "MoveCollection",
+                            "from": "selected1",
+                            "destination": {
+                                "type": "ToZone",
+                                "zone": "Exile"
+                            },
+                            "linkToSource": true
+                        },
+                        "ShuffleLibrary"
+                    ]
+                }
+            }
+        ],
+        "activatedAbilities": [
+            {
+                "id": "Kaho, Minamo Historian:2",
+                "cost": {
+                    "type": "CostComposite",
+                    "costs": [
+                        {
+                            "type": "CostAtomWrapper",
+                            "atom": {
+                                "type": "AtomMana",
+                                "cost": "{X}"
+                            }
+                        },
+                        "CostTap"
+                    ]
+                },
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "GatherCards",
+                            "source": "FromLinkedExile",
+                            "storeAs": "gathered0"
+                        },
+                        {
+                            "type": "SelectFromCollection",
+                            "from": "gathered0",
+                            "selection": "ChooseSpell",
+                            "filter": {
+                                "cardPredicates": [
+                                    {
+                                        "type": "CompareNumericProperty",
+                                        "property": "MANA_VALUE",
+                                        "operator": "EQ",
+                                        "amount": "XValue"
+                                    }
+                                ]
+                            },
+                            "storeSelected": "selected1",
+                            "selectedLabel": "Cast for free"
+                        },
+                        {
+                            "type": "CastFromCollectionWithoutPayingCost",
+                            "from": "selected1"
+                        }
+                    ]
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "41",
+        "rarity": "RARE",
+        "artist": "Greg Staples",
+        "imageUri": "https://cards.scryfall.io/normal/front/d/8/d85a5f54-9b79-4c3d-b983-021b4b01b122.jpg?1783944163",
+        "rulings": [
+            {
+                "date": "2005-06-01",
+                "text": "Kaho's activated ability refers only to cards exiled by its triggered ability. If another effect exiled the cards, you won't be able to use Kaho to cast those cards."
+            },
+            {
+                "date": "2005-06-01",
+                "text": "If an effect takes a card Kaho exiled out of the exile zone, then you can't use Kaho's ability to cast that card."
+            },
+            {
+                "date": "2005-06-01",
+                "text": "If another player gains control of Kaho, that player may cast any of the cards exiled with Kaho's ability."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
+}
+
 // Kami of the Crescent Moon
 {
     "name": "Kami of the Crescent Moon",
@@ -300,17 +523,19 @@
                     ]
                 },
                 "effect": {
-                    "type": "DrawCards",
-                    "count": {
-                        "type": "Fixed",
-                        "amount": 1
+                    "type": "ForEach",
+                    "space": {
+                        "type": "IterationSpace.Players",
+                        "players": "Each"
                     },
-                    "target": {
-                        "type": "PlayerRef",
-                        "player": "Each"
+                    "body": {
+                        "type": "DrawCards",
+                        "count": {
+                            "type": "Fixed",
+                            "amount": 1
+                        }
                     }
-                },
-                "descriptionOverride": "{2}, {T}: Each player draws a card."
+                }
             }
         ]
     },
@@ -318,9 +543,76 @@
         "collectorNumber": "162",
         "rarity": "RARE",
         "artist": "John Avon",
+        "flavorText": "\"Center of the Sea, Eye of the World, Shrine of Enlightenment. Seek it for answers. Seek it for healing. Seek it and return transformed.\"\n—Scroll fragment from the ruins of Minamo",
         "imageUri": "https://cards.scryfall.io/normal/front/7/e/7ef72797-328e-4303-8ffb-9686086648b8.jpg?1783944129"
     },
     "colorIdentityOverride": []
+}
+
+// Murmurs from Beyond
+{
+    "name": "Murmurs from Beyond",
+    "manaCost": "{2}{U}",
+    "typeLine": "Instant — Arcane",
+    "oracleText": "Reveal the top three cards of your library. An opponent chooses one of them. Put that card into your graveyard and the rest into your hand.",
+    "script": {
+        "spellEffect": {
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "GatherCards",
+                    "source": {
+                        "type": "TopOfLibrary",
+                        "count": {
+                            "type": "Fixed",
+                            "amount": 3
+                        }
+                    },
+                    "storeAs": "gathered0",
+                    "revealed": true
+                },
+                {
+                    "type": "SelectFromCollection",
+                    "from": "gathered0",
+                    "selection": {
+                        "type": "ChooseExactly",
+                        "count": {
+                            "type": "Fixed",
+                            "amount": 1
+                        }
+                    },
+                    "chooser": "Opponent",
+                    "storeSelected": "selected1",
+                    "storeRemainder": "remainder1"
+                },
+                {
+                    "type": "MoveCollection",
+                    "from": "selected1",
+                    "destination": {
+                        "type": "ToZone",
+                        "zone": "Graveyard"
+                    }
+                },
+                {
+                    "type": "MoveCollection",
+                    "from": "remainder1",
+                    "destination": {
+                        "type": "ToZone",
+                        "zone": "Hand"
+                    }
+                }
+            ]
+        }
+    },
+    "metadata": {
+        "collectorNumber": "47",
+        "artist": "Paolo Parente",
+        "flavorText": "Like pools of fog that hid treacherous rocks from sailors' eyes, so too were the hands of the kami.",
+        "imageUri": "https://cards.scryfall.io/normal/front/a/a/aa70562c-8e1e-44d0-b46c-ccd791be6644.jpg?1783944162"
+    },
+    "colorIdentityOverride": [
+        "BLUE"
+    ]
 }
 
 // Oboro, Palace in the Clouds
@@ -354,8 +646,7 @@
                     "type": "MoveToZone",
                     "target": "Self",
                     "destination": "Hand"
-                },
-                "descriptionOverride": "{1}: Return Oboro to its owner's hand."
+                }
             }
         ]
     },
@@ -363,10 +654,81 @@
         "collectorNumber": "164",
         "rarity": "RARE",
         "artist": "Rob Alexander",
+        "flavorText": "Here the soratami wove their endless plots—graceful, artful, and deceitful, while the unwitting world moved below.",
         "imageUri": "https://cards.scryfall.io/normal/front/f/f/ffc2d68e-6543-43ec-b67a-afff1325a32f.jpg?1783944128"
     },
     "colorIdentityOverride": [
         "BLUE"
+    ]
+}
+
+// Oni of Wild Places
+{
+    "name": "Oni of Wild Places",
+    "manaCost": "{5}{R}",
+    "typeLine": "Creature — Demon Spirit",
+    "oracleText": "Haste\nAt the beginning of your upkeep, return a red creature you control to its owner's hand.",
+    "creatureStats": {
+        "power": 6,
+        "toughness": 5
+    },
+    "keywords": [
+        "HASTE"
+    ],
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Oni of Wild Places:1",
+                "trigger": {
+                    "type": "StepEvent",
+                    "step": "UPKEEP"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "GatherCards",
+                            "source": {
+                                "type": "ControlledPermanents",
+                                "filter": "creature red"
+                            },
+                            "storeAs": "gathered0"
+                        },
+                        {
+                            "type": "SelectFromCollection",
+                            "from": "gathered0",
+                            "selection": {
+                                "type": "ChooseExactly",
+                                "count": {
+                                    "type": "Fixed",
+                                    "amount": 1
+                                }
+                            },
+                            "storeSelected": "selected1"
+                        },
+                        {
+                            "type": "MoveToZone",
+                            "target": {
+                                "type": "PipelineTarget",
+                                "collectionName": "selected1"
+                            },
+                            "destination": "Hand"
+                        }
+                    ]
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "108",
+        "rarity": "UNCOMMON",
+        "artist": "Mark Tedin",
+        "flavorText": "The oni leapt easily from peak to peak, toying with its victims, its voice a purr from the rumbling depths of nightmare.",
+        "imageUri": "https://cards.scryfall.io/normal/front/7/0/70bf61b5-cb7e-4303-a6b4-4abc8332fd58.jpg?1783944145"
+    },
+    "colorIdentityOverride": [
+        "RED"
     ]
 }
 
@@ -404,6 +766,101 @@
         "imageUri": "https://cards.scryfall.io/normal/front/7/8/78eb9e1d-113e-45ff-8435-32ee42fa5631.jpg?1783944130"
     },
     "colorIdentityOverride": []
+}
+
+// Promise of Bunrei
+{
+    "name": "Promise of Bunrei",
+    "manaCost": "{2}{W}",
+    "typeLine": "Enchantment",
+    "oracleText": "When a creature you control dies, sacrifice this enchantment. If you do, create four 1/1 colorless Spirit creature tokens.",
+    "script": {
+        "triggeredAbilities": [
+            {
+                "id": "Promise of Bunrei:1",
+                "trigger": {
+                    "type": "ZoneChangeEvent",
+                    "filter": "creature ctrl:you",
+                    "from": "Battlefield",
+                    "to": "Graveyard"
+                },
+                "binding": "ANY",
+                "effect": {
+                    "type": "Gated",
+                    "gate": {
+                        "type": "Gate.DoAction",
+                        "action": {
+                            "type": "SacrificeTarget",
+                            "target": "Self"
+                        },
+                        "successCriterion": "SuccessCriterion.PermanentsSacrificed"
+                    },
+                    "then": {
+                        "type": "CreateToken",
+                        "count": {
+                            "type": "Fixed",
+                            "amount": 4
+                        },
+                        "power": 1,
+                        "toughness": 1,
+                        "colors": [],
+                        "creatureTypes": [
+                            "Spirit"
+                        ],
+                        "imageUri": "https://cards.scryfall.io/normal/front/3/e/3e55bca3-43a3-44a8-b673-b1d0cf3f203f.jpg?1783908450"
+                    }
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "24",
+        "rarity": "RARE",
+        "artist": "Stephen Tappin",
+        "flavorText": "\"I am not afraid to die today nor afraid of what death will bring.\"",
+        "imageUri": "https://cards.scryfall.io/normal/front/1/2/1250735d-d43b-488f-bddf-ed10261a6382.jpg?1783944168",
+        "rulings": [
+            {
+                "date": "2018-03-16",
+                "text": "Promise of Bunrei's ability will trigger multiple times if multiple creatures die at once, but it will only be sacrificed once. You'll get only four Spirit tokens."
+            }
+        ]
+    },
+    "colorIdentityOverride": [
+        "WHITE"
+    ]
+}
+
+// Razorjaw Oni
+{
+    "name": "Razorjaw Oni",
+    "manaCost": "{3}{B}",
+    "typeLine": "Creature — Demon Spirit",
+    "oracleText": "Black creatures can't block.",
+    "creatureStats": {
+        "power": 4,
+        "toughness": 5
+    },
+    "script": {
+        "staticAbilities": [
+            {
+                "type": "CantBlock",
+                "filter": {
+                    "baseFilter": "creature black"
+                }
+            }
+        ]
+    },
+    "metadata": {
+        "collectorNumber": "87",
+        "rarity": "UNCOMMON",
+        "artist": "Carl Critchlow",
+        "flavorText": "It gnashed its teeth, and the battlefield filled with the screech of blade striking blade.",
+        "imageUri": "https://cards.scryfall.io/normal/front/9/2/92a44255-2f3e-4e0b-aeab-9d2385b2afcd.jpg?1783944151"
+    },
+    "colorIdentityOverride": [
+        "BLACK"
+    ]
 }
 
 // Reki, the History of Kamigawa

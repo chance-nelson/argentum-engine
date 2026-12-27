@@ -20,6 +20,7 @@ import com.wingedsheep.ai.engine.sidesFor
 import com.wingedsheep.engine.state.ComponentContainer
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.state.components.battlefield.GrantsCantLoseGameFromLifeComponent
 import com.wingedsheep.engine.state.components.battlefield.chosenSubtype
 import com.wingedsheep.engine.state.permissions.MayPlayPermission
 import com.wingedsheep.engine.state.components.battlefield.CountersComponent
@@ -71,15 +72,47 @@ object LifeDifferential : BoardFeature {
     }
 
     private fun sideLifeValue(state: GameState, side: List<EntityId>): Double {
-        if (state.delayedTriggers.isEmpty()) return state.lifePoolsOf(side).sumOf { lifeValue(it) }
+        // "You don't lose the game for having 0 or less life" (Transcendence): 0 life is then no
+        // loss, only the bottom of the scale, so blocking to stay above it is worth no creature.
+        // Asked per pool: in Team vs. Team a player's shield doesn't cover their teammate.
+        fun value(life: Int, owner: EntityId) = if (life <= 0 && survivesAtZeroLife(state, owner)) 0.0 else lifeValue(life)
+        if (state.delayedTriggers.isEmpty()) {
+            return side.map { state.teamLifeOwnerOf(it) }.distinct().sumOf { value(state.lifeTotal(it), it) }
+        }
         // A waiting step-based burn or drain is life already spent: the step will come. Pricing it
         // here is what makes paying to stop one (CR 116.2c — Quenchable Fire's {U}) read as worth
         // the mana, and what credits the caster with the second half of the spell.
         // One value per pool (CR 810.4): a shared Two-Headed Giant total owes every teammate's debt.
         return side.groupBy { state.teamLifeOwnerOf(it) }.entries.sumOf { (owner, members) ->
-            lifeValue(state.lifeTotal(owner) - members.sumOf { pendingDelayedLifeLoss(state, it) })
+            value(state.lifeTotal(owner) - members.sumOf { pendingDelayedLifeLoss(state, it) }, owner)
         }
     }
+
+    /**
+     * Whether a permanent unconditionally keeps [playerId] in the game at 0 or less life: one of
+     * their own or, where a team wins and loses together (CR 810.8a), a teammate's.
+     */
+    internal fun survivesAtZeroLife(state: GameState, playerId: EntityId): Boolean {
+        val covering = if (state.format.playersWinLoseAsTeam) state.teamOf(playerId) else listOf(playerId)
+        return state.getBattlefield().any { id ->
+            val shield = state.getEntity(id)?.get<GrantsCantLoseGameFromLifeComponent>()
+            shield != null && shield.condition == null && state.projectedState.getController(id) in covering &&
+                !state.projectedState.hasLostAllAbilities(id)
+        }
+    }
+
+    /**
+     * The life [playerId] has to lose before the life total itself loses them the game: all of it,
+     * or [LIFE_BEYOND_DAMAGE] while 0 or less life doesn't. What else such a shield does with damage
+     * is not in this number: Phyrexian Unlife turns it into poison, Lich into sacrifices, and
+     * Transcendence loses at 20 life. A caller that must not die to those has to simulate, or
+     * ask [ShieldedDamage].
+     */
+    internal fun expendableLife(state: GameState, playerId: EntityId): Int =
+        if (survivesAtZeroLife(state, playerId)) LIFE_BEYOND_DAMAGE else state.lifeTotal(playerId)
+
+    /** More life than any combat takes. */
+    internal const val LIFE_BEYOND_DAMAGE = 1_000_000
 
     /**
      * Public so a consumer that wants to price *anticipated* life loss can charge it at exactly
@@ -646,15 +679,17 @@ object BoardPresence : BoardFeature {
             if (creatureValuation.walkersFaceTheNextAttack) {
                 // Continuous in loyalty, net of the attack it faces before its controller acts
                 // again — see [PlaneswalkerThreat.boardValue].
-                val damage = projected.getController(entityId)
-                    ?.let { PlaneswalkerThreat.expectedDamage(state, projected, it) } ?: 0
                 if (creatureValuation.walkersAsEngines) {
                     val shape = PlaneswalkerThreat.shape(state, entityId, null, engines = intents)
-                    return PlaneswalkerThreat.engineBoardValue(shape, prior, loyalty, damage)
+                    return PlaneswalkerThreat.valueFacingNextAttack(state, projected, entityId, intents) { damage ->
+                        PlaneswalkerThreat.engineBoardValue(shape, prior, loyalty, damage)
+                    }
                 }
                 val fuelOnly = if (creatureValuation.grantedLoyaltyAbilities) intents.loyaltyIsOnlyFuel(state, entityId)
                 else intents.loyaltyIsOnlyFuel(card.name)
-                return PlaneswalkerThreat.boardValue(!fuelOnly, prior, loyalty, damage)
+                return PlaneswalkerThreat.valueFacingNextAttack(state, projected, entityId, intents) { damage ->
+                    PlaneswalkerThreat.boardValue(!fuelOnly, prior, loyalty, damage)
+                }
             }
             return maxOf(4.0, prior + loyalty * LOYALTY_VALUE)
         }
@@ -1040,6 +1075,8 @@ object BoardPresence : BoardFeature {
         if (Keyword.LIFELINK.name in keywords) value += 0.5 + power * 0.3
         if (Keyword.VIGILANCE.name in keywords) value += 0.8  // attacks without cost
         if (Keyword.PROVOKE.name in keywords) value += 0.5
+        // Flanking: every blocker without it gets -1/-1 (CR 702.25a), so blocks on it trade down.
+        if (Keyword.FLANKING.name in keywords) value += 0.5
         // Exalted: one instance's +1/+1 to a lone attacker each turn ([permanentValue] adds the rest).
         if (Keyword.EXALTED.name in keywords) value += EXALTED_INSTANCE_VALUE
         // Afflict: every block costs the defender life (CR 702.130a), a tax on blocking it.

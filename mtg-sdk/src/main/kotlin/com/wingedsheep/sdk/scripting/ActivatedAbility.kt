@@ -14,6 +14,7 @@ import com.wingedsheep.sdk.scripting.effects.Effect
 import com.wingedsheep.sdk.scripting.effects.UnattachEquipmentEffect
 import com.wingedsheep.sdk.scripting.effects.ZonePlacement
 import com.wingedsheep.sdk.scripting.filters.unified.TargetFilter
+import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.targets.TargetChooser
 import com.wingedsheep.sdk.scripting.targets.TargetObject
@@ -21,6 +22,7 @@ import com.wingedsheep.sdk.scripting.targets.TargetRequirement
 import com.wingedsheep.sdk.scripting.text.TextReplaceable
 import com.wingedsheep.sdk.scripting.text.TextReplacer
 import com.wingedsheep.sdk.scripting.text.applyTextReplacement
+import com.wingedsheep.sdk.scripting.text.replaceColorWords
 import com.wingedsheep.sdk.scripting.util.numberToWord
 import com.wingedsheep.sdk.scripting.util.pluralNounPhrase
 import com.wingedsheep.sdk.scripting.util.quantify
@@ -229,6 +231,8 @@ data class ActivatedAbility(
      * your graveyard" (Corpseweft) is `minimumXValue = 1`.
      */
     val minimumXValue: Int = 0,
+    /** Roll this die as a cost. Its result fixes the ability's X even if the ability is copied. */
+    val rollForX: Int? = null,
     /**
      * The value of the `{X}` in this ability's activation cost, **defined by the ability's own
      * text** (CR 107.3c) instead of chosen by its controller (CR 107.3a).
@@ -258,14 +262,25 @@ data class ActivatedAbility(
      */
     val xDefinedAs: DynamicAmount? = null,
     /**
+     * Choose one player from this group, without targeting, as the ability is announced.
+     * Evaluate [xDefinedAs] from that player's perspective. Only X is bound by this choice,
+     * so the ability itself and any references to "you" still belong to the activator.
+     */
+    val xPlayerChoices: Player? = null,
+    /**
      * When true, this activated ability can't be copied by effects that copy abilities (CR 707.10e).
      * The engine tags the ability instance on the stack with a can't-be-copied marker so a
      * copy-ability effect (e.g. another Gogo, Master of Mimicry) produces no copy of it. Models
      * "This ability can't be copied."
      */
-    val cantBeCopied: Boolean = false
+    val cantBeCopied: Boolean = false,
+    /** "Activate only as an instant" on a mana ability requires priority even though it bypasses the stack. */
+    val requiresPriority: Boolean = false
 ) : TextReplaceable<ActivatedAbility> {
     init {
+        require(xPlayerChoices == null || (
+            xDefinedAs != null && !isManaAbility && xPlayerChoices in setOf(Player.Each, Player.EachOpponent)
+        )) { "xPlayerChoices needs a non-mana ability with X defined for a player or opponent" }
         // Only the non-mana activation pipeline applies payOnlyWithManaOf; a mana ability would
         // silently ignore it, so refuse the combination when the card is built.
         require(payOnlyWithManaOf == null || !isManaAbility) {
@@ -374,8 +389,22 @@ data class ActivatedAbility(
         val newCost = cost.applyTextReplacement(replacer)
         val newEffect = effect.applyTextReplacement(replacer)
         val newTargetReqs = targetRequirements.applyTextReplacement(replacer)
-        return if (newCost !== cost || newEffect !== effect || newTargetReqs !== targetRequirements)
-            copy(cost = newCost, effect = newEffect, targetRequirements = newTargetReqs) else this
+        val newRestrictions = restrictions.applyTextReplacement(replacer)
+        val newEquipQuality = equipQuality?.let(replacer::replaceCreatureType)
+        val newGenericReduction = genericCostReduction?.applyTextReplacement(replacer)
+        val newConditionalReduction = conditionalCostReduction?.applyTextReplacement(replacer)
+        val newXMana = xManaRestriction.replaceColorWords(replacer)
+        val newDefinedX = xDefinedAs?.applyTextReplacement(replacer)
+        val newPayOnlyWithManaOf = payOnlyWithManaOf?.applyTextReplacement(replacer)
+        return if (newCost !== cost || newEffect !== effect || newTargetReqs !== targetRequirements ||
+            newRestrictions !== restrictions || newEquipQuality != equipQuality ||
+            newGenericReduction !== genericCostReduction || newConditionalReduction !== conditionalCostReduction ||
+            newXMana != xManaRestriction || newDefinedX !== xDefinedAs || newPayOnlyWithManaOf !== payOnlyWithManaOf)
+            copy(cost = newCost, effect = newEffect, targetRequirements = newTargetReqs,
+                restrictions = newRestrictions, equipQuality = newEquipQuality,
+                genericCostReduction = newGenericReduction, conditionalCostReduction = newConditionalReduction,
+                xManaRestriction = newXMana, xDefinedAs = newDefinedX,
+                payOnlyWithManaOf = newPayOnlyWithManaOf) else this
     }
 
     companion object {
@@ -710,11 +739,45 @@ sealed interface AbilityCost : TextReplaceable<AbilityCost> {
      * Closest neighbours: [DiscardSelf] moves the card, so it can't take a "stay in hand" axis
      * without stopping being a discard; `CostAtom.RevealFromHand` is a choose-N-cards-matching
      * selection over the whole hand, and "this card" isn't a property a hand filter can name.
+     *
+     * @property until How long the card's owner then plays with it revealed in their hand — a forecast
+     *   card stays face up until its owner's upkeep is over (CR 702.57b). Null for the ordinary
+     *   momentary reveal (CR 701.20a). Takes the durations of a
+     *   [com.wingedsheep.sdk.scripting.effects.RevealCardInHandEffect].
      */
     @SerialName("CostRevealSelf")
     @Serializable
-    data object RevealSelf : AbilityCost {
+    data class RevealSelf(val until: Duration? = null) : AbilityCost {
         override val description: String = "Reveal this card from your hand"
+    }
+
+    /**
+     * Reveal X cards from your hand, where X is the ability's X value — "{1}, Reveal X white cards
+     * from your hand, Sacrifice this creature: You gain three times X life." (Martyr of Sands).
+     *
+     * The stay-in-hand sibling of [DiscardX]: X *is* the size of the selection, bound as the ability
+     * is activated and unaffected by a revealed card leaving the hand afterwards. Revealing none is
+     * legal and makes X = 0. Without `{X}` mana, targets are chosen after the reveal, so a target
+     * count or bound may read X ("up to X target cards", Martyr of Bones); with `{X}` mana the mana
+     * fixes the count.
+     *
+     * Paying it is a [CostAtom.RevealFromHand] of X cards. It is not that atom with an X count
+     * because the atom is shared with spell and "unless you pay" costs, which have no X to bind.
+     *
+     * @property filter Which cards in hand may be revealed.
+     */
+    @SerialName("CostRevealX")
+    @Serializable
+    data class RevealX(val filter: GameObjectFilter = GameObjectFilter.Any) : AbilityCost {
+        /** What is revealed, one of it: "card", "white card". */
+        val cardNoun: String get() = filter.description.let { if (it.endsWith("card")) it else "$it card" }
+
+        override val description: String = "Reveal X ${cardNoun}s from your hand"
+
+        override fun applyTextReplacement(replacer: TextReplacer): AbilityCost {
+            val newFilter = filter.applyTextReplacement(replacer)
+            return if (newFilter !== filter) copy(filter = newFilter) else this
+        }
     }
 
     /**
@@ -971,11 +1034,11 @@ sealed interface AbilityCost : TextReplaceable<AbilityCost> {
         override val description: String = "pay its mana cost"
     }
 
-    /** Tap the creature this aura is attached to ({T} enchanted creature) */
+    /** Tap enchanted creature as a cost on the Aura itself. */
     @SerialName("CostTapAttachedCreature")
     @Serializable
     data object TapAttachedCreature : AbilityCost {
-        override val description: String = "{T} enchanted creature"
+        override val description: String = "Tap enchanted creature"
     }
 
     /** Loyalty cost for planeswalker abilities */
@@ -1070,6 +1133,9 @@ sealed interface AbilityCost : TextReplaceable<AbilityCost> {
          * [minCount] == [maxCount] == `slots.size`. Build via `craft(slots = ...)`.
          */
         val slots: List<GameObjectFilter> = emptyList(),
+        /** The selected materials must all have a common card type before exile. */
+        @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+        val sharedCardType: Boolean = false,
     ) : AbilityCost {
         /** The keyword spells out counts and omits the article in "Craft with artifact". */
         internal val materialDescription: String get() = materials(short = true)
@@ -1126,4 +1192,9 @@ sealed interface AbilityCost : TextReplaceable<AbilityCost> {
 data class ConditionalCostReduction(
     val reduction: ManaCost,
     val condition: Condition
-)
+) : TextReplaceable<ConditionalCostReduction> {
+    override fun applyTextReplacement(replacer: TextReplacer): ConditionalCostReduction {
+        val newCondition = condition.applyTextReplacement(replacer)
+        return if (newCondition !== condition) copy(condition = newCondition) else this
+    }
+}

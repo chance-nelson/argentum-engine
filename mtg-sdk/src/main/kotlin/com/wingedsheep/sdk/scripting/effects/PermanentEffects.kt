@@ -4,9 +4,13 @@ import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.scripting.Duration
 import com.wingedsheep.sdk.scripting.GameObjectFilter
+import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.text.TextReplacer
 import com.wingedsheep.sdk.scripting.text.applyTextReplacement
+import com.wingedsheep.sdk.scripting.text.replaceColorNames
+import com.wingedsheep.sdk.scripting.text.replaceColorWords
+import com.wingedsheep.sdk.scripting.text.replaceWords
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -127,8 +131,18 @@ data class BecomeCreatureEffect(
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
         val newPower = power.applyTextReplacement(replacer)
         val newToughness = toughness.applyTextReplacement(replacer)
-        return if (newPower !== power || newToughness !== toughness)
-            copy(power = newPower, toughness = newToughness) else this
+        val newDynamicPower = dynamicPower?.applyTextReplacement(replacer)
+        val newDynamicToughness = dynamicToughness?.applyTextReplacement(replacer)
+        val newColors = colors?.replaceColorNames(replacer)
+        val newCreatureTypes = creatureTypes.mapTo(linkedSetOf(), replacer::replaceCreatureType)
+        val newRemoveSubtypes = removeSubtypes.mapTo(linkedSetOf(), replacer::replaceCreatureType)
+        val newKeywords = keywords.replaceWords(replacer)
+        return if (newPower === power && newToughness === toughness && newDynamicPower === dynamicPower &&
+            newDynamicToughness === dynamicToughness && newColors == colors && newCreatureTypes == creatureTypes &&
+            newRemoveSubtypes == removeSubtypes && newKeywords === keywords) this
+        else copy(power = newPower, toughness = newToughness, dynamicPower = newDynamicPower,
+            dynamicToughness = newDynamicToughness, colors = newColors, creatureTypes = newCreatureTypes,
+            removeSubtypes = newRemoveSubtypes, keywords = newKeywords)
     }
 }
 
@@ -212,9 +226,12 @@ data class BecomeArtifactEffect(
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
         val newAbility = grantedAbility?.applyTextReplacement(replacer)
         val newStatics = grantedStaticAbilities.applyTextReplacement(replacer)
-        return if (newAbility !== grantedAbility || newStatics != grantedStaticAbilities) {
-            copy(grantedAbility = newAbility, grantedStaticAbilities = newStatics)
-        } else this
+        val newColors = colors?.replaceColorWords(replacer)
+        val newSubtypes = subtypes?.mapTo(linkedSetOf(), replacer::replaceCreatureType)
+        return if (newAbility !== grantedAbility || newStatics != grantedStaticAbilities || newColors != colors ||
+            newSubtypes != subtypes)
+            copy(grantedAbility = newAbility, grantedStaticAbilities = newStatics, colors = newColors,
+                subtypes = newSubtypes) else this
     }
 }
 
@@ -264,7 +281,10 @@ data class MassAnimateEffect(
     }
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
         val newFilter = filter.applyTextReplacement(replacer)
-        return if (newFilter !== filter) copy(filter = newFilter) else this
+        val newPower = power.applyTextReplacement(replacer)
+        val newToughness = toughness.applyTextReplacement(replacer)
+        return if (newFilter === filter && newPower === power && newToughness === toughness) this
+        else copy(filter = newFilter, power = newPower, toughness = newToughness)
     }
 }
 
@@ -378,6 +398,11 @@ data class BecomeMonstrousEffect(
     val x: DynamicAmount? = null
 ) : Effect {
     override val description: String = "${target.description} becomes monstrous"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newX = x?.applyTextReplacement(replacer)
+        return if (newX === x) this else copy(x = newX)
+    }
 }
 
 /**
@@ -449,9 +474,20 @@ data class UnprepareEffect(
 @SerialName("TurnFaceDown")
 @Serializable
 data class TurnFaceDownEffect(
-    val target: EffectTarget = EffectTarget.ContextTarget(0)
+    val target: EffectTarget = EffectTarget.ContextTarget(0),
+    /**
+     * What the face-down permanent has besides being a 2/2 creature (CR 708.2a): "It's a 2/2 Cyberman
+     * artifact creature" (Cyber Conversion). Part of the face-down status, so it ends when the
+     * permanent is turned face up, and nothing gets it if it can't be turned face down.
+     */
+    val characteristics: EntersWithCharacteristics? = null
 ) : Effect {
     override val description: String = "Turn ${target.description} face down"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newCharacteristics = characteristics?.applyTextReplacement(replacer)
+        return if (newCharacteristics !== characteristics) copy(characteristics = newCharacteristics) else this
+    }
 }
 
 /**
@@ -558,16 +594,29 @@ data class AttachToChosenHostEffect(
     val attachment: EffectTarget = EffectTarget.ContextTarget(0),
     val hostFilter: GameObjectFilter = GameObjectFilter.Creature,
     val from: String? = null,
-    val hostZone: Zone = Zone.BATTLEFIELD
+    val hostZone: Zone = Zone.BATTLEFIELD,
+    /** Choose from these players instead of objects in [hostZone]. Enchant restrictions still apply. */
+    val playerHosts: Player? = null,
+    /** Choose uniformly among legal hosts other than the current host. */
+    val random: Boolean = false,
+    /** "To a land" can keep a surviving host. "To another land" excludes it. */
+    val allowCurrentHost: Boolean = false
 ) : Effect {
     /** What the host is, as printed: "creature", "instant card in a graveyard". */
     val hostDescription: String
-        get() = if (hostZone == Zone.BATTLEFIELD) hostFilter.description
+        get() = if (playerHosts != null) "player"
+            else if (hostZone == Zone.BATTLEFIELD) hostFilter.description
             else "${hostFilter.description} card in ${hostZone.displayName}"
 
     override val description: String =
         if (from != null) "Attach all those attachments to another $hostDescription"
+        else if (allowCurrentHost) "Attach ${attachment.description} to a $hostDescription"
         else "Attach ${attachment.description} to another $hostDescription"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newHostFilter = hostFilter.applyTextReplacement(replacer)
+        return if (newHostFilter === hostFilter) this else copy(hostFilter = newHostFilter)
+    }
 }
 
 /**
@@ -603,6 +652,11 @@ data class EnchantPutOntoBattlefieldEffect(
     override val description: String =
         "this Aura loses its enchant ability and gains \"enchant ${filter.description.lowercase()} put onto the " +
             "battlefield with this Aura,\" then attach it to that ${filter.description.lowercase()}"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newFilter = filter.applyTextReplacement(replacer)
+        return if (newFilter === filter) this else copy(filter = newFilter)
+    }
 }
 
 /**
@@ -637,13 +691,16 @@ data class EnchantPutOntoBattlefieldEffect(
 @Serializable
 data class BecomeAuraEffect(
     val enchant: GameObjectFilter,
-    val attachTo: EffectTarget
+    val attachTo: EffectTarget,
+    /** A reversible change to an Aura enchantment, losing the ability that made the change. */
+    val endCost: com.wingedsheep.sdk.core.ManaCost? = null
 ) : Effect {
     override val description: String = buildString {
         val host = enchant.description.lowercase()
         append("It becomes an Aura with enchant $host. Attach it to ")
         // A pipeline object is the one the same ability just made ("that creature"), not a target.
         append(if (attachTo is EffectTarget.PipelineTarget) "that $host" else attachTo.description)
+        if (endCost != null) append(". You may pay $endCost to end this effect")
     }
 
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
@@ -704,6 +761,11 @@ data class PutOntoBattlefieldAttachedToChosenEffect(
 ) : Effect {
     override val description: String =
         "Put ${target.description} onto the battlefield attached to ${hostFilter.description}"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newHostFilter = hostFilter.applyTextReplacement(replacer)
+        return if (newHostFilter === hostFilter) this else copy(hostFilter = newHostFilter)
+    }
 }
 
 /**

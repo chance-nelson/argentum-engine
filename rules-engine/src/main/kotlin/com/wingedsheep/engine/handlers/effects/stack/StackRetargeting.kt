@@ -1,10 +1,14 @@
 package com.wingedsheep.engine.handlers.effects.stack
 
+import com.wingedsheep.sdk.scripting.text.applyTextReplacement
+import com.wingedsheep.sdk.scripting.targets.TargetRequirement
+import com.wingedsheep.engine.state.components.identity.TextChanges
 import com.wingedsheep.engine.core.EffectResult
 import com.wingedsheep.engine.core.GameEvent
 import com.wingedsheep.engine.handlers.effects.TargetResolutionUtils
 import com.wingedsheep.engine.mechanics.stack.StackPlacement
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.state.LinkedTargetPlayers
 import com.wingedsheep.engine.state.components.stack.ActivatedAbilityOnStackComponent
 import com.wingedsheep.engine.state.components.stack.ChosenTarget
 import com.wingedsheep.engine.state.components.stack.SpellOnStackComponent
@@ -49,7 +53,7 @@ internal object StackRetargeting {
             id !in keptIds && (id !in oldIds || current.isDifferentObject(state, id))
         }
         val retargetedState = writeTargets(state, stackObjectId, current, current.retargeted(state, newTargets, keptIds))
-        return announce(retargetedState, stackObjectId, becameTargets)
+        return announce(LinkedTargetPlayers.record(retargetedState, stackObjectId), stackObjectId, becameTargets)
     }
 
     private fun announce(state: GameState, stackObjectId: EntityId, becameTargets: List<ChosenTarget>): EffectResult {
@@ -106,13 +110,14 @@ internal object StackRetargeting {
     }
 
     /** The tail of [targets] cut into slices the size of [slices]. */
-    private fun resliced(slices: List<List<ChosenTarget>>, targets: List<ChosenTarget>): List<List<ChosenTarget>> {
+    fun resliced(slices: List<List<ChosenTarget>>, targets: List<ChosenTarget>): List<List<ChosenTarget>> {
         var cursor = targets.size - slices.sumOf { it.size }
         if (slices.isEmpty() || cursor < 0) return slices
         return slices.map { slice -> targets.subList(cursor, cursor + slice.size).toList().also { cursor += slice.size } }
     }
 
-    private fun redivided(
+    /** [division] with each amount moved from its target in [old] to the one in the same slot of [new]. */
+    fun redivided(
         division: Map<EntityId, Int>?,
         old: List<ChosenTarget>,
         new: List<ChosenTarget>,
@@ -130,3 +135,12 @@ internal object StackRetargeting {
         }
     }
 }
+
+/**
+ * What [stackObjectId] says it targets now, for the legality of a new target (CR 115.7a). A spell records
+ * the printed words, so its text changes are applied here; an ability's were put in its source's words
+ * as it went on the stack.
+ */
+internal fun TargetsComponent.requirementsAsRead(state: GameState, stackObjectId: EntityId): List<TargetRequirement> =
+    if (state.getEntity(stackObjectId)?.has<SpellOnStackComponent>() != true) targetRequirements
+    else targetRequirements.applyTextReplacement(TextChanges.forSpell(state, stackObjectId))

@@ -42,8 +42,9 @@ internal class JevActions(
         if (action is SaddleMount) return action.copy(saddleCreatures = powerPayment(info))
         if (action !is CastSpell && action !is ActivateAbility && action !is CycleCard && action !is SuspendCardFromHand) return action
 
+        val xPrompt = if (info.xAlsoPaidInLife) "Choose X (you also pay X life)" else "Choose X"
         val x = if (info.hasXCost && info.maxAffordableX != null)
-            q.number("Choose X", info.minX, info.maxAffordableX!!) else null
+            q.number(xPrompt, info.minX, info.maxAffordableX!!) else null
         if (action is CycleCard) return action.copy(
             xValue = x ?: action.xValue,
             costPayment = info.additionalCostInfo?.takeIf { it.costType == "SacrificePermanent" }?.let { cost(it, null) }
@@ -79,7 +80,7 @@ internal class JevActions(
         val targets = targetGroups.flatten()
         val costs = listOfNotNull(info.additionalCostInfo) + info.additionalCostInfo?.alsoRequired.orEmpty() + modes.mapNotNull { it.additionalCostInfo } +
             List((modes.size - 1).coerceAtLeast(0)) { modal?.additionalCostPerExtraMode }.filterNotNull()
-        val payment = costs.map { cost(it, x.takeIf { action is CastSpell }) }.reduceOrNull(::combine)
+        val payment = costs.map { cost(it, x.takeIf { action is CastSpell || action is ActivateAbility }) }.reduceOrNull(::combine)
         val manaPayment = manaPayment(info)
         val alternative = alternative(info)
         // A total that reads a mana-paid {X} (Shatterskull Smashing) is priced per X by the server.
@@ -155,7 +156,11 @@ internal class JevActions(
             if (ids.isEmpty()) emptyList() else cards(prompt, ids, min, max)
         val removals = mutableListOf<DistributedCounterRemoval>()
         var remaining = c.distributedCounterRemovalTotal.takeIf { it > 0 || c.costType != "RemoveCounters" } ?: (x ?: 0)
-        for (creature in c.counterRemovalCreatures) {
+        val sources = if (c.counterRemovalSingleObject && remaining > 0) {
+            val eligible = c.counterRemovalCreatures.filter { it.availableCounters >= remaining }
+            listOf(q.pick("Choose a permanent to remove counters from", eligible) { label(it.entityId) })
+        } else c.counterRemovalCreatures
+        for (creature in sources) {
             for ((type, available) in creature.availableCountersByType) {
                 val amount = q.number("Remove $type counters from ${label(creature.entityId)} ($remaining required)", 0, minOf(remaining, available))
                 if (amount > 0) removals += DistributedCounterRemoval(creature.entityId, type, amount)
@@ -174,7 +179,7 @@ internal class JevActions(
                 if (c.countIsX) x ?: 0 else c.discardCount),
             tappedPermanents = if (variableTap) emptyList()
             else select("Tap for ${c.description}", c.validTapTargets, c.tapCount),
-            bouncedPermanents = select("Return to hand for ${c.description}", c.validBounceTargets, c.bounceCount),
+            bouncedPermanents = select("Return to hand for ${c.description}", c.validBounceTargets, if (c.countIsX) x ?: 0 else c.bounceCount),
             exiledCards = if (c.validCraftMaterials.isNotEmpty())
                 select("Exile craft materials", c.validCraftMaterials, c.craftMinCount, c.craftMaxCount ?: c.validCraftMaterials.size)
             else select(

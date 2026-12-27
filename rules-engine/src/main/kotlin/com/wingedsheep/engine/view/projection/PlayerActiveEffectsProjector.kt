@@ -82,6 +82,7 @@ internal class PlayerActiveEffectsProjector(
             attackRequirements(container) +
             attackTaxGrants(state, playerId) +
             targetLockGrants(state, playerId, audience) +
+            targetingProhibitions(state) +
             blockRestrictions(container) +
             pendingSpellRiders(state, playerId) +
             emblemsAndDelayedTriggers(state, playerId, container, audience)
@@ -415,7 +416,20 @@ internal class PlayerActiveEffectsProjector(
 
         // Turn-scoped step/phase skips (Fatespinner). One badge per chosen part, so a player who
         // has been hit by two of them sees both.
-        container.get<SkippedTurnPartsComponent>()?.parts?.forEach { part ->
+        val thisTurn = container.get<SkippedTurnPartsComponent>()
+        val combats = thisTurn?.nextCombatPhases ?: 0
+        if (combats > 0) {
+            effects.add(
+                ClientPlayerEffect(
+                    effectId = "skip_next_combat_this_turn",
+                    name = "Skip Combat Phase",
+                    description = if (combats == 1) "You skip your next combat phase this turn"
+                    else "You skip your next $combats combat phases this turn",
+                    icon = "shield-off"
+                )
+            )
+        }
+        thisTurn?.parts?.forEach { part ->
             effects.add(
                 ClientPlayerEffect(
                     effectId = "skip_turn_part_${part.name.lowercase()}",
@@ -483,8 +497,7 @@ internal class PlayerActiveEffectsProjector(
             )
         }
 
-        val turnSkips = container.get<SkipNextTurnComponent>()
-        if (turnSkips != null && turnSkips.turns > turnSkips.extraTurnBypasses) {
+        if (container.has<SkipNextTurnComponent>()) {
             effects.add(
                 ClientPlayerEffect(
                     effectId = "skip_next_turn",
@@ -662,6 +675,22 @@ internal class PlayerActiveEffectsProjector(
                 )
             )
         }
+        // Protection from a quality (The One Ring) or from a player (Guardian Archon).
+        container.get<PlayerProtectionComponent>()?.grants?.takeIf { it.isNotEmpty() }?.let { grants ->
+            val qualities = grants.map { grant ->
+                grant.fromPlayer?.let { state.getEntity(it)?.get<PlayerComponent>()?.name ?: "that player" }
+                    ?: grant.scope.protectionDescription()
+            }.distinct()
+            effects.add(
+                ClientPlayerEffect(
+                    effectId = "player_protection",
+                    name = "Protection from " + qualities.joinToString(" and from "),
+                    description = "You can't be targeted, dealt damage or enchanted by anything from " +
+                        qualities.joinToString(" or "),
+                    icon = "shield"
+                )
+            )
+        }
         // Hexproof from a quality (Veil of Summer). Full hexproof above already covers every source,
         // so the narrower badge is dropped while it applies.
         container.get<PlayerHexproofFromComponent>()?.grants
@@ -822,6 +851,20 @@ internal class PlayerActiveEffectsProjector(
                 name = "Attack Tax",
                 description = description,
                 icon = "lock"
+            )
+        }
+
+    /** "Players and permanents can't be the targets of spells …" (Peace Talks), shown on every player it covers. */
+    private fun targetingProhibitions(state: GameState): List<ClientPlayerEffect> =
+        state.untargetableThroughTurn.entries.groupBy({ it.value }, { it.key }).map { (lastTurn, kinds) ->
+            val ending = if (state.turnNumber >= lastTurn) Duration.EndOfTurn.description else Duration.EndOfNextTurn.description
+            ClientPlayerEffect(
+                effectId = "targeting_prohibited_$lastTurn",
+                name = "Can't Be Targeted",
+                description = "Players and permanents can't be the targets of " +
+                    "${kinds.sorted().joinToString(" or ") { it.description }} ($ending)",
+                icon = "shield",
+                duration = ending
             )
         }
 
@@ -989,7 +1032,18 @@ internal class PlayerActiveEffectsProjector(
 
         // Check for pending "next spell can be cast without paying its mana cost" riders
         // (e.g. World War Hulk I) — the player needs to see the free cast is still available.
-        val pendingFreeCasts = state.pendingFreeCastSpells.filter { it.controllerId == playerId && it.nextSpellOnly }
+        val nextSpells = state.pendingFreeCastSpells.filter { it.controllerId == playerId && it.nextSpellOnly }
+        for (grant in nextSpells) {
+            val cost = grant.alternativeCost ?: continue
+            val filter = if (grant.spellFilter == GameObjectFilter.Any) "" else "${grant.spellFilter.description} "
+            effects.add(ClientPlayerEffect(
+                effectId = "pending_alternative_cast_${grant.sourceId.value}",
+                name = grant.sourceName,
+                description = "For your next ${filter}spell, you may ${cost.description} instead of paying its mana cost",
+                icon = "free-cast",
+            ))
+        }
+        val pendingFreeCasts = nextSpells.filter { it.alternativeCost == null }
         if (pendingFreeCasts.isNotEmpty()) {
             val sourceName = pendingFreeCasts.map { it.sourceName }.distinct().joinToString(", ")
             // With several riders the broadest one sets the wording: an unfiltered rider frees the
@@ -1208,6 +1262,7 @@ internal class PlayerActiveEffectsProjector(
             is DelayedTriggerExpiry.EndOfPlayersNextTurn -> delayed.expiryPlayerId?.let { player ->
                 durationPhrase(state, Duration.EndOfYourNextTurn, player, delayed.expiresAfterTurn)
             }
+            DelayedTriggerExpiry.WhileSourceTapped -> "for as long as the source remains tapped"
             DelayedTriggerExpiry.Never, null -> null
         }
 

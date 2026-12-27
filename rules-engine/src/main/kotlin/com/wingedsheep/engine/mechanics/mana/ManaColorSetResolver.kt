@@ -52,6 +52,9 @@ object ManaColorSetResolver {
     ): Set<Color> = when (colorSet) {
         is ManaColorSet.AnyColor -> Color.entries.toSet()
         is ManaColorSet.Specific -> colorSet.colors
+        // No land has been chosen at enumeration. ActivatedManaAbilityResolver binds the choice
+        // to the sacrificed land before production, including the colorless option.
+        is ManaColorSet.SacrificedLand, is ManaColorSet.UntappedLand -> emptySet()
         is ManaColorSet.CommanderIdentity -> commanderIdentity(state, controllerId, cardRegistry)
         is ManaColorSet.AmongPermanents -> amongPermanents(colorSet, state, projected, controllerId, predicateEvaluator = predicateEvaluator)
         is ManaColorSet.AmongCardsInGraveyard -> amongCardsInGraveyard(colorSet, state, projected, controllerId, predicateEvaluator = predicateEvaluator)
@@ -67,14 +70,6 @@ object ManaColorSetResolver {
                 setOfNotNull(chosenColor)
     }
 
-    /**
-     * True when [colorSet] is statically "all five colors" (no game-state lookup needed).
-     * The mana solver / legal-action enumerator uses this to short-circuit color choice
-     * questions for the most common case.
-     */
-    fun isUniversal(colorSet: ManaColorSet): Boolean =
-        colorSet is ManaColorSet.AnyColor
-
     private fun commanderIdentity(
         state: GameState,
         controllerId: EntityId,
@@ -85,6 +80,12 @@ object ManaColorSetResolver {
             ?: return emptySet()
         val colors = mutableSetOf<Color>()
         for (commanderId in registry.commanderIds) {
+            val identity = state.getEntity(commanderId)
+                ?.get<com.wingedsheep.engine.state.components.identity.CommanderComponent>()?.colorIdentity
+            if (identity != null) {
+                colors.addAll(identity)
+                continue
+            }
             val card = state.getEntity(commanderId)?.get<CardComponent>() ?: continue
             val def = cardRegistry.getCard(card.cardDefinitionId) ?: continue
             colors.addAll(def.colorIdentity)

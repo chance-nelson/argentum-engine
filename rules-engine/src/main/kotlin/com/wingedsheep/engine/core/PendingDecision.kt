@@ -370,6 +370,10 @@ data class SelectCardsDecision(
      * also trims oversubmits in selection order.
      */
     val maxTotalPower: Int? = null,
+    /** Minimum sum of projected powers of a nonempty selection. As with [minTotalManaValue], zero picks decline. */
+    val minTotalPower: Int? = null,
+    /** A nonempty selection must cover this many different card types. */
+    val minDistinctCardTypes: Int? = null,
     /** Conditional lower minimums for decisions like "discard two unless one is a creature". */
     val conditionalMinimums: List<ConditionalSelectionMinimum> = emptyList(),
     /**
@@ -577,6 +581,11 @@ data class ChooseColorDecision(
 
 /**
  * Player must choose a number (e.g., X value, divide damage).
+ *
+ * @property maxValue The largest legal answer; [GameLimits.MAX_QUANTITY] for "any number".
+ * @property practicalMax The largest answer worth considering when the legal range is unbounded in
+ *   practice, or null when the whole range is. It never restricts what a player may answer: it is
+ *   for whatever has to walk the range ([practicalRange]).
  */
 @Serializable
 @SerialName("ChooseNumberDecision")
@@ -586,8 +595,13 @@ data class ChooseNumberDecision(
     override val prompt: String,
     override val context: DecisionContext,
     val minValue: Int,
-    val maxValue: Int
-) : PendingDecision
+    val maxValue: Int,
+    val practicalMax: Int? = null
+) : PendingDecision {
+    /** The answers an AI, a search or a gym enumerates; always a non-empty part of the legal range. */
+    val practicalRange: IntRange
+        get() = minValue..(practicalMax ?: maxValue).coerceIn(minValue, maxValue)
+}
 
 /**
  * Player must distribute a value among targets (e.g., divide 4 damage).
@@ -637,7 +651,12 @@ data class OrderObjectsDecision(
     val firstLabel: String? = null,
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val lastLabel: String? = null
-) : PendingDecision
+) : PendingDecision {
+    /** What the player is doing, for those waiting on them: "Order Copies" reads "Ordering copies". */
+    val activityText: String
+        get() = orderingTitle?.lowercase()?.replaceFirst("order ", "ordering ")?.replaceFirstChar { it.uppercase() }
+            ?: "Ordering blockers"
+}
 
 /**
  * Player puts their own simultaneous triggered abilities on the stack in an order they choose
@@ -944,13 +963,20 @@ data class SelectManaSourcesDecision(
      * set it, and the client shows its Mana | 2 Life toggles only when it is set.
      */
     val phyrexianLifePayable: Boolean = false,
+    /**
+     * Set when the engine checked that auto-pay can pay this, which [autoPaySuggestion] can't always
+     * show: floating mana may cover it all, or auto-pay may need a source that can't be picked.
+     */
+    val autoPaySucceeds: Boolean = false,
 ) : PendingDecision {
     /**
-     * Whether `autoPay = true` can pay this: the solver found sources, or the whole cost goes to
-     * life (Norn's Annex's {W/P} with no white source), which leaves no sources to suggest.
+     * Whether `autoPay = true` can pay this: it was checked ([autoPaySucceeds]), the solver found sources, the whole cost goes to
+     * life (Norn's Annex's {W/P} with no white source), which leaves no sources to suggest, or no
+     * mana is owed at all (Heat Wave's life-only block tax, War Cadence's {0} with X = 0).
      */
     val autoPayable: Boolean
-        get() = autoPaySuggestion.isNotEmpty() || suggestedPhyrexianLifePayments.isNotEmpty()
+        get() = autoPaySucceeds || autoPaySuggestion.isNotEmpty() || suggestedPhyrexianLifePayments.isNotEmpty() ||
+            requiredCost.isEmpty() || requiredCost == "{0}"
 }
 
 /**

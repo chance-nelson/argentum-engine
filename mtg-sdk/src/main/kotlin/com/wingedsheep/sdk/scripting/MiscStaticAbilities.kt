@@ -1,5 +1,6 @@
 package com.wingedsheep.sdk.scripting
 
+import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.core.Keyword
@@ -11,6 +12,8 @@ import com.wingedsheep.sdk.scripting.costs.CostAtom
 import com.wingedsheep.sdk.scripting.effects.Effect
 import com.wingedsheep.sdk.scripting.effects.ManaSpellRider
 import com.wingedsheep.sdk.scripting.effects.ManaSpentAsAnyColor
+import com.wingedsheep.sdk.scripting.events.DamageType
+import com.wingedsheep.sdk.scripting.events.Recipient
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
@@ -42,16 +45,29 @@ import kotlinx.serialization.Serializable
 data class CrewSaddleContribution(
     val characteristic: CrewSaddleCharacteristic = CrewSaddleCharacteristic.POWER,
     val modifier: Int = 0,
-    val costs: Set<CrewSaddleCost> = CrewSaddleCost.entries.toSet()
+    val costs: Set<CrewSaddleCost> = setOf(CrewSaddleCost.CREW, CrewSaddleCost.SADDLE),
+    val multiplier: Int = 1
 ) : StaticAbility {
     override val description: String
         get() {
             val verbs = when (costs) {
                 setOf(CrewSaddleCost.CREW) -> "crews Vehicles"
+                setOf(CrewSaddleCost.CREW, CrewSaddleCost.STATION) -> "stations Spacecraft and crews Vehicles"
                 setOf(CrewSaddleCost.SADDLE) -> "saddles Mounts"
                 else -> "saddles Mounts and crews Vehicles"
             }
             return when {
+                multiplier != 1 -> {
+                    val stat = characteristic.name.lowercase()
+                    val scaled = when (multiplier) {
+                        2 -> "doubled"
+                        3 -> "tripled"
+                        else -> "multiplied by $multiplier"
+                    }
+                    val using = if (characteristic == CrewSaddleCharacteristic.POWER) "as though its power were $scaled"
+                    else "using its $stat $scaled"
+                    "This creature $verbs $using" + if (modifier == 0) "" else " with a ${modifier.signed()} modifier"
+                }
                 characteristic == CrewSaddleCharacteristic.TOUGHNESS && modifier == 0 ->
                     "This creature $verbs using its toughness rather than its power"
                 characteristic == CrewSaddleCharacteristic.POWER && modifier > 0 ->
@@ -74,7 +90,8 @@ enum class CrewSaddleCharacteristic {
 @Serializable
 enum class CrewSaddleCost {
     CREW,
-    SADDLE
+    SADDLE,
+    STATION
 }
 
 /**
@@ -105,6 +122,11 @@ data class AlternativeCrewCost(
 
     override val description: String
         get() = "You may ${cost.description} rather than pay this Vehicle's crew cost"
+
+    override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
+        val newFilter = filter.applyTextReplacement(replacer)
+        return if (newFilter === filter) this else copy(filter = newFilter)
+    }
 }
 
 /**
@@ -115,6 +137,15 @@ data class AlternativeCrewCost(
 @Serializable
 data object ControlEnchantedPermanent : StaticAbility {
     override val description: String = "You control enchanted permanent"
+}
+
+/** A layer-two effect whose controller changes as the designation changes holders. */
+@Serializable
+@SerialName("DesignationControlsEnchantedPermanent")
+data class DesignationControlsEnchantedPermanent(
+    val designation: com.wingedsheep.sdk.core.PlayerDesignation
+) : StaticAbility {
+    override val description: String = "${designation.noun.replaceFirstChar { it.uppercase() }} controls enchanted permanent"
 }
 
 /**
@@ -194,6 +225,9 @@ data class ZoneScopedStaticAbility(
         require(activeZones.isNotEmpty() && SUPPORTED_ZONES.containsAll(activeZones)) {
             "ZoneScopedStaticAbility.activeZones must be a non-empty subset of $SUPPORTED_ZONES, was $activeZones"
         }
+        require(Zone.STACK !in activeZones || ability is ModifySpellCost || ability is GrantActivatedAbility) {
+            "Only spell cost modifiers and activated ability grants are read from spells on the stack"
+        }
     }
 
     override val description: String
@@ -205,8 +239,9 @@ data class ZoneScopedStaticAbility(
     }
 
     companion object {
-        /** The non-battlefield zones the engine scans for zone-scoped static abilities. */
-        val SUPPORTED_ZONES: Set<Zone> = setOf(Zone.GRAVEYARD, Zone.COMMAND)
+        /** Per-player zones. The stack is shared and has a separate spell reader. */
+        val PLAYER_ZONES: Set<Zone> = setOf(Zone.GRAVEYARD, Zone.COMMAND)
+        val SUPPORTED_ZONES: Set<Zone> = PLAYER_ZONES + Zone.STACK
     }
 }
 
@@ -221,7 +256,9 @@ data class ZoneScopedStaticAbility(
  * treat each layer as an independent effect: it re-resolves its own affected set per layer (so the
  * set can drift between layers) and drops the later-layer parts if the source loses the ability in
  * Layer 6. Bundling the parts here tags them as one grouped effect, so the engine locks the
- * affected set once at the first layer and keeps applying every layer to that same set.
+ * affected set once at the first layer and keeps applying every layer to that same set. Parts with
+ * different filters each keep their own set ("this creature gets +2/+2 and creatures you control
+ * have vigilance").
  *
  * Used for Bello, Bard of the Brambles: "each ... permanent ... is a 4/4 Elemental creature in
  * addition to its other types and has indestructible [and] haste" — one printed ability touching
@@ -323,7 +360,7 @@ data class OverrideEnchantedLandManaColor(
 
 /**
  * Whenever a permanent matching [sourceFilter] is tapped for mana, the tapping
- * player adds [amount] additional mana to their pool.
+ * player (or its controller, see [recipient]) adds [amount] additional mana to their pool.
  *
  * Unifies the "Mana Flare on a filter" and "Badgermole Cub on creature taps" shapes:
  *
@@ -362,9 +399,7 @@ data class OverrideEnchantedLandManaColor(
  *   `EffectTarget.Self` is this static's source). Used by Overabundance ("…and this enchantment
  *   deals 1 damage to the player"). Like the bonus mana itself this is a triggered mana ability
  *   that resolves immediately without the stack, so the rider must not require targeting input.
- *   The rider runs only on the manual mana-ability path; auto-tapping for a cost adds the mirror
- *   mana via the solver but skips the rider, matching how the engine already treats mana-ability
- *   side effects (e.g. City of Brass's damage) during automatic payment.
+ *   The rider runs however the source was tapped for mana, manually or to pay a cost.
  * @property whenProducing Restricts which produced-mana types cause the bonus to fire (default
  *   [TappedForManaType.ANY] — the historical behavior). [TappedForManaType.COLORLESS] models
  *   "tap a land for {C}" (Ultima); [TappedForManaType.COLORED] models "tap … for colored mana".
@@ -376,8 +411,22 @@ data class AdditionalManaOnSourceTap(
     val color: Color? = null,
     val amount: DynamicAmount = DynamicAmount.Fixed(1),
     val rider: Effect? = null,
-    val whenProducing: TappedForManaType = TappedForManaType.ANY
+    val whenProducing: TappedForManaType = TappedForManaType.ANY,
+    /** "That player **may** add …": they add all of [amount] or none. Needs a fixed [color]. */
+    val optional: Boolean = false,
+    /** What the added mana may be spent on (Snowfall: only cumulative upkeep costs). Needs [optional]. */
+    val restriction: com.wingedsheep.sdk.scripting.effects.ManaRestriction? = null,
+    /** Who adds the bonus: "that player" / "you" (the tapper) or "its controller". */
+    val recipient: BonusManaRecipient = BonusManaRecipient.TAPPING_PLAYER,
+    /** "Add an additional one mana of any color": the player adding it picks the color (Regal Behemoth). */
+    val anyColor: Boolean = false
 ) : StaticAbility {
+    init {
+        require(!anyColor || (color == null && !optional && rider == null)) { "An any-color bonus has no fixed color, option or rider" }
+        require(!optional || color != null) { "An optional mana bonus needs a fixed color" }
+        require(restriction == null || optional) { "Only an optional mana bonus carries a spending restriction" }
+    }
+
     override val description: String = buildString {
         append("Whenever a ")
         append(sourceFilter.description)
@@ -392,6 +441,24 @@ data class AdditionalManaOnSourceTap(
         )
         append(", ")
         when {
+            anyColor -> append(
+                (if (recipient == BonusManaRecipient.PERMANENT_CONTROLLER) "its controller adds" else "add") +
+                    " an additional ${amount.description} mana of any color."
+            )
+            optional && color != null -> {
+                append(if (recipient == BonusManaRecipient.PERMANENT_CONTROLLER) "its controller" else "that player")
+                append(" may add an additional ${amount.description} {${color.symbol}}.")
+                restriction?.let { append(" ${it.description}.") }
+            }
+            recipient == BonusManaRecipient.PERMANENT_CONTROLLER -> append(
+                when {
+                    color != null -> "its controller adds an additional {${color.symbol}}."
+                    whenProducing == TappedForManaType.COLORLESS -> "its controller adds an additional {C}."
+                    whenProducing == TappedForManaType.CHOSEN_COLOR ->
+                        "its controller adds an additional one mana of that color."
+                    else -> "its controller adds one mana of any type that source produced."
+                }
+            )
             color == null && whenProducing == TappedForManaType.COLORLESS ->
                 append("add an additional {C}.")
             color == null && whenProducing == TappedForManaType.CHOSEN_COLOR ->
@@ -410,10 +477,25 @@ data class AdditionalManaOnSourceTap(
         val newFilter = sourceFilter.applyTextReplacement(replacer)
         val newAmount = amount.applyTextReplacement(replacer)
         val newRider = rider?.applyTextReplacement(replacer)
-        return if (newFilter !== sourceFilter || newAmount !== amount || newRider !== rider) {
-            copy(sourceFilter = newFilter, amount = newAmount, rider = newRider)
-        } else this
+        val newRestriction = restriction?.applyTextReplacement(replacer)
+        return if (newFilter !== sourceFilter || newAmount !== amount || newRider !== rider ||
+            newRestriction !== restriction)
+            copy(sourceFilter = newFilter, amount = newAmount, rider = newRider,
+                restriction = newRestriction) else this
     }
+}
+
+/**
+ * Who adds an [AdditionalManaOnSourceTap] bonus. The two differ only when a player taps a permanent
+ * someone else controls (Piracy).
+ */
+@Serializable
+enum class BonusManaRecipient {
+    /** "Whenever a player taps … for mana, **that player** adds …", or "whenever **you** tap …". */
+    TAPPING_PLAYER,
+
+    /** "Whenever … is tapped for mana, **its controller** adds …" (Gauntlet of Might). */
+    PERMANENT_CONTROLLER,
 }
 
 /**
@@ -555,6 +637,8 @@ data class LethalDamageDeterminedByPower(
  * battlefield order, free-choice ones last (so a land under both Pulse and the Gnomes can still make
  * any colour — the order its controller would pick, since it offers every other order's options).
  * Unlike [OverrideEnchantedLandManaColor] (a per-aura override) this is filter-based.
+ * Contamination's one fixed mana "instead of any other type and amount" is [singleMana]; for a cap that
+ * keeps a single mana unchanged and applies only to "two or more mana", see [DampLandManaProduction].
  *
  * @property filter Which lands have their produced mana replaced (matched via projected state from
  *   the static controller's perspective, so `youControl()` means "you, the controller of this
@@ -579,8 +663,15 @@ data class ReplaceLandManaColor(
      * Null (the default) replaces mana of any type ("instead of any other type").
      */
     val replaces: Color? = null,
+    /** Replace colored mana only, leaving {C} intact. A grant binds [produces] to the chosen color. */
+    val coloredOnly: Boolean = false,
+    /** Replace the whole mana event with one mana, even when its color already matches. */
+    val singleMana: Boolean = false,
 ) : StaticAbility {
     init {
+        require(!singleMana || (replaces == null && !coloredOnly)) {
+            "Replacing the whole amount requires no input color constraint"
+        }
         require(produces == null || produces is ManaSymbol.Colored || produces is ManaSymbol.Colorless) {
             "ReplaceLandManaColor.produces must be a colored or the colorless symbol, was $produces"
         }
@@ -593,17 +684,28 @@ data class ReplaceLandManaColor(
         append("If ${describeObjectForEvent(filter)} is tapped for mana, it produces ")
         append(
             when (produces) {
-                null -> "mana of a color of its controller's choice"
+                null -> when {
+                    singleMana -> "one mana of a color of its controller's choice"
+                    coloredOnly -> "mana of the chosen color"
+                    else -> "mana of a color of its controller's choice"
+                }
                 is ManaSymbol.Colorless -> "colorless mana"
                 else -> produces.toString()
             }
         )
-        append(if (replaces != null) " instead of ${replaces.name.lowercase()} mana" else " instead of any other type")
+        append(when {
+            replaces != null -> " instead of ${replaces.name.lowercase()} mana"
+            singleMana -> " instead of any other type and amount"
+            coloredOnly -> " instead of any other color"
+            else -> " instead of any other type"
+        })
     }
 
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
-        return if (newFilter !== filter) copy(filter = newFilter) else this
+        val newReplaces = replaces?.let(replacer::replaceColor)
+        return if (newFilter !== filter || newReplaces != replaces)
+            copy(filter = newFilter, replaces = newReplaces) else this
     }
 }
 
@@ -749,6 +851,10 @@ data class CastSpellTypesFromTopOfLibrary(
     val maxCastsPerTurn: Int? = null,
     val additionalCost: AdditionalCost? = null,
     val castThisWayRider: ManaSpellRider? = null,
+    /** Flash timing applies only to casts from the top via this permission. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val asThoughFlash: Boolean = false,
 ) : StaticAbility {
     init {
         // The engine grants the rider whenever this permission covers the cast and no other route
@@ -764,6 +870,7 @@ data class CastSpellTypesFromTopOfLibrary(
         } else {
             append("You may cast ${filter.description} spells from the top of your library")
         }
+        if (asThoughFlash) append(" as though they had flash")
         if (additionalCost != null) {
             append(" by ${additionalCost.description.replaceFirstChar { it.lowercase() }} in addition to paying their other costs")
         }
@@ -773,7 +880,9 @@ data class CastSpellTypesFromTopOfLibrary(
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
         val newCost = additionalCost?.applyTextReplacement(replacer)
-        return if (newFilter !== filter || newCost !== additionalCost) copy(filter = newFilter, additionalCost = newCost) else this
+        val newCastThisWayRider = castThisWayRider?.applyTextReplacement(replacer)
+        return if (newFilter !== filter || newCost !== additionalCost || newCastThisWayRider !== castThisWayRider)
+            copy(filter = newFilter, additionalCost = newCost, castThisWayRider = newCastThisWayRider) else this
     }
 }
 
@@ -891,9 +1000,11 @@ data class PlayLandsAndCastFilteredFromTopOfLibrary(
     val spellFilter: GameObjectFilter?,
     val landFilter: GameObjectFilter = GameObjectFilter.Land,
     val castThisWayRider: ManaSpellRider? = null,
+    /** "Once each turn": one land or spell per turn, counted on the granting permanent (The Fourth Doctor). */
+    val oncePerTurn: Boolean = false,
 ) : StaticAbility {
     override val description: String = buildString {
-        append("You may play ")
+        append(if (oncePerTurn) "Once each turn, you may play " else "You may play ")
         append(if (landFilter == GameObjectFilter.Land) "lands" else "${landFilter.description}s")
         if (spellFilter != null) append(" and cast spells matching ${spellFilter.description}")
         append(" from the top of your library.")
@@ -902,9 +1013,11 @@ data class PlayLandsAndCastFilteredFromTopOfLibrary(
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newSpellFilter = spellFilter?.applyTextReplacement(replacer)
         val newLandFilter = landFilter.applyTextReplacement(replacer)
-        return if (newSpellFilter !== spellFilter || newLandFilter !== landFilter) {
-            copy(spellFilter = newSpellFilter, landFilter = newLandFilter)
-        } else this
+        val newCastThisWayRider = castThisWayRider?.applyTextReplacement(replacer)
+        return if (newSpellFilter !== spellFilter || newLandFilter !== landFilter ||
+            newCastThisWayRider !== castThisWayRider)
+            copy(spellFilter = newSpellFilter, landFilter = newLandFilter,
+                castThisWayRider = newCastThisWayRider) else this
     }
 }
 
@@ -1071,6 +1184,13 @@ data class PlayFromHandOf(
  * each permission is its own authorization, and the caster picks one. Exclusive with [alternativeManaCost] (a
  * priced permission names its whole price) and [castUsing]; never [CostModification.IncreaseLife].
  *
+ * [whileSearching] is Panglacial Wurm's "While you're searching your library, you may cast this card
+ * from your library" — `MayCastSelfFromZones(listOf(Zone.LIBRARY), whileSearching = true)`. The cast is
+ * made as the search effect resolves, before anything is found, for the card's normal costs and
+ * ignoring timing; outside such a search the permission authorizes nothing. Only a search of the
+ * player's own library counts, whoever's effect causes it, and only cards that search looks at (Aven
+ * Mindcensor leaves the top four). It combines with [condition] only.
+ *
  * @property zones The zones from which this card may be cast.
  * @property condition Optional gate; null = always available.
  * @property additionalCost Optional additional cost required alongside the card's mana cost (or
@@ -1079,10 +1199,11 @@ data class PlayFromHandOf(
  *   cast (and any alternative cost the card offers).
  * @property alternativeManaCost The mana paid instead of the card's mana cost when cast through
  *   this permission; null = the card's own mana cost.
- * @property exileCastThisWay Where an instant or sorcery cast through this permission goes instead
- *   of its owner's graveyard; [CastThisWayExile.NONE] = no rider.
+ * @property exileCastThisWay Which destinations are replaced by exile when an instant or sorcery
+ *   cast through this permission leaves the stack.
  * @property costModification The cost change a cast through this permission is priced with; null =
  *   none.
+ * @property whileSearching The card may be cast only while its owner is searching their library.
  */
 @SerialName("MayCastSelfFromZones")
 @Serializable
@@ -1094,8 +1215,16 @@ data class MayCastSelfFromZones(
     val alternativeManaCost: ManaCost? = null,
     val exileCastThisWay: CastThisWayExile = CastThisWayExile.NONE,
     val costModification: CostModification? = null,
+    val whileSearching: Boolean = false,
 ) : StaticAbility {
     init {
+        require(!whileSearching || zones == listOf(Zone.LIBRARY)) {
+            "MayCastSelfFromZones: whileSearching casts from the library being searched, so zones must be [LIBRARY]"
+        }
+        require(
+            !whileSearching || (additionalCost == null && castUsing == null && alternativeManaCost == null &&
+                costModification == null && exileCastThisWay == CastThisWayExile.NONE)
+        ) { "MayCastSelfFromZones: a whileSearching cast is made for the card's normal costs" }
         require(castUsing == null || alternativeManaCost == null) {
             "MayCastSelfFromZones: castUsing names its own price; it can't also carry an alternativeManaCost"
         }
@@ -1111,7 +1240,8 @@ data class MayCastSelfFromZones(
     }
 
     override val description: String = buildString {
-        append("You may cast this card from ${zones.joinToString(" or ") { it.displayName }}")
+        if (whileSearching) append("While you're searching your library, you may cast this card from your library")
+        else append("You may cast this card from ${zones.joinToString(" or ") { it.displayName }}")
         if (castUsing != null) append(" using its ${castUsing.displayName.lowercase()} ability")
         if (alternativeManaCost != null) {
             if (condition != null) append(" ${condition.description}")
@@ -1126,6 +1256,8 @@ data class MayCastSelfFromZones(
             CastThisWayExile.NONE -> {}
             CastThisWayExile.INSTEAD_OF_GRAVEYARD ->
                 append(" If you cast this card this way and it would be put into your graveyard, exile it instead.")
+            CastThisWayExile.INSTEAD_OF_ANY_GRAVEYARD ->
+                append(" If you cast this card this way and it would be put into a graveyard, exile it instead.")
             CastThisWayExile.ON_ANY_STACK_EXIT ->
                 append(" If you cast this card this way, exile it instead of putting it anywhere else any time it would leave the stack.")
         }
@@ -1157,8 +1289,8 @@ data class MayCastSelfFromZones(
         is CostModification.ReduceColoredPerUnit -> "${m.symbols} less for each ${m.countSource.description}"
         is CostModification.ReduceColoredIfAnyTargetMatches ->
             "${m.symbols} less if it targets ${m.filter.description}"
+        is CostModification.MinimumMana -> "at least ${m.amount} mana"
         is CostModification.IncreaseLife -> "${m.amount} life"
-        is CostModification.Minimum -> "at least {${m.totalMana}} total"
     }
 }
 
@@ -1343,9 +1475,27 @@ data object PreventCycling : StaticAbility {
 data class PreventActivatedAbilities(
     val filter: GameObjectFilter,
     val abilities: ActivatedAbilityScope = ActivatedAbilityScope.ALL,
-    val anyZone: Boolean = false
+    val anyZone: Boolean = false,
+    /** Only activations with the source's own {T} symbol in their costs. */
+    val tapSymbolOnly: Boolean = false,
+    /** The enchanted permanent's controller can ignore this source's restrictions for this turn. */
+    val maySacrificeToIgnore: Boolean = false,
+    /** Alternatively, the enchanted permanent's controller may exile this many cards from their graveyard. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val exileFromGraveyardToIgnore: Int = 0,
 ) : StaticAbility {
-    override val description: String = when (abilities) {
+    init {
+        require(exileFromGraveyardToIgnore >= 0 && (!maySacrificeToIgnore || exileFromGraveyardToIgnore == 0)) {
+            "An Aura can offer one cost to ignore its restrictions: sacrifice a permanent or exile a positive number of cards"
+        }
+    }
+
+    val canIgnore: Boolean get() = maySacrificeToIgnore || exileFromGraveyardToIgnore > 0
+
+    override val description: String = if (tapSymbolOnly) {
+        "${abilities.phrase.replaceFirstChar { it.uppercase() }} of ${filter.description} with {T} in their costs can't be activated"
+    } else when (abilities) {
         ActivatedAbilityScope.ALL -> "Activated abilities of ${filter.description} can't be activated"
         ActivatedAbilityScope.NON_MANA ->
             "Activated abilities of ${filter.description} can't be activated unless they're mana abilities"
@@ -1496,7 +1646,9 @@ data class SpendAnyManaTypeForActivatedAbilities(
                 "color to pay the activation costs of ${filter.description}'s abilities"
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
-        return if (newFilter !== filter) copy(filter = newFilter) else this
+        val newSubstituteColor = substituteColor?.let(replacer::replaceColor)
+        return if (newFilter !== filter || newSubstituteColor != substituteColor)
+            copy(filter = newFilter, substituteColor = newSubstituteColor) else this
     }
 }
 
@@ -1675,6 +1827,12 @@ data object PreventManaPoolEmptying : StaticAbility {
     override val description: String = "Players don't lose unspent mana as steps and phases end"
 }
 
+@SerialName("LoseLifeForUnspentMana")
+@Serializable
+data object LoseLifeForUnspentMana : StaticAbility {
+    override val description: String = "A player losing unspent mana causes that player to lose that much life"
+}
+
 /**
  * Converts the controller's would-be-lost unspent mana into mana of [color] instead of emptying it:
  * "If you would lose unspent mana, that mana becomes [color] instead." Ozai, the Phoenix King (red),
@@ -1698,6 +1856,11 @@ data object PreventManaPoolEmptying : StaticAbility {
 data class ConvertEmptyingMana(val color: Color?) : StaticAbility {
     override val description: String =
         "If you would lose unspent mana, that mana becomes ${color?.name?.lowercase() ?: "colorless"} instead"
+
+    override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
+        val newColor = color?.let(replacer::replaceColor)
+        return if (newColor != color) copy(color = newColor) else this
+    }
 }
 
 /**
@@ -1717,6 +1880,11 @@ data class ConvertEmptyingMana(val color: Color?) : StaticAbility {
 @Serializable
 data class RetainUnspentColoredMana(val color: Color) : StaticAbility {
     override val description: String = "You don't lose unspent ${color.name.lowercase()} mana as steps and phases end"
+
+    override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
+        val newColor = replacer.replaceColor(color)
+        return if (newColor != color) copy(color = newColor) else this
+    }
 }
 
 /**
@@ -1734,6 +1902,11 @@ data class LegendRuleDoesNotApplyTo(
     val filter: GameObjectFilter
 ) : StaticAbility {
     override val description: String = "The \"legend rule\" doesn't apply to ${filter.description} you control"
+
+    override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
+        val newFilter = filter.applyTextReplacement(replacer)
+        return if (newFilter === filter) this else copy(filter = newFilter)
+    }
 }
 
 /**
@@ -1948,7 +2121,8 @@ data class RevealFirstDrawEachTurn(
 /**
  * The controller wins the coin flips they make — their flips "come up heads and you win those
  * flips" (CR 705.3, an effect that dictates the result of a flip). Heads is modeled as a won flip
- * throughout the coin-flip plumbing, so this simply forces every affected flip to a win.
+ * throughout the coin-flip plumbing, so this simply forces every affected flip to a win — even a
+ * heads-or-tails flip that nobody would otherwise win.
  *
  * Queried by the coin-flip executors ([com.wingedsheep] `FlipCoinExecutor` / `FlipTwoCoinsExecutor` /
  * `FlipCoinsExecutor`) via `CoinFlipModifiers`; it is not a Rule 613 continuous effect, so it maps to
@@ -2040,9 +2214,12 @@ data class FlipAdditionalCoins(
 @Serializable
 data class RollAdditionalDice(
     val extraDice: Int = 1,
+    /** A planar-only replacement ignores chosen dice, never numeric results. */
+    val planarOnly: Boolean = false,
 ) : StaticAbility {
     override val description: String =
-        if (extraDice == 1) "If you would roll one or more dice, instead roll that many dice plus one and ignore the lowest roll"
+        if (planarOnly) "If you would roll one or more planar dice, roll $extraDice more and ignore $extraDice"
+        else if (extraDice == 1) "If you would roll one or more dice, instead roll that many dice plus one and ignore the lowest roll"
         else "If you would roll one or more dice, instead roll that many dice plus $extraDice and ignore the $extraDice lowest rolls"
 }
 
@@ -2055,6 +2232,9 @@ data class RollAdditionalDice(
  * The engine checks for this when resolving mana abilities from lands. If the mana ability
  * would add 2+ total mana, it instead adds only one colorless mana.
  * The ManaSolver also accounts for this when calculating available mana sources.
+ *
+ * The threshold is what sets it apart from [ReplaceLandManaColor] with `singleMana`, which replaces
+ * every production, one mana included (Contamination).
  */
 @SerialName("DampLandManaProduction")
 @Serializable
@@ -2131,6 +2311,11 @@ data class UntapFilteredDuringOtherUntapSteps(
     val filter: GameObjectFilter
 ) : StaticAbility {
     override val description: String = "Untap each ${filter.description} you control during each other player's untap step"
+
+    override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
+        val newFilter = filter.applyTextReplacement(replacer)
+        return if (newFilter === filter) this else copy(filter = newFilter)
+    }
 }
 
 /**
@@ -2152,6 +2337,26 @@ data class UntapFilteredDuringOtherUntapSteps(
 @Serializable
 data object UntapSelfDuringOtherUntapSteps : ProjectedStaticAbility {
     override val description: String = "Untap this permanent during each other player's untap step"
+}
+
+/** An extra sacrifice for each matching symbol in a spell's mana cost or an activation cost. */
+@Serializable
+@SerialName("SacrificePerManaSymbol")
+data class SacrificePerManaSymbol(val color: Color, val filter: GameObjectFilter) : ProjectedStaticAbility {
+    override val description: String =
+        "Spells and activated abilities cost an additional sacrifice of a ${filter.description} " +
+            "for each {${color.symbol}} in their mana or activation cost"
+
+    override fun applyTextReplacement(replacer: TextReplacer): StaticAbility =
+        copy(color = replacer.replaceColor(color), filter = filter.applyTextReplacement(replacer))
+}
+
+/** Replaces this permanent's normal untap with removing all counters of one kind (CR 614). */
+@SerialName("ReplaceUntapWithCounterRemoval")
+@Serializable
+data class ReplaceUntapWithCounterRemoval(val counterType: CounterType) : ProjectedStaticAbility {
+    override val description: String =
+        "If this permanent would untap during its controller's untap step, remove all ${counterType.printed} counters from it instead"
 }
 
 /**
@@ -2183,9 +2388,16 @@ data object UntapSelfDuringOtherUntapSteps : ProjectedStaticAbility {
 data class UntapLimitPerStep(
     val filter: GameObjectFilter,
     val max: Int,
-    val players: Player = Player.Each
+    val players: Player = Player.Each,
+    /** Each affected player chooses one type exempt from this cap before untapping. */
+    val exceptChosenType: List<CardType> = emptyList(),
 ) : StaticAbility {
+    init {
+        require(exceptChosenType.isEmpty() || max == 0) { "Type selection requires an untap prohibition" }
+    }
     override val description: String = when {
+        exceptChosenType.isNotEmpty() -> "Each player chooses a type during their untap step " +
+            "(${exceptChosenType.joinToString { it.displayName }}). Only permanents of that type can untap."
         max == 0 -> "${filter.description} don't untap during their controllers' untap steps"
         players == Player.Each -> "Players can't untap more than $max ${filter.description} during their untap steps"
         else -> "${players.description.replaceFirstChar { it.uppercase() }} can't untap more than $max " +
@@ -2329,12 +2541,15 @@ data class AdditionalSourceTriggers(
     val sourceFilter: GameObjectFilter,
     val excludeSelf: Boolean = true,
     val alsoSource: Boolean = false,
+    val cause: AbilityTriggerCause? = null,
     val condition: Condition? = null,
     override val description: String = "If a triggered ability of another permanent matching the filter you control triggers, it triggers an additional time"
 ) : StaticAbility {
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
-        val newFilter = sourceFilter.applyTextReplacement(replacer)
-        return if (newFilter !== sourceFilter) copy(sourceFilter = newFilter) else this
+        val newSourceFilter = sourceFilter.applyTextReplacement(replacer)
+        val newCondition = condition?.applyTextReplacement(replacer)
+        return if (newSourceFilter === sourceFilter && newCondition === condition) this
+        else copy(sourceFilter = newSourceFilter, condition = newCondition)
     }
 }
 
@@ -2419,6 +2634,50 @@ data class AdditionalCastOrCopyTriggers(
 data object AdditionalLifeGainTriggers : StaticAbility {
     override val description: String =
         "If you gaining life causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time"
+}
+
+/**
+ * If matching damage causes a triggered ability of a permanent you control to trigger, that ability
+ * triggers an additional time (CR 603.2d). The **damage-cause** analogue of
+ * [AdditionalAttackTriggers] and [AdditionalDeathTriggers]; neither takes this axis, because damage
+ * has two ends to match (what deals it and what is dealt it) plus a combat/noncombat kind.
+ *
+ * - "a creature you control dealing combat damage to a player" (Felix Five-Boots) is
+ *   `AdditionalDamageTriggers(sourceFilter = Creature.youControl(), recipient = Recipient.AnyPlayer,
+ *   damageType = DamageType.Combat)`.
+ * - "a creature you control being dealt damage" (Wayta, Trainer Prodigy) is
+ *   `AdditionalDamageTriggers(recipient = Recipient.CreatureYouControl)`.
+ *
+ * [sourceFilter] `null` means any source. Both ends are read as they were when the damage was dealt
+ * (CR 603.10) and relative to this ability's controller. Only abilities that trigger on the damage
+ * itself are doubled, not ones that trigger on its results, such as life gained from lifelink.
+ * Multiple copies are additive: N copies add N extra firings of each affected trigger.
+ */
+@SerialName("AdditionalDamageTriggers")
+@Serializable
+data class AdditionalDamageTriggers(
+    val sourceFilter: GameObjectFilter? = null,
+    val recipient: Recipient = Recipient.Any,
+    val damageType: DamageType = DamageType.Any,
+) : StaticAbility {
+    override val description: String
+        get() {
+            val damage = if (damageType == DamageType.Any) "damage" else "${damageType.description} damage"
+            val cause = when {
+                sourceFilter == null -> "${recipient.description} being dealt $damage"
+                recipient == Recipient.Any -> "${sourceFilter.description} dealing $damage"
+                else -> "${sourceFilter.description} dealing $damage to ${recipient.description}"
+            }
+            return "If $cause causes a triggered ability of a permanent you control to trigger, " +
+                "that ability triggers an additional time"
+        }
+
+    override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
+        val newSource = sourceFilter?.applyTextReplacement(replacer)
+        val newRecipient = recipient.applyTextReplacement(replacer)
+        return if (newSource === sourceFilter && newRecipient === recipient) this
+        else copy(sourceFilter = newSource, recipient = newRecipient)
+    }
 }
 
 /**
@@ -2556,10 +2815,20 @@ data class GrantAdditionalLandDrop(
 @SerialName("NoncombatDamageBonus")
 @Serializable
 data class NoncombatDamageBonus(
-    val bonusAmount: Int
+    val bonusAmount: Int,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val excludeSelf: Boolean = false,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val opponentsOnly: Boolean = true,
 ) : StaticAbility {
-    override val description: String =
-        "If a source you control would deal noncombat damage to an opponent or a permanent an opponent controls, it deals that much damage plus $bonusAmount instead"
+    override val description: String = buildString {
+        append(if (excludeSelf) "If another" else "If a")
+        append(" source you control would deal noncombat damage to ")
+        append(if (opponentsOnly) "an opponent or a permanent an opponent controls" else "a permanent or player")
+        append(", it deals that much damage plus $bonusAmount instead")
+    }
 }
 
 /**
@@ -2588,6 +2857,22 @@ data object EquipAbilitiesAtInstantSpeed : StaticAbility {
 @Serializable
 data object FreeFirstEquipEachTurn : StaticAbility {
     override val description: String = "You may pay {0} rather than pay the equip cost of the first equip ability you activate each turn"
+}
+
+/**
+ * The controller may pay {0} rather than the [kind] cost of the first [kind] ability they activate each
+ * turn. Advancing the Spirit's "during each of your turns" wraps it in a [ConditionalStaticAbility]
+ * with `Conditions.IsYourTurn`.
+ *
+ * The {0} replaces the mana in the cost, before taxes and reductions; other costs are still paid.
+ * `ActivateAbility.payPrintedCost` declines it. Either way the activation is the turn's first, and so
+ * is one made before this permission existed (`PermanentAbilitiesActivatedThisTurnComponent`).
+ */
+@SerialName("FreeFirstOnceOnlyAbilityEachTurn")
+@Serializable
+data class FreeFirstOnceOnlyAbilityEachTurn(val kind: OnceOnlyAbilityKind) : StaticAbility {
+    override val description: String =
+        "You may pay {0} rather than pay the ${kind.displayName} cost of the first ${kind.displayName} ability you activate each turn"
 }
 
 /**
@@ -2692,6 +2977,11 @@ data class ReduceEquipCost(
     // `sourceItself()` describes as a bare predicate ("this"); name the bearer instead.
     private fun describeTarget(filter: GameObjectFilter): String =
         if (filter == GameObjectFilter.Any.sourceItself()) "this permanent" else filter.description
+
+    override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
+        val newTargetFilter = targetFilter?.applyTextReplacement(replacer)
+        return if (newTargetFilter === targetFilter) this else copy(targetFilter = newTargetFilter)
+    }
 }
 
 /**
@@ -2709,4 +2999,11 @@ data class ReduceEquipCost(
 @Serializable
 data object DamagePersistsThroughCleanup : StaticAbility {
     override val description: String = "Damage isn't removed from this permanent during cleanup steps"
+}
+
+/** Reveal each draw of the opponent chosen as this permanent entered. */
+@SerialName("RevealChosenOpponentDraws")
+@Serializable
+data object RevealChosenOpponentDraws : StaticAbility {
+    override val description: String = "The chosen player reveals each card they draw"
 }

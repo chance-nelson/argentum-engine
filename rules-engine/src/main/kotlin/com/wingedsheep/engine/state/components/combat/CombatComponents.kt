@@ -23,6 +23,8 @@ data class AttackingComponent(
     val attackTargetRemoved: Boolean = false,
     /** Defending seat when this attack began; survives the attacked permanent leaving combat. */
     val defendingPlayerId: EntityId? = null,
+    /** Set only on declaration. Creatures put onto the battlefield attacking were never required to attack. */
+    val hadToAttack: Boolean = false,
 ) : Component
 
 /**
@@ -73,13 +75,17 @@ data class BlockedComponent(
  * "blocked or was blocked by a legendary creature / a Zombie" of the partner as it was then —
  * after it has left the battlefield (an embalmed token included) or stopped matching
  * (You Cannot Pass!, Time to Reflect).
+ *
+ * [becameBlocked] is true once this attacker became blocked, including by an effect with no blocking
+ * creature (Dazzling Beauty), which leaves [blockedByIds] empty.
  */
 @Serializable
 data class CombatPartnersThisTurnComponent(
     val blockedIds: Set<EntityId> = emptySet(),
     val blockedByIds: Set<EntityId> = emptySet(),
     val controllerWhenBlockedBy: Map<EntityId, EntityId> = emptyMap(),
-    val partnerSnapshots: List<com.wingedsheep.engine.state.components.stack.EntitySnapshot> = emptyList()
+    val partnerSnapshots: List<com.wingedsheep.engine.state.components.stack.EntitySnapshot> = emptyList(),
+    val becameBlocked: Boolean = false,
 ) : Component {
     /** Every creature this one was paired with in a block this turn, either way round. */
     val partnerIds: Set<EntityId> get() = blockedIds + blockedByIds
@@ -129,7 +135,7 @@ data object AttackedThisCombatComponent : Component
  *
  * [attackedPlayerIds] are the players this creature was declared attacking directly this turn,
  * unioned across combats — a planeswalker or battle defender adds nobody. Backs
- * [com.wingedsheep.sdk.scripting.conditions.SourceAttackedPlayerThisTurn] (Angel of Destiny).
+ * [com.wingedsheep.sdk.scripting.conditions.SourceAttackedPlayer] (Angel of Destiny).
  * When the creature leaves the battlefield the component is re-attached to the card as last known
  * information (CR 608.2h) for abilities that outlive it, and dropped on its next zone change.
  */
@@ -175,6 +181,10 @@ data object BlockedThisCombatComponent : Component
  */
 @Serializable
 data object BlockedThisTurnComponent : Component
+
+/** Set when the creature fights, independent of damage dealt or prevented. */
+@Serializable
+data object FoughtThisTurnComponent : Component
 
 /**
  * Combat damage assignment for a creature.
@@ -348,7 +358,11 @@ data class NamedAttackDefenders(
  * reads it alongside the Public Enemy static. Removed at end of turn during cleanup.
  */
 @Serializable
-data class MustAttackDefendersThisTurnComponent(val defenders: NamedAttackDefenders) : Component
+data class MustAttackDefendersThisTurnComponent(
+    val defenders: NamedAttackDefenders = NamedAttackDefenders(),
+    /** Additional directed requirements lasting only through the current combat. */
+    val thisCombat: NamedAttackDefenders = NamedAttackDefenders(),
+) : Component
 
 /**
  * Marks a creature that attacks during its controller's next turn if able —
@@ -478,7 +492,15 @@ private fun isRecordedObject(
  */
 @Serializable
 data class PlayerAttackersThisCombatComponent(
-    val attackerIds: Set<EntityId>
+    val attackerIds: Set<EntityId>,
+    val defendingPlayerIds: Set<EntityId> = emptySet(),
+    val directAttacks: List<Pair<com.wingedsheep.engine.state.ObjectRef, EntityId>> = emptyList(),
+) : Component
+
+/** Player defenders as declared in this player's last combat. Reselections do not change this record. */
+@Serializable
+data class LastCombatAttacksComponent(
+    val directAttacks: List<Pair<com.wingedsheep.engine.state.ObjectRef, EntityId>>,
 ) : Component
 
 /**
@@ -499,6 +521,8 @@ data class PlayerAttackersThisCombatComponent(
 @Serializable
 data class PlayerAttackersLastTurnComponent(
     val attackerIds: Set<EntityId>,
+    val attackersByDefender: Map<EntityId, List<com.wingedsheep.engine.state.components.stack.EntitySnapshot>> = emptyMap(),
+    val defendingPlayerIds: Set<EntityId> = emptySet(),
     val attackers: Set<com.wingedsheep.engine.state.ObjectRef> = emptySet()
 ) : Component {
     /** Whether [entityId] is in the record as the object it is now (CR 400.7). */
@@ -510,11 +534,12 @@ data class PlayerAttackersLastTurnComponent(
  * Players directly attacked by this player's declared creatures this turn. Attacking a
  * planeswalker or battle does not attack its controller or protector. Unioned across combats
  * at declaration and retained even if creatures or opponents leave; cleared during cleanup.
- * Read by `PlayerAttackedPlayerThisTurn` and `TurnTracker.OPPONENTS_ATTACKED`.
+ * Read by `PlayerAttackedPlayer` and `TurnTracker.OPPONENTS_ATTACKED`.
  */
 @Serializable
 data class PlayerAttackedPlayersThisTurnComponent(
-    val defendingPlayerIds: Set<EntityId>
+    val defendingPlayerIds: Set<EntityId>,
+    val attackersByDefender: Map<EntityId, List<com.wingedsheep.engine.state.components.stack.EntitySnapshot>> = emptyMap(),
 ) : Component
 
 /**
@@ -537,7 +562,9 @@ data class PlayerAttackedPlayersThisTurnComponent(
  */
 @Serializable
 data class GoadedComponent(
-    val goaderIds: Set<EntityId>
+    val goaderIds: Set<EntityId>,
+    /** Goads that survive their controller's next turn, until the creature changes zones. */
+    val permanentGoaders: Set<EntityId> = emptySet()
 ) : Component
 
 /** Object identities that have blocked this attacker during the current combat, even after departure. */

@@ -1,6 +1,7 @@
 package com.wingedsheep.ai.arena
 
 import com.wingedsheep.engine.registry.CardRegistry
+import com.wingedsheep.mtg.sets.MtgSetCatalog
 import com.wingedsheep.mtg.sets.tokens.PredefinedTokens
 import com.wingedsheep.sdk.model.MtgSet
 
@@ -21,5 +22,16 @@ fun harnessRegistry(sets: Iterable<MtgSet>): CardRegistry = CardRegistry().apply
         register(set.basicLands)
     }
 }
+
+/**
+ * The full-catalog registry, built **once per JVM**.
+ *
+ * Loading every card definition (31k+ objects with compiled effect trees, auto-discovered by
+ * reflection) costs minutes on a cold JVM — more than the shared per-test timeout allows, so the
+ * first test class to touch it used to be killed by the hang guard. Specs share this one registry
+ * instead of each building their own, and the ai module's `ProjectConfig` warms it at kotest
+ * startup, outside any per-test timeout.
+ */
+val fullCatalogRegistry: Lazy<CardRegistry> = lazy { harnessRegistry(MtgSetCatalog.all) }
 
 fun harnessRegistry(vararg sets: MtgSet): CardRegistry = harnessRegistry(sets.asIterable())

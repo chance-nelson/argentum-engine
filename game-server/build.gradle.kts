@@ -17,13 +17,9 @@ plugins {
 extra["kotlin.version"] = libs.versions.kotlin.get()
 extra["kotlin-serialization.version"] = libs.versions.kotlinxSerializationJSON.get()
 
-// Temporary: security patches newer than what the Spring Boot BOM manages. Remove each override once
-// the BOM manages that version or a newer one, so it never holds a library back.
-extra["postgresql.version"] = libs.versions.postgresql.get()
-extra["tomcat.version"] = libs.versions.tomcat.get()
-extra["netty.version"] = libs.versions.netty.get()
+// Temporary: security patch newer than what the Spring Boot BOM manages. Remove the override once
+// the BOM manages that version or a newer one, so it never holds the library back.
 extra["jackson-bom.version"] = libs.versions.jackson3.get()
-extra["jackson-2-bom.version"] = libs.versions.jackson2.get()
 
 dependencies {
     implementation(project(":rules-engine"))
@@ -64,6 +60,14 @@ dependencies {
     // Self-skips when Docker is unavailable (see PostgresAccountsRepositoryTest).
     testImplementation(libs.testcontainersPostgresql)
     testImplementation(libs.testcontainersJunit)
+}
+
+// The baked AI history changes with every commit and no test reads its content, so keep it out of the
+// test inputs: otherwise each local commit throws away the cached `:game-server:test` result.
+normalization {
+    runtimeClasspath {
+        ignore("engine-ai-history.tsv")
+    }
 }
 
 /**

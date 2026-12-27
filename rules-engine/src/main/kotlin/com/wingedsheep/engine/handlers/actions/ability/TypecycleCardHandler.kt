@@ -1,5 +1,5 @@
 package com.wingedsheep.engine.handlers.actions.ability
-import com.wingedsheep.engine.mechanics.mana.ManaAbilityLifeCost
+import com.wingedsheep.engine.state.components.identity.functioningCardDefinition
 import com.wingedsheep.engine.handlers.effects.ZoneTransitionService
 import com.wingedsheep.sdk.dsl.Patterns
 
@@ -12,6 +12,7 @@ import com.wingedsheep.engine.core.ManaSpentEvent
 import com.wingedsheep.engine.core.PaymentStrategy
 import com.wingedsheep.engine.core.TypecycleCard
 import com.wingedsheep.engine.core.ZoneChangeEvent
+import com.wingedsheep.engine.handlers.CostHandler
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.core.EngineServices
 import com.wingedsheep.engine.handlers.actions.ActionHandler
@@ -32,9 +33,9 @@ import com.wingedsheep.sdk.core.ManaCost
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.PreventCycling
+import com.wingedsheep.sdk.scripting.costs.CostAtom
 import kotlin.reflect.KClass
 import com.wingedsheep.engine.core.Outcome
-import com.wingedsheep.engine.state.components.identity.faceUpCardDefinition
 
 /**
  * Handler for the TypecycleCard action.
@@ -49,8 +50,10 @@ class TypecycleCardHandler(
     private val manaSolver: ManaSolver,
     private val effectExecutorRegistry: EffectExecutorRegistry,
     private val manaAbilitySideEffectExecutor: com.wingedsheep.engine.mechanics.mana.ManaAbilitySideEffectExecutor,
+    costHandler: CostHandler,
     private val castPermissionUtils: com.wingedsheep.engine.legalactions.utils.CastPermissionUtils? = null
 ) : ActionHandler<TypecycleCard> {
+    private val nonManaCosts = CyclingNonManaCost(costHandler)
     override val actionType: KClass<TypecycleCard> = TypecycleCard::class
 
     override fun validate(state: GameState, action: TypecycleCard): String? {
@@ -99,7 +102,8 @@ class TypecycleCardHandler(
             return "Not enough mana to typecycle this card"
         }
 
-        return null
+        return nonManaCost(state, action, variant.cost)
+            ?.let { nonManaCosts.error(state, action.playerId, action.cardId, it, action.costPayment) }
     }
 
     override fun execute(state: GameState, action: TypecycleCard): ExecutionResult {
@@ -114,6 +118,10 @@ class TypecycleCardHandler(
 
         val variant = findTypecyclingVariant(state, action, cardDef)
             ?: return ExecutionResult.error(state, "This card doesn't have that typecycling ability")
+
+        val nonManaCost = nonManaCost(state, action, variant.cost)
+        nonManaCosts.askForSacrifice(state, action, action.cardId, cardComponent.name, nonManaCost, action.costPayment)
+            ?.let { return it }
 
         var currentState = state
         val events = mutableListOf<GameEvent>()
@@ -169,7 +177,7 @@ class TypecycleCardHandler(
             if (action.paymentStrategy is PaymentStrategy.Explicit) {
                 val credited = manaSolver.creditExplicitSources(currentState, action.playerId, action.paymentStrategy.manaAbilitiesToActivate, remainingCost)
                 for (sourceId in action.paymentStrategy.manaAbilitiesToActivate) {
-                    val (tappedState, tapEvents) = ManaAbilityLifeCost.tapForManaPayingLife(zones, currentState, sourceId, action.playerId, credited[sourceId])
+                    val (tappedState, tapEvents) = manaAbilitySideEffectExecutor.tapForManaPayingLife(currentState, sourceId, action.playerId, credited[sourceId])
                     currentState = tappedState
                     events.addAll(tapEvents)
                 }
@@ -208,6 +216,13 @@ class TypecycleCardHandler(
             )
         )
 
+        if (nonManaCost != null) {
+            val paid = nonManaCosts.pay(currentState, action.playerId, action.cardId, nonManaCost, action.costPayment)
+            if (!paid.success) return ExecutionResult.error(state, paid.error ?: "Cannot pay the typecycling cost")
+            currentState = paid.newState!!
+            events.addAll(paid.events)
+        }
+
         // Discard the card to pay the typecycling cost (CR 702.29a), through the shared discard
         // path so "whenever you discard" payoffs see it (Magmakin Artillerist) *and* a
         // card-intrinsic discard replacement applies (madness, CR 702.35a). Both events land
@@ -223,7 +238,7 @@ class TypecycleCardHandler(
         val firstCycleThisTurn = currentState.getEntity(action.playerId)?.has<CycledThisTurnComponent>() != true
         currentState = currentState.updateEntity(action.playerId) { player ->
             player.with((player.get<CardsCycledThisGameComponent>() ?: CardsCycledThisGameComponent()).record(cardComponent.name))
-                .with(CycledThisTurnComponent)
+                .with(CycledThisTurnComponent((player.get<CycledThisTurnComponent>()?.count ?: 0) + 1))
         }
 
         // Emit cycling event (typecycling triggers cycling abilities per MTG rules)
@@ -290,7 +305,7 @@ class TypecycleCardHandler(
 
     private fun isCyclingPrevented(state: GameState): Boolean {
         for (entityId in state.getBattlefield()) {
-            val cardDef = state.getEntity(entityId)?.faceUpCardDefinition(cardRegistry) ?: continue
+            val cardDef = state.functioningCardDefinition(entityId, cardRegistry) ?: continue
             if (cardDef.script.staticAbilities.any { it is PreventCycling }) {
                 return true
             }
@@ -306,9 +321,13 @@ class TypecycleCardHandler(
         val utils = castPermissionUtils ?: return cost
         // Typecycling is cycling (CR 702.29e): a free-cycling grant (New Perspectives) swaps the
         // printed cost for {0} before the reductions apply.
-        val base = utils.cyclingBaseCost(cost, null, state, action.playerId)
-        return utils.applyActivatedAbilityCostReduction(base, state, action.cardId, action.playerId)
+        val base = utils.cyclingBaseCost(cost, null, state, action.playerId, action.payPrintedCost)
+        return utils.applyActivatedAbilityCostReduction(base, state, action.cardId, action.playerId, abilityKeyword = com.wingedsheep.sdk.core.Keyword.CYCLING)
     }
+
+    /** What the board adds to a typecycling cost besides mana (Drought's Swamps); null when nothing. */
+    private fun nonManaCost(state: GameState, action: TypecycleCard, cost: ManaCost): CostAtom? =
+        castPermissionUtils?.cyclingNonManaCost(null, state, action.playerId, cost)
 
     companion object {
         fun create(services: EngineServices): TypecycleCardHandler {
@@ -318,6 +337,7 @@ class TypecycleCardHandler(
                 services.manaSolver,
                 services.effectExecutorRegistry,
                 services.manaAbilitySideEffectExecutor,
+                services.costHandler,
                 services.castPermissionUtils
             )
         }

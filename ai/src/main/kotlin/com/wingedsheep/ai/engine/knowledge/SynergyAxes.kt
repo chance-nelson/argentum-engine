@@ -20,9 +20,11 @@ import com.wingedsheep.sdk.scripting.GrantDynamicStats
 import com.wingedsheep.sdk.scripting.GrantKeyword
 import com.wingedsheep.sdk.scripting.ModifyStats
 import com.wingedsheep.sdk.scripting.ModifySpellCost
+import com.wingedsheep.sdk.scripting.OnEnterRun
 import com.wingedsheep.sdk.scripting.SpellCostTarget
 import com.wingedsheep.sdk.scripting.StaticAbility
 import com.wingedsheep.sdk.scripting.GrantTriggeredAbility
+import com.wingedsheep.sdk.scripting.effects.BeholdEffect
 import com.wingedsheep.sdk.scripting.filters.unified.Scope
 import com.wingedsheep.sdk.scripting.TriggerBinding
 import com.wingedsheep.sdk.scripting.TriggeredAbility
@@ -37,7 +39,7 @@ import com.wingedsheep.sdk.scripting.effects.AddCountersEffect
 import com.wingedsheep.sdk.scripting.effects.AddDynamicCountersEffect
 import com.wingedsheep.sdk.scripting.effects.DoubleCountersEffect
 import com.wingedsheep.sdk.scripting.effects.MoveAllCountersEffect
-import com.wingedsheep.sdk.scripting.effects.MoveAllLastKnownCountersEffect
+import com.wingedsheep.sdk.scripting.effects.PutSameCountersEffect
 import com.wingedsheep.sdk.scripting.effects.MoveCountersEachKindMissingEffect
 import com.wingedsheep.sdk.scripting.effects.MoveChosenCountersToTargetEffect
 import com.wingedsheep.sdk.scripting.effects.MoveCountersEffect
@@ -170,7 +172,7 @@ enum class SynergyAxis {
  *
  * [strength] is how much the payoff gives back per feeder, 1.0 for a typical one ([SynergyStrength]):
  * [DeckSynergy] weighs a fed payoff by it, so a feeder beside a +2/+2 lord gains more than one
- * beside a +1/+1 lord. [punishes] holds the creature types the card *shrinks*, each with how hard —
+ * beside a +1/+1 lord. [punishes] holds the creature types the card *shrinks* or burdens, each with how hard —
  * every creature of that type beside it is a loss.
  */
 data class SynergyProfile(
@@ -181,6 +183,8 @@ data class SynergyProfile(
     val everyTribe: Boolean = false,
     /** Converts our creatures to one chosen tribe; it is not itself a member of every tribe. */
     val grantsChosenTribe: Boolean = false,
+    /** Converts our creatures to these printed tribes (Hivestone), without being a member of them. */
+    val grantedTribes: Set<Subtype> = emptySet(),
     /**
      * Pays off "the chosen creature type" (Door of Destinies, Banner of Kinship): its controller
      * names a type as it enters, so it rewards whichever tribe the deck has the most of.
@@ -195,10 +199,13 @@ data class SynergyProfile(
     /** No synergy reading at all — though [card] may still match another card's [asks]. */
     val isEmpty: Boolean
         get() = feeds.isEmpty() && rewards.isEmpty() && tribes.isEmpty() && tribesRewarded.isEmpty() &&
-            !everyTribe && !grantsChosenTribe && !rewardsChosenTribe && asks.isEmpty() && punishes.isEmpty()
+            !everyTribe && !convertsTribe && !rewardsChosenTribe && asks.isEmpty() && punishes.isEmpty()
+
+    /** Turns our creatures into another tribe, chosen or printed: worth a payoff beside off-tribe bodies. */
+    val convertsTribe: Boolean get() = grantsChosenTribe || grantedTribes.isNotEmpty()
 
     /** Rewards an axis or asks for a kind of card: a card whose value hangs on the rest of the deck. */
-    val isPayoff: Boolean get() = grantsChosenTribe || rewardsChosenTribe || rewards.isNotEmpty() || tribesRewarded.isNotEmpty() || asks.isNotEmpty()
+    val isPayoff: Boolean get() = convertsTribe || rewardsChosenTribe || rewards.isNotEmpty() || tribesRewarded.isNotEmpty() || asks.isNotEmpty()
 
     /** Feeds an axis, is (or makes) some creature type, or is a printed card some ask can match. */
     val isFeeder: Boolean get() = feeds.isNotEmpty() || tribes.isNotEmpty() || everyTribe || card != null
@@ -447,6 +454,7 @@ object SynergyAxes {
             tribesRewarded = CreatureTypeSynergy.rewarded(card),
             everyTribe = CreatureTypeSynergy.everyType(card),
             grantsChosenTribe = CreatureTypeSynergy.grantsChosenTribe(card),
+            grantedTribes = CreatureTypeSynergy.grantedTribes(card),
             rewardsChosenTribe = CreatureTypeSynergy.rewardsChosenTribe(card),
             asks = CardAsks.of(card),
             card = card,
@@ -749,7 +757,7 @@ object SynergyAxes {
      * the AI aims at an opponent, so the deck's own creatures entering feed nothing.
      */
     private fun opponents(filter: GameObjectFilter): Boolean = when (val pred = filter.controllerPredicate) {
-        ControllerPredicate.ControlledByOpponent -> true
+        ControllerPredicate.ControlledByOpponent, ControllerPredicate.Not(ControllerPredicate.ControlledByYou) -> true
         is ControllerPredicate.ControlledByReferencedPlayer ->
             (pred.target as? EffectTarget.PlayerRef)?.player == Player.EnchantedPlayer
         else -> false
@@ -786,10 +794,21 @@ object SynergyAxes {
 
     private fun feedsOf(script: CardScript, creatureSource: Boolean): Set<SynergyAxis> = buildSet {
         script.spellEffect?.let { addAll(effectFeeds(it, creatureSource, script.targetRequirements)) }
-        script.triggeredAbilities.forEach { addAll(effectFeeds(it.effect, creatureSource, it.allTargetRequirements)) }
+        // "Return the exiled cards to their owner's graveyard" (Gravegouger) puts back what the card
+        // itself took from a graveyard, whoever's it was: it stocks nobody's.
+        val restocks = script.triggeredAbilities.any { exilesFromGraveyardOntoPile(it) }
+        script.triggeredAbilities.forEach {
+            val feeds = effectFeeds(it.effect, creatureSource, it.allTargetRequirements)
+            addAll(if (restocks && returnsPileToGraveyard(it.effect)) feeds - SynergyAxis.GRAVEYARD else feeds)
+        }
+        // "As this enters, …" ([OnEnterRun]: Dragon's Disciple's counter, Monstrous War-Leech's mill)
+        // does once what an enters trigger would.
+        script.replacementEffects.filterIsInstance<OnEnterRun>().forEach { addAll(effectFeeds(it.effect, creatureSource)) }
         script.sagaChapters.forEach { addAll(effectFeeds(it.effect, creatureSource, EffectWalker.chapterTargets(it))) }
-        for (ability in script.activatedAbilities.filterNot { it.isManaAbility }) {
-            addAll(effectFeeds(ability.effect, creatureSource, ability.targetRequirements))
+        for (ability in script.activatedAbilities) {
+            // A mana ability's effect is only mana, but its cost still feeds: "Sacrifice a creature:
+            // Add {R}" (Thermopod) kills our creatures as any other outlet does.
+            if (!ability.isManaAbility) addAll(effectFeeds(ability.effect, creatureSource, ability.targetRequirements))
             if (sacrifices(ability.cost, creatureSource)) add(SynergyAxis.DEATH)
             // "{T}, Discard a card: …" bins our cards as a discard effect does (Murmuring Volume).
             if (discards(ability.cost)) add(SynergyAxis.GRAVEYARD)
@@ -812,10 +831,20 @@ object SynergyAxes {
         // (Invocation of Saint Traft): a helpful trigger handed to our host makes what the same
         // trigger printed on it would. A harmful one (Consuming Fervor's upkeep -1/-1 counter) is
         // the gift's price and feeds nothing.
+        // "All Sliver creatures have 'Whenever this creature is dealt damage, put a +1/+1 counter on
+        // it'" (Fungus Sliver): a trigger handed to a whole creature type lands on the creatures of a
+        // deck built around that type, so it feeds what it would printed on each of them; a stat
+        // counter that grows its holder is one we put down, whatever polarity the reader gives it.
         for (static in script.staticAbilities) {
             val grant = static as? GrantTriggeredAbility ?: continue
-            if (curse || grant.filter.scope != Scope.AttachedTo) continue
-            if (TargetPolarityAnalyzer.grantedTriggerPolarity(grant.ability) != TargetPolarity.BENEFICIAL) continue
+            if (curse) continue
+            val typeWide = grant.filter.scope == Scope.Battlefield &&
+                grant.filter.baseFilter.controllerPredicate == null &&
+                grant.filter.baseFilter.cardPredicates.any { it is CardPredicate.HasSubtype }
+            if (grant.filter.scope != Scope.AttachedTo && !typeWide) continue
+            if (TargetPolarityAnalyzer.grantedTriggerPolarity(grant.ability) != TargetPolarity.BENEFICIAL &&
+                !(typeWide && CardIntentAnalyzer.growsItsHolder(grant.ability.effect))
+            ) continue
             addAll(effectFeeds(grant.ability.effect, couldBeCreature(grant.filter.baseFilter), grant.ability.allTargetRequirements))
         }
         // "This creature enters with a +1/+1 counter on it for each color of mana spent to cast it"
@@ -869,12 +898,31 @@ object SynergyAxes {
         if (script.additionalCosts.any(::discards)) add(SynergyAxis.GRAVEYARD)
     }
 
+    /** Chosen graveyard cards exiled onto the source's linked pile. */
+    private fun exilesFromGraveyardOntoPile(ability: TriggeredAbility): Boolean {
+        val leaves = EffectWalker.leaves(ability.effect)
+        val chosen = leaves.filterIsInstance<GatherCardsEffect>().filter { it.source == CardSource.ChosenTargets }.map { it.storeAs }
+        return ability.allTargetRequirements.let { slots ->
+            slots.isNotEmpty() && slots.all { (it as? TargetObject)?.filter?.zone == Zone.GRAVEYARD }
+        } && leaves.any { it is MoveCollectionEffect && it.linkToSource && it.from in chosen }
+    }
+
+    /** Whether all [effect] does is put the source's linked pile into its owner's graveyard. */
+    private fun returnsPileToGraveyard(effect: Effect): Boolean {
+        val leaves = EffectWalker.leaves(effect)
+        return leaves.any { it is GatherCardsEffect && it.source is CardSource.FromLinkedExile } && leaves.all {
+            it is GatherCardsEffect || (it as? MoveCollectionEffect)?.destination
+                .let { to -> (to as? com.wingedsheep.sdk.scripting.effects.CardDestination.ToZone)?.zone == Zone.GRAVEYARD }
+        }
+    }
+
     private fun effectFeeds(
         effect: Effect,
         creatureSource: Boolean,
         requirements: List<TargetRequirement> = emptyList(),
     ): Set<SynergyAxis> = buildSet {
         val leaves = EffectWalker.leaves(effect)
+        if (TargetPolarityAnalyzer.flashbackTutorSlot(leaves, requirements) != null) add(SynergyAxis.GRAVEYARD)
         // A targeted instant or sorcery cast from a graveyard (Diluvian Primordial), even
         // as a copy (Wizard's Spellbook), can trigger prowess. An unrestricted pool may
         // contain only creatures, so the cast instruction alone is insufficient.
@@ -934,6 +982,12 @@ object SynergyAxes {
                 }
                 continue
             }
+            // "Behold a Dragon. If you do, put a +1/+1 counter on it" (Dragon's Disciple): showing the
+            // card is ours to do, so the beheld branch produces what it does, as a gate we decide.
+            if (leaf is BeholdEffect) {
+                listOfNotNull(leaf.ifBeheld, leaf.otherwise).forEach { addAll(effectFeeds(it, creatureSource, requirements)) }
+                continue
+            }
             // A delayed trigger produces what its body does when it fires — and "sacrifice it at the
             // beginning of the next end step" (Hazoret's Favor, Junkyo Bell, Through the Breach) is a
             // creature of ours dying, whatever the scheduling ability got for it.
@@ -951,6 +1005,11 @@ object SynergyAxes {
             // "Sacrifice another creature" (Disciple of Bolas): the resolving player — us, outside an
             // opponent-run ForEach (skipped above) — sacrifices a creature of their own.
             if (leaf is SacrificeEffect && couldBeCreature(leaf.filter)) add(SynergyAxis.DEATH)
+            // "Sacrifice any number of permanents" (Shimatsu the Bloodcloaked): the same sacrifice,
+            // spelled as a gather of what we control, our pick among it, and a sacrifice of the pick.
+            if (leaf is MoveCollectionEffect && leaf.moveType == com.wingedsheep.sdk.scripting.effects.MoveType.Sacrifice &&
+                picksOwnCreatures(leaf.from, leaves)
+            ) add(SynergyAxis.DEATH)
             // The reaction a prevention shield carries ("for each 1 damage prevented this way,
             // create a 2/1 Inkling", Inkshield) produces what it does when the shield fires.
             if (leaf is PreventDamageEffect) leaf.onPrevented?.let { addAll(effectFeeds(it, creatureSource)) }
@@ -961,6 +1020,17 @@ object SynergyAxes {
             val tags = CardIntentAnalyzer.analyzeEffect(leaf).tags
             if (IntentTag.LIFEGAIN in tags) add(SynergyAxis.LIFEGAIN)
             if (IntentTag.TOKEN_MAKER in tags) add(SynergyAxis.TOKENS)
+        }
+    }
+
+    /** Whether the collection [from] is our pick among permanents we control that could be creatures. */
+    private fun picksOwnCreatures(from: String, leaves: List<Effect>): Boolean {
+        val pick = leaves.filterIsInstance<SelectFromCollectionEffect>().firstOrNull { it.storeSelected == from }
+        if (pick != null && (pick.chooser != Chooser.Controller || !couldBeCreature(pick.filter))) return false
+        return when (val source = leaves.filterIsInstance<GatherCardsEffect>().firstOrNull { it.storeAs == (pick?.from ?: from) }?.source) {
+            is CardSource.BattlefieldMatching -> source.player == Player.You && couldBeCreature(source.filter)
+            is CardSource.ControlledPermanents -> source.player == Player.You && couldBeCreature(source.filter)
+            else -> false
         }
     }
 
@@ -1124,7 +1194,8 @@ object SynergyAxes {
         }
         return leaves.any { leaf ->
             leaf is MoveCollectionEffect && leaf.from in theirs &&
-                (leaf.destination as? CardDestination.ToZone)?.zone == Zone.EXILE
+                (leaf.destination as? CardDestination.ToZone)?.zone == Zone.EXILE &&
+                !CardIntentAnalyzer.bringsBack(leaves, leaf)
         }
     }
 
@@ -1189,7 +1260,7 @@ object SynergyAxes {
     // same way: with none placed, there is nothing to double.
     private fun carriesCounters(effect: Effect): Boolean = EffectWalker.leaves(effect).any {
         (it is ForEachEffect && carriesCounters(it.body)) ||
-            it is MoveAllCountersEffect || it is MoveAllLastKnownCountersEffect || it is MoveCountersEffect ||
+            it is MoveAllCountersEffect || it is PutSameCountersEffect || it is MoveCountersEffect ||
             it is MoveChosenCountersToTargetEffect || it is MoveCountersEachKindMissingEffect ||
             (it is DoubleCountersEffect && (it.counterType == null || it.counterType == CounterType.PLUS_ONE_PLUS_ONE))
     }
@@ -1230,6 +1301,7 @@ object SynergyAxes {
     /** An as-enters replacement that puts +1/+1 counters on the entering permanent. */
     private fun entersWithPlusCounters(effect: ReplacementEffect): Boolean = when (effect) {
         is EntersWithCounters -> effect.counterType == CounterType.PLUS_ONE_PLUS_ONE && effect.count > 0
+        is com.wingedsheep.sdk.scripting.EntersRemovingCounters -> effect.counterType == CounterType.PLUS_ONE_PLUS_ONE
         is EntersWithDynamicCounters -> effect.counterType == CounterType.PLUS_ONE_PLUS_ONE
         is EntersWithRevealCounters -> effect.counterType == CounterType.PLUS_ONE_PLUS_ONE
         is EntersWithDevour -> effect.counterType == CounterType.PLUS_ONE_PLUS_ONE
@@ -1248,6 +1320,7 @@ object SynergyAxes {
         is ConditionalStaticAbility -> helpsOwnPlusCounterCarriers(ability.ability)
         is CompositeStaticAbility -> ability.abilities.any(::helpsOwnPlusCounterCarriers)
         is GrantKeyword -> ownPlusCounterCarrier(ability.filter.baseFilter)
+        is com.wingedsheep.sdk.scripting.GrantWard -> ownPlusCounterCarrier(ability.filter.baseFilter)
         else -> false
     }
 
@@ -1346,9 +1419,13 @@ object SynergyAxes {
         else -> false
     }
 
-    /** A processor cost: a card leaves an opponent's exile for their graveyard ([CostAtom.ExileFrom.exiles] false). */
+    /**
+     * A processor cost: a card leaves an opponent's exile for their graveyard ([CostAtom.ExileFrom.exiles] false).
+     * "Put a card exiled with this creature into its owner's graveyard" (Void Maw) is none: it spends the pile
+     * the card itself fills, and cares nothing for what else the deck exiles.
+     */
     private fun processes(atom: CostAtom): Boolean =
-        atom is CostAtom.ExileFrom && atom.zone == Zone.EXILE && !atom.exiles
+        atom is CostAtom.ExileFrom && atom.zone == Zone.EXILE && !atom.exiles && !CardIntentAnalyzer.namesLinkedPile(atom.filter)
 
     /** An as-enters move out of exile that isn't a linked exile — the processor shape. */
     private fun processes(effect: ReplacementEffect): Boolean =
@@ -1403,6 +1480,7 @@ object SynergyAxes {
         is SpellCastPredicate.CouldTargetOther -> true
         is SpellCastPredicate.AnyOf -> predicate.options.isNotEmpty() && predicate.options.all(::requiresTargeting)
         is SpellCastPredicate.CastFromZone, is SpellCastPredicate.CastFromZoneOtherThan,
+        SpellCastPredicate.UsedTeamwork,
         SpellCastPredicate.WasKicked, is SpellCastPredicate.PaidWithManaFromSubtype,
         is SpellCastPredicate.PaidWithManaFromCardType, SpellCastPredicate.PaidWithSnowManaOfItsColors,
         SpellCastPredicate.PaidWithManaFromSource, SpellCastPredicate.IsModal, SpellCastPredicate.HasXInCost,

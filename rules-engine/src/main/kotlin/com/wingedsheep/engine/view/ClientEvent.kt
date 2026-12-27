@@ -4,6 +4,7 @@ import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.engine.core.*
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.faceDownDisplayName
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -457,6 +458,23 @@ sealed interface ClientEvent {
         override val description: String = "$permanentName became saddled"
     ) : ClientEvent
 
+    /** The game's turn order now runs the other way (Aeon Engine). */
+    @Serializable
+    @SerialName("turnOrderReversed")
+    data class TurnOrderReversed(
+        override val description: String = "The turn order was reversed"
+    ) : ClientEvent
+
+    /** An attacking creature was reselected to attack someone or something else. */
+    @Serializable
+    @SerialName("attackRedirected")
+    data class AttackRedirected(
+        val attackerId: EntityId,
+        val attackerName: String,
+        val defenderName: String,
+        override val description: String = "$attackerName is now attacking $defenderName"
+    ) : ClientEvent
+
     /** A Case became solved (CR 719.3b) — its "Solved —" abilities are now switched on. */
     @Serializable
     @SerialName("caseSolved")
@@ -684,7 +702,7 @@ sealed interface ClientEvent {
         val cardNames: List<String>,
         val imageUris: List<String?> = emptyList(),
         val source: String? = null,
-        /** Owner of each revealed card (parallel to [cardIds]); set for multi-player reveals. */
+        /** Owner of each revealed card (parallel to [cardIds]); set when any card isn't the revealing player's own. */
         val cardOwnerIds: List<EntityId> = emptyList(),
         /** Zone the card came from, when the reveal represents a zone transition. */
         val fromZone: com.wingedsheep.sdk.core.Zone? = null,
@@ -793,18 +811,21 @@ sealed interface ClientEvent {
     @SerialName("coinFlipped")
     data class CoinFlipped(
         val playerId: EntityId,
-        val won: Boolean,
+        /** Whether the flipper won; null when nobody wins or loses this flip (heads/tails only, or [ignored]). */
+        val won: Boolean?,
         val sourceId: EntityId,
         val sourceName: String,
+        /** The side. Logs saved before this field existed carried it as [won]. */
+        @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+        @kotlinx.serialization.EncodeDefault
+        val heads: Boolean = won == true,
         val isYours: Boolean? = null,
         /** True when a "flip N coins and ignore all but one" replacement discarded this flip
          *  (Krark's Thumb). The coin was really flipped, so it is shown, but its result was not
          *  used — the log says so rather than reporting a win the player never got. */
         val ignored: Boolean = false,
         override val description: String = when {
-            ignored && isYours == true -> "You flipped a coin ($sourceName) — ${if (won) "heads" else "tails"}, ignored"
-            ignored && isYours == false -> "Opponent flipped a coin ($sourceName) — ${if (won) "heads" else "tails"}, ignored"
-            ignored -> "Flipped a coin ($sourceName) — ${if (won) "heads" else "tails"}, ignored"
+            won == null -> "${if (isYours == true) "You flipped" else if (isYours == false) "Opponent flipped" else "Flipped"} a coin ($sourceName) — ${if (heads) "heads" else "tails"}${if (ignored) ", ignored" else ""}"
             isYours == true -> "You flipped a coin ($sourceName) — ${if (won) "you won" else "you lost"}"
             isYours == false -> "Opponent flipped a coin ($sourceName) — ${if (won) "they won" else "they lost"}"
             else -> "Flipped a coin ($sourceName) — ${if (won) "won" else "lost"}"
@@ -1227,6 +1248,10 @@ object ClientEventTransformer {
     }
 
     /** A player's display name, for log lines that name players in a multiplayer game. */
+    /** The name every player may read for a player or a permanent. */
+    private fun objectName(state: GameState?, id: EntityId): String? =
+        playerName(state, id) ?: state?.let { faceDownDisplayName(it, id) ?: it.getEntity(id)?.get<CardComponent>()?.name }
+
     private fun playerName(state: GameState?, playerId: EntityId): String? =
         state?.getEntity(playerId)?.get<com.wingedsheep.engine.state.components.identity.PlayerComponent>()?.name
 
@@ -1302,7 +1327,11 @@ object ClientEventTransformer {
                 sourceId = event.sourceId,
                 sourceName = event.sourceName,
                 targetId = event.targetId,
-                targetName = event.targetName ?: "Target",
+                targetName = when {
+                    !event.targetIsPlayer -> event.targetName ?: "Target"
+                    event.targetId == viewingPlayerId -> "you"
+                    else -> playerName(state, event.targetId) ?: "opponent"
+                },
                 amount = event.amount,
                 targetIsPlayer = event.targetIsPlayer,
                 isCombatDamage = event.isCombatDamage
@@ -1703,7 +1732,8 @@ object ClientEventTransformer {
 
             is CoinFlipEvent -> ClientEvent.CoinFlipped(
                 playerId = event.playerId,
-                won = event.won,
+                heads = event.heads,
+                won = event.won.takeIf { event.hasWinner && !event.ignored },
                 sourceId = event.sourceId,
                 sourceName = event.sourceName,
                 isYours = event.playerId == viewingPlayerId,
@@ -1777,6 +1807,17 @@ object ClientEventTransformer {
             is AttackersDeclaredEvent,
             is BlockersDeclaredEvent, is BlocksCreatedEvent, is RemovedFromCombatEvent -> null
 
+            is TurnOrderReversedEvent -> ClientEvent.TurnOrderReversed()
+
+            is AttackDefenderChangedEvent -> ClientEvent.AttackRedirected(
+                attackerId = event.attackerId,
+                attackerName = objectName(state, event.attackerId) ?: "A creature",
+                defenderName = when {
+                    event.defenderId == viewingPlayerId -> "you"
+                    else -> objectName(state, event.defenderId) ?: "another defender"
+                },
+            )
+
 is PermanentsSacrificedEvent -> {
                 val names = event.permanentNames.ifEmpty { event.permanentIds.map { "Permanent" } }
                 if (names.isNotEmpty()) {
@@ -1810,7 +1851,16 @@ is PermanentsSacrificedEvent -> {
 
             // The ballot's own decision line ("Opponent: (Selvala's Stampede) Chose Free") already
             // logs each vote as it is cast; a second entry would only repeat it.
-            is VoteCastEvent -> null
+            is com.wingedsheep.engine.core.VotingFinishedEvent -> null
+            // Emitted once the vote is public: as it is cast, or when secret votes are revealed.
+            is VoteCastEvent -> {
+                val isYours = event.playerId == viewingPlayerId
+                ClientEvent.DecisionMade(
+                    playerId = event.playerId,
+                    isYours = isYours,
+                    description = "${if (isYours) "You" else "Opponent"}: Voted for ${event.choice}"
+                )
+            }
 
             is CreatureTypeChosenEvent -> ClientEvent.CreatureTypeChosen(
                 playerId = event.playerId,
@@ -1933,6 +1983,7 @@ is PermanentsSacrificedEvent -> {
             is ManaPoolChangedEvent,
             is StaticAbilityGrantedEvent,
             is CopiableCharacteristicsChangedEvent,
+            is SpellXChangedEvent,
             is CopiableTriggeredAbilityAddedEvent,
             is DamagePreventionShieldCreatedEvent,
             is BlockerDeclarationPolicyChangedEvent,

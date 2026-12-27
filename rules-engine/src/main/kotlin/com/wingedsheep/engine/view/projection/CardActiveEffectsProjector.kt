@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.view.projection
 
+import com.wingedsheep.engine.state.components.identity.functioningCardDefinition
 import com.wingedsheep.sdk.scripting.ProtectionScope
 import com.wingedsheep.engine.state.components.identity.TextBoxExchangeComponent
 import com.wingedsheep.sdk.scripting.MustAttackDefender
@@ -15,6 +16,7 @@ import com.wingedsheep.engine.mechanics.combat.rules.TappedBlockBypass
 import com.wingedsheep.engine.mechanics.layers.ActiveFloatingEffect
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.engine.mechanics.layers.SerializableModification
+import com.wingedsheep.engine.mechanics.targeting.ControllerProtection
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.ComponentContainer
 import com.wingedsheep.engine.state.GameState
@@ -69,11 +71,13 @@ internal class CardActiveEffectsProjector(
         effects += graveyardAbilityLossBadges(state, entityId)
         effects += textReplacementBadges(state, entityId)
         effects += outgoingDamageDoublerBadges(state, entityId)
-        effects += floatingEffectBadges(state, entityId, projectedState)
-        effects += temporaryEffectBadges(state, entityId)
-        effects += damageShieldBadges(state, entityId)
-        effects += sourceShieldBadges(state, entityId)
-        effects += redirectRecipientBadges(state, entityId)
+        if (state.floatingEffects.isNotEmpty()) {
+            effects += floatingEffectBadges(state, entityId, projectedState)
+            effects += temporaryEffectBadges(state, entityId)
+            effects += damageShieldBadges(state, entityId)
+            effects += sourceShieldBadges(state, entityId)
+            effects += redirectRecipientBadges(state, entityId)
+        }
         effects += combatRequirementBadges(state, entityId)
         // Check for triggered ability condition indicators (intervening-if progress)
         if (!state.projectedState.hasLostAbilitiesInGraveyard(entityId)) {
@@ -173,6 +177,23 @@ internal class CardActiveEffectsProjector(
         return ClientToughnessCombatDamage(amount = amount, sourceName = sourceName)
     }
 
+    fun opponentChoiceBadges(
+        state: GameState,
+        container: ComponentContainer,
+        viewingPlayerId: EntityId,
+        isSpectator: Boolean,
+    ): List<ClientCardEffect> {
+        val note = container.get<NotedOpponentComponent>() ?: return emptyList()
+        if (!note.revealed && (isSpectator || !note.canReveal(viewingPlayerId))) return emptyList()
+        val player = state.getEntity(note.opponentId)?.get<PlayerComponent>() ?: return emptyList()
+        return listOf(ClientCardEffect(
+            effectId = "chosen_opponent",
+            name = if (note.revealed) "Revealed opponent" else "Secret opponent",
+            description = player.name,
+            icon = "creature-type",
+        ))
+    }
+
     /**
      * Badge the creature types this permanent has noted — Long List of the Ents' running list, and
      * A Killer Among Us's single secret choice.
@@ -220,6 +241,14 @@ internal class CardActiveEffectsProjector(
     private fun textBoxExchangeBadges(state: GameState, entityId: EntityId): List<ClientCardEffect> {
         val exchange = state.getEntity(entityId)?.get<TextBoxExchangeComponent>() ?: return emptyList()
         val text = exchange.textOf.oracleText.ifBlank { "no rules text" }
+        if (exchange.fromGraveyard) return listOf(
+            ClientCardEffect(
+                effectId = "graveyard_full_text",
+                name = exchange.textOf.name,
+                description = "${exchange.ownCard.name} has the full text of ${exchange.textOf.name}: $text",
+                icon = "text-change"
+            )
+        )
         return listOf(
             ClientCardEffect(
                 effectId = "text_box_exchanged",
@@ -233,7 +262,8 @@ internal class CardActiveEffectsProjector(
     private fun wordReplacementBadges(state: GameState, entityId: EntityId): List<ClientCardEffect> {
         val all = TextChanges.of(state, entityId)?.replacements ?: return emptyList()
         val own = state.getEntity(entityId)?.get<TextReplacementComponent>()?.replacements.orEmpty()
-        val globalBadges = all.dropLast(own.size).map { it.toWord }.distinct().map { toWord ->
+        val global = if (all.size > own.size) state.globalTextChanges else emptyList()
+        val globalBadges = global.map { it.toWord }.distinct().map { toWord ->
             ClientCardEffect(
                 effectId = "text_modified_all_colors_$toWord",
                 name = "Text Modified",
@@ -355,7 +385,7 @@ internal class CardActiveEffectsProjector(
                     effectId = "temporary_${sourceName.orEmpty().lowercase().replace(" ", "_")}_" +
                         ending.orEmpty().replace(" ", "_"),
                     name = sourceName ?: "Temporary effect",
-                    description = temporaryChanges(group).joinToString(", ").ifEmpty { null },
+                    description = temporaryChanges(state, group).joinToString(", ").ifEmpty { null },
                     icon = "temporary-effect"
                 ).lasting(ending)
             }
@@ -386,16 +416,16 @@ internal class CardActiveEffectsProjector(
      * other change once. A change that only holds under a condition (Restless Spire's first strike
      * "as long as it's your turn") says so, since the card may not show it right now.
      */
-    private fun temporaryChanges(group: List<ActiveFloatingEffect>): List<String> {
+    private fun temporaryChanges(state: GameState, group: List<ActiveFloatingEffect>): List<String> {
         val (conditional, unconditional) = group.partition { it.effect.sourceCondition != null }
         val pumps = unconditional.mapNotNull { it.effect.modification as? SerializableModification.ModifyPowerToughness }
         val summedPump = if (pumps.isEmpty()) emptyList() else listOf(
             "${signed(pumps.sumOf { it.powerMod })}/${signed(pumps.sumOf { it.toughnessMod })}"
         )
         val others = unconditional.filter { it.effect.modification !is SerializableModification.ModifyPowerToughness }
-            .mapNotNull { modificationSummary(it.effect.modification) }
+            .mapNotNull { modificationSummary(state, it.effect.modification) }
         val whileTrue = conditional.mapNotNull { floating ->
-            modificationSummary(floating.effect.modification)?.let { "$it as long as ${floating.effect.sourceCondition!!.description}" }
+            modificationSummary(state, floating.effect.modification)?.let { "$it as long as ${floating.effect.sourceCondition!!.description}" }
         }
         return summedPump + (others + whileTrue).distinct()
     }
@@ -416,14 +446,15 @@ internal class CardActiveEffectsProjector(
             modification is SerializableModification.PreventNextDamageFromSourceShield
 
     /** A short account of a stat or keyword change, or null for one the card's own display covers. */
-    private fun modificationSummary(modification: SerializableModification): String? = when (modification) {
+    private fun modificationSummary(state: GameState, modification: SerializableModification): String? = when (modification) {
         is SerializableModification.ModifyPowerToughness ->
             "${signed(modification.powerMod)}/${signed(modification.toughnessMod)}"
         is SerializableModification.SetPowerToughness -> "base ${modification.power}/${modification.toughness}"
         is SerializableModification.SwitchPowerToughness -> "power and toughness switched"
-        is SerializableModification.GrantKeyword -> keywordName(modification.keyword)
-        is SerializableModification.RemoveKeyword -> "loses ${keywordName(modification.keyword)}"
+        is SerializableModification.GrantKeyword -> keywordName(state, modification.keyword)
+        is SerializableModification.RemoveKeyword -> "loses ${keywordName(state, modification.keyword)}"
         is SerializableModification.SetCantBeBlocked -> "can't be blocked"
+        is SerializableModification.SetAssignsNoCombatDamage -> "assigns no combat damage"
         // A prevent-all shield's temporary badge says what it shields against (Indestructible
         // Aura, Fleeting Flight, Silhouette's targeted-cause form).
         is SerializableModification.PreventAllDamageTo -> when {
@@ -439,7 +470,7 @@ internal class CardActiveEffectsProjector(
 
     private fun signed(amount: Int): String = if (amount >= 0) "+$amount" else "$amount"
 
-    private fun keywordName(keyword: String): String =
+    private fun keywordName(state: GameState, keyword: String): String =
         // "Bands with other" keywords carry their quality (and a card name) inside the string, so
         // they are decoded rather than lower-cased: `"bands with other legendary creatures"`.
         // So do card-type protections: "protection from creatures your opponents control"
@@ -450,6 +481,10 @@ internal class CardActiveEffectsProjector(
                 com.wingedsheep.sdk.scripting.util.keywordDisplayText(keyword)
             keyword.startsWith(ProtectionScope.CardType.KEYWORD_PREFIX) ->
                 "protection from ${com.wingedsheep.sdk.scripting.util.pluralNounPhrase(keyword.removePrefix(ProtectionScope.CardType.KEYWORD_PREFIX).lowercase())}"
+            keyword.startsWith(ControllerProtection.PLAYER_KEYWORD_PREFIX) -> {
+                val player = EntityId.of(keyword.removePrefix(ControllerProtection.PLAYER_KEYWORD_PREFIX))
+                "protection from ${state.getEntity(player)?.get<PlayerComponent>()?.name ?: "that player"}"
+            }
             else -> keyword.lowercase().replace('_', ' ')
         }
 
@@ -559,12 +594,6 @@ internal class CardActiveEffectsProjector(
             effectId = "exile_on_death",
             name = "Exile on Death",
             description = "If this creature would die, exile it instead",
-            icon = "exile-on-death"
-        )
-        is SerializableModification.ExileControllerGraveyardOnDeath -> ClientCardEffect(
-            effectId = "exile_gy_on_death",
-            name = "Exile GY on Death",
-            description = "When this creature dies, its controller's graveyard is exiled",
             icon = "exile-on-death"
         )
         is SerializableModification.MustBlockSpecificAttacker -> {
@@ -744,8 +773,21 @@ internal class CardActiveEffectsProjector(
      */
     private fun sourceShieldBadges(state: GameState, entityId: EntityId): List<ClientCardEffect> =
         state.floatingEffects.mapNotNull { floating ->
-            val mod = floating.effect.modification as? SerializableModification.PreventNextDamageFromSourceShield
+            val change = floating.effect.modification
+            if (change is SerializableModification.AmplifyDamage && change.nextInstanceOf != null &&
+                change.nextInstanceOf == state.objectRef(entityId) && change.multiplier == 2
+            ) {
+                val dealt = if (change.appliesTo.damageType == com.wingedsheep.sdk.scripting.events.DamageType.Combat) "combat damage" else "damage"
+                return@mapNotNull ClientCardEffect(
+                    effectId = "double_next_${floating.id}",
+                    name = "Double next damage",
+                    description = "The next time this would deal $dealt, it deals double that damage",
+                    icon = "double-damage"
+                ).lasting(durationPhrase(state, floating))
+            }
+            val mod = change as? SerializableModification.PreventNextDamageFromSourceShield
                 ?: return@mapNotNull null
+            if (mod.chosenSourceRef != null && mod.chosenSourceRef != state.objectRef(entityId)) return@mapNotNull null
             if (mod.damageSourceId != entityId) return@mapNotNull null
             val kind = if (mod.combatOnly) "combat damage" else "damage"
             val protectedName = floating.effect.affectedEntities.firstNotNullOfOrNull { protectedId ->
@@ -833,14 +875,19 @@ internal class CardActiveEffectsProjector(
 
         // Directed mark (encore tokens, Gideon, Battle-Forged): "attacks <defender> this turn if able".
         state.getEntity(entityId)?.get<MustAttackDefendersThisTurnComponent>()?.let { mark ->
-            effects.add(
-                ClientCardEffect(
-                    effectId = "must_attack_player_this_turn",
-                    name = "Must Attack",
-                    description = "This creature must attack ${defenderNames(state, mark.defenders.current(state))} this turn if able",
-                    icon = "must-attack"
+            fun addRequirement(defenders: NamedAttackDefenders, window: String) {
+                if (defenders.isEmpty()) return
+                effects.add(
+                    ClientCardEffect(
+                        effectId = "must_attack_player_this_$window",
+                        name = "Must Attack",
+                        description = "This creature must attack ${defenderNames(state, defenders.current(state))} this $window if able",
+                        icon = "must-attack"
+                    )
                 )
-            )
+            }
+            addRequirement(mark.defenders, "turn")
+            addRequirement(mark.thisCombat, "combat")
         }
 
         // Waiting for its controller's next turn (Gideon, Battle-Forged).
@@ -1228,14 +1275,10 @@ internal class CardActiveEffectsProjector(
         seenDescriptions: MutableSet<String>
     ): List<ClientCardEffect> {
         val container = state.getEntity(entityId) ?: return emptyList()
-        // A face-down permanent has no printed abilities (CR 708.2a).
-        if (container.has<com.wingedsheep.engine.state.components.identity.FaceDownComponent>()) return emptyList()
-        val cardDefForRestrictions = container.get<CardComponent>()
-            ?.let { cardRegistry.getCard(it.cardDefinitionId) }
-            ?: return emptyList()
+        val cardDefForRestrictions = state.functioningCardDefinition(entityId, cardRegistry) ?: return emptyList()
         val restrictionController = state.projectedState.getController(entityId) ?: return emptyList()
         val effects = mutableListOf<ClientCardEffect>()
-        for (ability in cardDefForRestrictions.script.staticAbilities) {
+        for (ability in cardDefForRestrictions.script.staticAbilities.withTextChangesOf(state, entityId)) {
             val active = visibility.activeStaticAbility(state, ability, entityId, restrictionController)
             if (active is CantBeBlockedByMoreThan && active.filter.scope is Scope.Self) {
                 val description = active.description.replaceFirstChar { it.uppercase() }
@@ -1305,6 +1348,8 @@ internal class CardActiveEffectsProjector(
     }
 }
 
+private val CREATURE_TYPE_COUNT = Subtype.ALL_CREATURE_TYPES.toSet().size
+
 /**
  * Whether [subtypes] covers every creature type — printed changeling, granted changeling, or an
  * "is all creature types" static (Undercover Skrull, Stalactite Dagger). Two places need the
@@ -1312,7 +1357,7 @@ internal class CardActiveEffectsProjector(
  * than rendering ~150 entries, and the badge builder substitutes a single "All types" badge.
  */
 internal fun hasEveryCreatureType(subtypes: Collection<String>): Boolean {
-    if (subtypes.isEmpty()) return false
+    if (subtypes.size < CREATURE_TYPE_COUNT) return false
     // Hash once: one caller hands us a List, and a linear `in` per creature type would make
     // this ~150 scans of it on every card of every state transform.
     val lookup = if (subtypes is Set<String>) subtypes else subtypes.toSet()

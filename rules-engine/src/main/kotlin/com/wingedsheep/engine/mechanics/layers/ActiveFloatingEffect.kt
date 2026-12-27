@@ -1,5 +1,7 @@
 package com.wingedsheep.engine.mechanics.layers
 
+import com.wingedsheep.sdk.scripting.ReplacementRiderTiming
+import com.wingedsheep.engine.core.GameLimits
 import com.wingedsheep.engine.handlers.CapturedObjectBinding
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PipelineState
@@ -93,7 +95,15 @@ data class ActiveFloatingEffect(
      */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
-    val sourceUntapCount: Int? = null
+    val sourceUntapCount: Int? = null,
+    /**
+     * For a shield against a damage source of its controller's choice with certain properties ("a red
+     * source of your choice"): those properties, checked again whenever that source would deal damage
+     * (CR 609.7b). Null when any source could be chosen.
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val eligibleSource: GameObjectFilter? = null
 )
 
 /**
@@ -452,7 +462,11 @@ sealed interface SerializableModification {
      * Used by Boneknitter and similar effects.
      */
     @Serializable
-    data object RegenerationShield : SerializableModification
+    data class RegenerationShield(
+        val whenRegenerated: Effect? = null,
+        val chosenPlayer: EntityId? = null,
+        val riderTiming: ReplacementRiderTiming = ReplacementRiderTiming.WHEN_YOU_DO,
+    ) : SerializableModification
 
     /**
      * Remove-damage destruction shield (Pyramids): the next time the target permanent
@@ -571,6 +585,16 @@ sealed interface SerializableModification {
     data object SetCantBeBlocked : SerializableModification
 
     /**
+     * Combat damage rule: the creature assigns no combat damage (Farrel's Zealot, Ophidian).
+     * Stated of the creature by a resolved spell or ability, this is a quality and not an ability
+     * it gained (CR 113.12), so — as with [SetCantBeBlocked] — a "loses all abilities" effect
+     * doesn't remove it. It projects onto the `ASSIGNS_NO_COMBAT_DAMAGE` flag combat damage
+     * assignment reads, applied with the other rules effects once Layer 6 has settled.
+     */
+    @Serializable
+    data object SetAssignsNoCombatDamage : SerializableModification
+
+    /**
      * Attacking doesn't cause the creature to tap (AttacksWithoutTappingGroupEffect, Johan).
      * A rule modification, not vigilance: read beside the vigilance check when attackers are declared.
      */
@@ -604,7 +628,8 @@ sealed interface SerializableModification {
         val otherThan: EntityId? = null,
         @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
         @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
-        val defenderRef: com.wingedsheep.engine.state.ObjectRef? = null
+        val defenderRef: com.wingedsheep.engine.state.ObjectRef? = null,
+        val namedPlayer: EntityId? = null
     ) : SerializableModification
 
     /**
@@ -623,16 +648,18 @@ sealed interface SerializableModification {
     data object SetSuspected : SerializableModification
 
     /**
-     * Damage prevention: prevent all damage that affected creature(s) would deal this turn.
-     * Used by Chain of Silence and similar effects.
-     * The affected entities are the creatures whose damage is prevented.
+     * Prevent all damage that the affected sources (spells or permanents) would deal.
+     * [controllerGainsLife] gives the shield's controller the amount actually prevented.
      *
      * @property combatOnly only combat damage the affected sources would deal is prevented —
      *   "prevent all **combat** damage that would be dealt by target creature" (Restrain, Subdue)
      *   or "… a creature of your choice would deal" (Ajani's Aid); their noncombat damage is dealt.
      */
     @Serializable
-    data class PreventAllDamageDealtBy(val combatOnly: Boolean = false) : SerializableModification
+    data class PreventAllDamageDealtBy(
+        val combatOnly: Boolean = false,
+        val controllerGainsLife: Boolean = false
+    ) : SerializableModification
 
     /**
      * Damage redirection shield: while active, damage that would be dealt to any of the affected
@@ -660,15 +687,13 @@ sealed interface SerializableModification {
          */
         val protectedFilter: com.wingedsheep.sdk.scripting.GameObjectFilter? = null,
         /**
-         * "**you may** have that damage dealt to you instead" (Blood of the Martyr). The shield's
-         * controller is asked per damage instance before that damage is dealt; the answers live in
-         * [com.wingedsheep.engine.state.GameState.optionalDamageRedirectChoices] and are consumed by
-         * [com.wingedsheep.engine.handlers.effects.DamageUtils.checkDamageRedirection]. An
-         * unanswered instance is treated as **declined**, so a damage path that hasn't run the
-         * choice pre-pass never redirects on the controller's behalf.
+         * "**you may** have that damage dealt to you instead" (Blood of the Martyr): the shield's
+         * controller is asked for each damage instance before it is dealt.
          */
         val optional: Boolean = false,
         val chosenSource: com.wingedsheep.engine.handlers.effects.combat.ChosenDamageSource? = null,
+        /** Follow control changes after the choice. [redirectToId] is the fallback for a departed source. */
+        val redirectToSourceController: Boolean = false,
         val protectedRef: com.wingedsheep.engine.state.ObjectRef? = null,
         val redirectToRef: com.wingedsheep.engine.state.ObjectRef? = null,
         /**
@@ -769,13 +794,6 @@ sealed interface SerializableModification {
     data class ExileOnDeath(val grantedAbility: Boolean = false) : SerializableModification
 
     /**
-     * Death trigger: when the affected creature dies this turn, exile its controller's graveyard.
-     * Used by Burn Away and similar effects.
-     */
-    @Serializable
-    data object ExileControllerGraveyardOnDeath : SerializableModification
-
-    /**
      * Damage prevention: prevent all combat damage that creatures matching the filter would deal this turn.
      * Used by Frontline Strategist and similar effects.
      * The filter is stored so that creature type is checked at the time damage would be dealt.
@@ -794,8 +812,7 @@ sealed interface SerializableModification {
      *
      * When [controllerGainsLife] is set, the shield's controller gains life equal to the damage it
      * actually prevents, once per damage event (Chant of Vitu-Ghazi). Checked by
-     * `DamageUtils.checkPreventFromGroupShield` on the noncombat path and by the combat damage
-     * pipeline for a whole combat damage step.
+     * `DamageReplacementChain`, for a whole combat damage step at once.
      *
      * [PreventCombatDamageFromGroup] stays the combat-only, no-life-gain lowering.
      */
@@ -926,7 +943,8 @@ sealed interface SerializableModification {
          * creature would deal damage this turn, prevent that damage" — Dazzling Reflection); the
          * [linkId] then routes to no delayed trigger.
          */
-        val hasReaction: Boolean = true
+        val hasReaction: Boolean = true,
+        val chosenSourceRef: com.wingedsheep.engine.state.ObjectRef? = null
     ) : SerializableModification
 
     /**
@@ -966,14 +984,19 @@ sealed interface SerializableModification {
     data class PreventNextDamageInstanceFromSource(
         val damageSourceId: EntityId,
         val halveRoundedDown: Boolean = false,
-        val maxAmount: Int? = null
+        val maxAmount: Int? = null,
+        val onPrevented: Effect? = null,
+        /** Shield the whole matching part of the next simultaneous damage event. */
+        val recipientGroup: GameObjectFilter? = null,
+        val groupIncludesController: Boolean = false,
+        val gainLifeFromColors: Set<String> = emptySet()
     ) : SerializableModification
 
     /**
      * Turn-duration damage amplification (CR 616): every damage instance matching [appliesTo] becomes
      * `amount * [multiplier] + [bonus]` this turn (Insult // Injury doubles: multiplier 2, bonus 0). [appliesTo]'s source / recipient filters are "you"-relative to
      * [ActiveFloatingEffect.controllerId]. Read directly during damage resolution by
-     * `DamageUtils.applyStaticDamageAmplification` (not a layer modification). Installed by
+     * `DamageReplacementChain` (not a layer modification). Installed by
      * `AmplifyDamageThisTurnEffect` — Taii Wakeen, Perfect Shot; Rankle and Torbran; Insult // Injury.
      */
     @Serializable
@@ -981,14 +1004,15 @@ sealed interface SerializableModification {
         val bonus: Int,
         val appliesTo: EventPattern.DamageEvent,
         val multiplier: Int = 1,
+        val nextInstanceOf: com.wingedsheep.engine.state.ObjectRef? = null,
     ) : SerializableModification {
-        fun apply(amount: Int): Int = amount * multiplier + bonus
+        fun apply(amount: Int): Int = GameLimits.scaleClamped(amount, multiplier, bonus)
     }
 
     /**
      * Duration-bounded damage-doubling scoped to a single player (CR 616): all damage — any source,
      * combat or noncombat — that would be dealt to [playerId] or to any permanent [playerId] controls
-     * is doubled. Read directly during damage resolution by `DamageUtils.applyStaticDamageAmplification`
+     * is doubled. Read directly during damage resolution by `DamageReplacementChain`
      * (not a layer modification). The effect's [ActiveFloatingEffect.controllerId] identifies whose
      * turn ends it (so `Duration.UntilYourNextTurn` expires it after that player's untap step); it is
      * independent of the source that installed it, which may have since left the battlefield.
@@ -1089,6 +1113,7 @@ fun SerializableModification.toModification(): Modification = when (this) {
     // SetCantBlock maps to the layer modification for "can't block" projection
     is SerializableModification.SetCantBlock -> Modification.SetCantBlock
     is SerializableModification.SetCantBeBlocked -> Modification.SetCantBeBlocked
+    is SerializableModification.SetAssignsNoCombatDamage -> Modification.SetAssignsNoCombatDamage
     is SerializableModification.SetAttacksWithoutTapping -> Modification.SetAttacksWithoutTapping
     // SetMustBlock maps to the layer modification for the "must block" requirement projection
     is SerializableModification.SetMustBlock -> Modification.SetMustBlock
@@ -1098,6 +1123,7 @@ fun SerializableModification.toModification(): Modification = when (this) {
         MustAttackDefender.PlayerOtherThanYou ->
             otherThan?.let { Modification.SetMustAttackOtherThan(it) } ?: Modification.SetMustAttack
         // Never built: MustAttackGroupEffect rejects it, as a resolved effect has no attached source.
+        MustAttackDefender.OpponentWithMostLife,
         MustAttackDefender.EnchantedCreatureController -> Modification.SetMustAttack
         // MustAttackGroupExecutor always records the source; without one there's nothing to attack.
         MustAttackDefender.Source -> defenderRef?.let { Modification.SetMustAttackDefender(it) } ?: Modification.NoOp
@@ -1116,8 +1142,6 @@ fun SerializableModification.toModification(): Modification = when (this) {
     // so lose-all-abilities effects can strip it in timestamp order.
     is SerializableModification.ExileOnDeath ->
         if (grantedAbility) Modification.GrantExileOnDeathAbility else Modification.NoOp
-    // ExileControllerGraveyardOnDeath doesn't map to a layer modification - it's checked during SBA creature death
-    is SerializableModification.ExileControllerGraveyardOnDeath -> Modification.NoOp
     // PreventCombatDamageFromGroup doesn't map to a layer modification - it's checked by CombatManager directly
     is SerializableModification.PreventCombatDamageFromGroup -> Modification.NoOp
     // PreventAllDamageFromGroup doesn't map to a layer modification - it's checked during damage resolution directly

@@ -7,14 +7,15 @@ import com.wingedsheep.engine.core.Outcome
 import com.wingedsheep.engine.event.PendingTrigger
 import com.wingedsheep.engine.event.TriggerContext
 import com.wingedsheep.engine.handlers.ObjectReferenceEnvironment
+import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.mechanics.FlashTypeGrants
+import com.wingedsheep.engine.mechanics.ObjectNames
 import com.wingedsheep.engine.mechanics.mana.GrantedKeywordResolver
 import com.wingedsheep.engine.mechanics.stack.StackResolver
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.identity.AfterResolveDestinationComponent
-import com.wingedsheep.engine.state.components.identity.CantBeCounteredComponent
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.CommanderRegistryComponent
 import com.wingedsheep.engine.state.components.player.GrantedSpellKeywordsComponent
@@ -58,6 +59,7 @@ internal class CastSpellOnStack(
  * The abilities that trigger on, and the one-shot riders consumed by, the casting of a spell — the
  * things the cast itself sets off rather than an event the settle boundary detects:
  *
+ * - cascade (CR 702.85) and ripple (CR 702.60) granted to the spell;
  * - copy triggers: storm (CR 702.40), conspire (CR 702.78), casualty (CR 702.153),
  *   replicate (CR 702.56);
  * - riders carried by the mana that paid (Cavern of Souls, Path of Ancestry, Pyromancer's Goggles, Scaled Nurturer,
@@ -99,7 +101,26 @@ internal class CastTriggers(
             objectReferences = ObjectReferenceEnvironment(captured = true, origin = self, source = self, triggering = self),
             sourceName = spell.cardComponent.name,
             controllerId = action.playerId,
-            triggerContext = TriggerContext(triggeringEntityId = action.cardId, triggeringPlayerId = action.playerId)
+            triggerContext = TriggerContext(
+                triggeringEntityId = action.cardId,
+                triggeringPlayerId = action.playerId,
+                // Kept for when the spell leaves the stack first; blank for a nameless (face-down) spell.
+                triggeringSpellName = state.getEntity(action.cardId)?.let { ObjectNames.of(it) }.orEmpty(),
+            )
+        )
+    }
+
+    /** The ability belongs to the permanent that gave the spell assist, not to the spell. */
+    fun assisted(
+        state: GameState, spell: CastSpellOnStack, helper: EntityId, grant: Assist.Grant, effect: Effect
+    ): PendingTrigger {
+        val trigger = selfTrigger(state, spell, "assist", effect, "Another player helped pay for the spell: ${effect.description}")
+        val source = state.objectRef(grant.sourceId)
+        return trigger.copy(
+            sourceId = grant.sourceId,
+            sourceName = grant.sourceName,
+            objectReferences = trigger.objectReferences.copy(origin = source, source = source),
+            triggerContext = trigger.triggerContext.copy(triggeringPlayerId = helper)
         )
     }
 
@@ -148,7 +169,18 @@ internal class CastTriggers(
         val action = spell.action
         val cardDef = spell.cardDef ?: return emptyList()
         val spellEffect = cardDef.script.spellEffect
-        if (action.castFaceDown) return emptyList()
+        // A printed cascade or ripple is a self-cast trigger in the card definition. Add one separate
+        // trigger for each grant (CR 702.60b, 702.85c), including on a face-down spell cast from a covered zone.
+        val grantedCascade = List(grantedKeywordResolver.countGrants(
+            state, action.playerId, cardDef, Keyword.CASCADE, action.cardId,
+        )) {
+            selfTrigger(state, spell, "cascade", com.wingedsheep.sdk.scripting.effects.CascadeEffect, "Cascade")
+        }
+        val grantedRipple = grantedKeywordResolver.grantParameters(
+            state, action.playerId, cardDef, Keyword.RIPPLE, action.cardId,
+        ).filterNotNull().map { n -> selfTrigger(state, spell, "ripple", Patterns.Mechanic.ripple(n), "Ripple $n") }
+        val granted = grantedCascade + grantedRipple
+        if (action.castFaceDown) return granted
         val name = spell.cardComponent.name
 
         val conspire = if (action.conspiredCreatures.isNotEmpty()) {
@@ -167,7 +199,7 @@ internal class CastTriggers(
         val storm = List(stormInstances(state, action, cardDef)) {
             selfTrigger(state, spell, "storm", copyEffect(spell, spellEffect, stormCount), "Storm — copy $name $stormCount time(s)")
         }
-        return conspire + casualty + replicate + storm
+        return conspire + casualty + replicate + storm + granted
     }
 
     private fun stormInstances(state: GameState, action: CastSpell, cardDef: CardDefinition): Int {
@@ -249,7 +281,10 @@ internal class CastTriggers(
      */
     private fun makeUncounterableWhenSpent(state: GameState, spell: CastSpellOnStack, spellFilter: GameObjectFilter): GameState {
         if (!spellMatches(state, spell.action, spellFilter)) return state
-        return state.updateEntity(spell.action.cardId) { c -> c.with(CantBeCounteredComponent) }
+        // On the spell, not the card: the card may be cast again later, with other mana.
+        return state.updateEntity(spell.action.cardId) { c ->
+            c.get<SpellOnStackComponent>()?.let { c.with(it.copy(grantedCantBeCountered = true)) } ?: c
+        }
     }
 
     /**
@@ -299,12 +334,17 @@ internal class CastTriggers(
     ): GameState {
         val action = spell.action
         if (!spellMatches(state, action, rider.spellFilter)) return state
+        // SpellCaster has already counted the current cast if it came from the command zone.
+        val count = predicateEvaluator.amounts.evaluate(
+            state, rider.count, EffectContext(sourceId = action.cardId, controllerId = action.playerId)
+        )
+        if (count <= 0) return state
         return state.updateEntity(action.cardId) { c ->
             val onStack = c.get<SpellOnStackComponent>() ?: return@updateEntity c
             c.with(
                 onStack.copy(
                     additionalEntryCounters = onStack.additionalEntryCounters +
-                        AdditionalEntryCounters(rider.counterType, rider.count)
+                        AdditionalEntryCounters(rider.counterType, count)
                 )
             )
         }
@@ -504,7 +544,13 @@ internal class CastTriggers(
     private fun consumeKeywordRiders(state: GameState, spell: CastSpellOnStack): GameState {
         val matching = state.pendingNextSpellKeywords.filter { spellMatchesRider(state, spell, it.controllerId, it.sourceId, it.spellFilter) }
         if (matching.isEmpty()) return state
+        // The rider is spent, but the spell still has the keyword. In particular, cast triggers
+        // check for convoke even when its controller paid entirely with mana.
         return state.copy(pendingNextSpellKeywords = state.pendingNextSpellKeywords.filter { it !in matching })
+            .updateEntity(spell.action.cardId) { entity ->
+                val onStack = entity.get<SpellOnStackComponent>() ?: return@updateEntity entity
+                entity.with(onStack.copy(castKeywordGrants = onStack.castKeywordGrants + matching.map { it.keyword }))
+            }
     }
 
     /**
@@ -548,8 +594,9 @@ internal class CastTriggers(
         val faceDown = spell.action.castFaceDown
         val matching = state.spellCostModifiers.filter {
             it.nextSpellOnly &&
-                (!faceDown || it.spellFilter == GameObjectFilter.Any) &&
-                spellMatchesRider(state, spell, it.controllerId, it.sourceId, it.spellFilter)
+                if (faceDown) it.controllerId == spell.action.playerId &&
+                    (it.spellFilter == GameObjectFilter.Any || it.spellFilter == GameObjectFilter.Creature.faceDown())
+                else spellMatchesRider(state, spell, it.controllerId, it.sourceId, it.spellFilter)
         }
         if (matching.isEmpty()) return state
         return state.copy(spellCostModifiers = state.spellCostModifiers.filter { it !in matching })

@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.handlers.effects.drawing
 
+import com.wingedsheep.engine.state.components.identity.functioningCardDefinition
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.core.CardRevealedFromDrawEvent
 import com.wingedsheep.engine.core.DrawFailedEvent
@@ -7,6 +8,7 @@ import com.wingedsheep.engine.core.GameEvent
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.ZoneKey
+import com.wingedsheep.engine.state.components.battlefield.chosenOpponent
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.ControllerComponent
 import com.wingedsheep.engine.state.components.identity.TokenComponent
@@ -14,8 +16,8 @@ import com.wingedsheep.engine.state.components.player.CardsDrawnThisTurnComponen
 import com.wingedsheep.engine.state.components.player.AttemptedDrawFromEmptyLibraryComponent
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.EntityId
+import com.wingedsheep.sdk.scripting.RevealChosenOpponentDraws
 import com.wingedsheep.sdk.scripting.RevealFirstDrawEachTurn
-import com.wingedsheep.engine.state.components.identity.faceUpCardDefinition
 
 /**
  * Primitive single-card draw.
@@ -86,7 +88,12 @@ class DrawCardPrimitive(
         // library — it only lingers until the next SBA check removes it (CR 704.5d). A draw passes
         // over it: "shuffle permanents into your library, then draw that many" (The Great Aurora)
         // counts tokens but must never draw one, and a library of only tokens is empty for drawing.
-        val cardId = state.getZone(libraryZone)
+        val projected = state.projectedState
+        val bottom = projected.getBattlefieldControlledBy(playerId).any {
+            projected.hasKeyword(it, com.wingedsheep.sdk.core.AbilityFlag.DRAW_FROM_BOTTOM)
+        }
+        val library = state.getZone(libraryZone)
+        val cardId = (if (bottom) library.asReversed() else library)
             .firstOrNull { state.getEntity(it)?.has<TokenComponent>() != true }
 
         if (cardId == null) {
@@ -108,13 +115,17 @@ class DrawCardPrimitive(
         }
 
         // Move top card from library → hand.
-        var newState = state.removeFromZone(libraryZone, cardId)
-        newState = newState.addToZone(handZone, cardId)
+        val (asked, destination) = com.wingedsheep.engine.replacement.CommanderReplacement
+            .destination(state, cardId, Zone.LIBRARY, Zone.HAND)
+        var newState = asked.removeFromZone(libraryZone, cardId)
+        newState = newState.addToZone(if (destination == Zone.HAND) handZone else ZoneKey(playerId, destination), cardId)
 
         // Track cards-drawn-this-turn and emit reveal on the first draw of the turn.
-        val drawCountBefore = newState.getEntity(playerId)?.get<CardsDrawnThisTurnComponent>()?.count ?: 0
+        val draws = newState.getEntity(playerId)?.get<CardsDrawnThisTurnComponent>() ?: CardsDrawnThisTurnComponent()
+        val drawCountBefore = draws.count
+        val increment = if (newState.nextDrawIsFirstInOwnDrawStep(playerId)) 0 else 1
         newState = newState.updateEntity(playerId) { container ->
-            container.with(CardsDrawnThisTurnComponent(count = drawCountBefore + 1))
+            container.with(CardsDrawnThisTurnComponent(drawCountBefore + 1, draws.outsideNormalDrawCount + increment))
         }
 
         val events = mutableListOf<GameEvent>(
@@ -122,7 +133,7 @@ class DrawCardPrimitive(
                 entityId = cardId,
                 entityName = newState.getEntity(cardId)?.get<CardComponent>()?.name ?: "Unknown",
                 fromZone = Zone.LIBRARY,
-                toZone = Zone.HAND,
+                toZone = destination,
                 ownerId = playerId,
                 oldObject = state.objectRef(cardId),
                 newObject = newState.objectRef(cardId)
@@ -130,12 +141,19 @@ class DrawCardPrimitive(
         )
         var miracle: com.wingedsheep.sdk.scripting.KeywordAbility.Miracle? = null
         var optionalRevealSources = emptyList<EntityId>()
-        if (drawCountBefore == 0) {
-            val (mandatory, optional) = revealFirstDrawSources(newState, playerId).partition { !it.second }
-            if (mandatory.isNotEmpty()) {
-                firstDrawRevealEvent(newState, playerId, cardId, mandatory.map { it.first })?.let(events::add)
+        if (destination == Zone.HAND) {
+            val first = if (drawCountBefore == 0) revealFirstDrawSources(newState, playerId) else emptyList()
+            val mandatory = first.filterNot { it.second }.map { it.first } + newState.getBattlefield().filter { id ->
+                val permanent = newState.getEntity(id) ?: return@filter false
+                permanent.chosenOpponent() == playerId &&
+                    newState.functioningCardDefinition(id, cardRegistry)?.script?.staticAbilities?.contains(RevealChosenOpponentDraws) == true
             }
-            optionalRevealSources = optional.map { it.first }
+            if (mandatory.isNotEmpty()) {
+                firstDrawRevealEvent(newState, playerId, cardId, mandatory)?.let(events::add)
+            }
+            optionalRevealSources = first.filter { it.second }.map { it.first }
+        }
+        if (drawCountBefore == 0 && destination == Zone.HAND) {
 
             // Miracle (CR 702.94a): the first card drawn this turn may be revealed for its miracle
             // if it has one (printed or granted in hand). Revealing is its owner's choice, so this
@@ -180,7 +198,7 @@ class DrawCardPrimitive(
         val projected = state.projectedState
         val isTheirTurn = state.isActiveTurnFor(playerId)
         return projected.getBattlefieldControlledBy(playerId).mapNotNull { permanentId ->
-            val cardDef = state.getEntity(permanentId)?.faceUpCardDefinition(cardRegistry) ?: return@mapNotNull null
+            val cardDef = state.functioningCardDefinition(permanentId, cardRegistry) ?: return@mapNotNull null
             val reveals = cardDef.script.staticAbilities
                 .filterIsInstance<RevealFirstDrawEachTurn>()
                 .filter { !it.yourTurnsOnly || isTheirTurn }

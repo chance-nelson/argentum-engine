@@ -12,6 +12,7 @@ import com.wingedsheep.sdk.scripting.events.DamageType
 import com.wingedsheep.sdk.scripting.predicates.BlockDirection
 import com.wingedsheep.sdk.scripting.predicates.BlockHistoryWindow
 import com.wingedsheep.sdk.scripting.predicates.CardPredicate
+import com.wingedsheep.sdk.scripting.predicates.CombatDeed
 import com.wingedsheep.sdk.scripting.predicates.ControlMark
 import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
 import com.wingedsheep.sdk.scripting.predicates.StatePredicate
@@ -48,15 +49,15 @@ interface ObjectFilterBuilder<out Self> {
     // Fluent Builder Methods - Card Predicates
     // =============================================================================
 
-    /** Add a color requirement */
-    fun withColor(color: Color) = withCardPredicate(CardPredicate.HasColor(color))
+    /** Add a color requirement. [fixedColor]: the card prints no word for it ([CardPredicate.HasColor.fixedColor]). */
+    fun withColor(color: Color, fixedColor: Boolean = false) = withCardPredicate(CardPredicate.HasColor(color, fixedColor))
 
     /** Match any of the specified colors (OR logic) */
-    fun withAnyColor(vararg colors: Color) =
-        withCardPredicate(CardPredicate.Or(colors.map { CardPredicate.HasColor(it) }))
+    fun withAnyColor(vararg colors: Color, fixedColor: Boolean = false) =
+        withCardPredicate(CardPredicate.Or(colors.map { CardPredicate.HasColor(it, fixedColor) }))
 
-    /** Exclude a color */
-    fun notColor(color: Color) = withCardPredicate(CardPredicate.NotColor(color))
+    /** Exclude a color. [fixedColor]: as for [withColor]. */
+    fun notColor(color: Color, fixedColor: Boolean = false) = withCardPredicate(CardPredicate.NotColor(color, fixedColor))
 
     /**
      * Match the color chosen during the current effect's resolution (e.g. via ChooseColorThen); in a
@@ -89,16 +90,20 @@ interface ObjectFilterBuilder<out Self> {
     /**
      * "With an activated ability" / "with activated abilities that aren't mana abilities" — counts
      * the object's current activated abilities, granted ones included (see
-     * [StatePredicate.HasActivatedAbilities]).
+     * [StatePredicate.HasActivatedAbilities]). "That has an activated ability with {T} in its cost" is
+     * `withActivatedAbilities(tapInCost = TapSymbolInCost.WITH)`.
      */
-    fun withActivatedAbilities(atLeast: Int = 1, excludeManaAbilities: Boolean = false) =
-        withStatePredicate(StatePredicate.HasActivatedAbilities(atLeast, excludeManaAbilities))
+    fun withActivatedAbilities(
+        atLeast: Int = 1,
+        excludeManaAbilities: Boolean = false,
+        tapInCost: TapSymbolInCost? = null,
+    ) = withStatePredicate(StatePredicate.HasActivatedAbilities(atLeast, excludeManaAbilities, tapInCost))
 
-    /** Add a subtype requirement */
-    fun withSubtype(subtype: Subtype) = withCardPredicate(CardPredicate.HasSubtype(subtype))
+    /** Add a subtype requirement. [fixedWord]: the card doesn't print it ([CardPredicate.HasSubtype.fixedWord]). */
+    fun withSubtype(subtype: Subtype, fixedWord: Boolean = false) = withCardPredicate(CardPredicate.HasSubtype(subtype, fixedWord))
 
     /** Add a subtype requirement by string */
-    fun withSubtype(subtype: String) = withSubtype(Subtype(subtype))
+    fun withSubtype(subtype: String, fixedWord: Boolean = false) = withSubtype(Subtype(subtype), fixedWord)
 
     /** Match any of the specified subtypes (OR logic). */
     fun withAnySubtype(vararg subtypes: String) =
@@ -128,8 +133,8 @@ interface ObjectFilterBuilder<out Self> {
      * that targets only a single creature" (Muck Drubb), `targetsOnly(GameObjectFilter.Permanent.sourceItself())`
      * "… that targets only this creature" (Torchling). See [CardPredicate.TargetsMatching.only].
      */
-    fun targetsOnly(subfilter: GameObjectFilter) =
-        withCardPredicate(CardPredicate.TargetsMatching(subfilter, only = true))
+    fun targetsOnly(subfilter: GameObjectFilter, includePlayers: Boolean = false) =
+        withCardPredicate(CardPredicate.TargetsMatching(subfilter, only = true, includePlayers = includePlayers))
 
     /**
      * Restrict to spells/abilities on the stack that target at least one player [player] names —
@@ -158,8 +163,8 @@ interface ObjectFilterBuilder<out Self> {
 
     /**
      * Add an arbitrary [CardPredicate] requirement. General-purpose combinator for predicates that
-     * don't have a dedicated helper — e.g. `GameObjectFilter.Nonland.withCardPredicate(
-     * CardPredicate.HasActivatedAbility)` for The Enigma Jewel's craft materials.
+     * don't have a dedicated helper — e.g. `GameObjectFilter.Any.withCardPredicate(
+     * CardPredicate.HasActivatedAbility)` for Zirda's companion condition.
      */
     fun withCardPredicate(predicate: CardPredicate): Self =
         mapObjectFilter { it.copy(cardPredicates = it.cardPredicates + predicate) }
@@ -171,8 +176,8 @@ interface ObjectFilterBuilder<out Self> {
     /** Restrict to lands that could produce colorless mana ("a land you control could produce {C}"). */
     fun couldProduceColorlessMana() = withCardPredicate(CardPredicate.CouldProduceColorlessMana)
 
-    /** Add a keyword requirement */
-    fun withKeyword(keyword: Keyword) = withCardPredicate(CardPredicate.HasKeyword(keyword))
+    /** Add a keyword requirement. [fixedWord]: as for [withSubtype]. */
+    fun withKeyword(keyword: Keyword, fixedWord: Boolean = false) = withCardPredicate(CardPredicate.HasKeyword(keyword, fixedWord))
 
     /** Exclude a keyword */
     fun withoutKeyword(keyword: Keyword) = withCardPredicate(CardPredicate.NotKeyword(keyword))
@@ -180,8 +185,15 @@ interface ObjectFilterBuilder<out Self> {
     /** Match by exact card name */
     fun named(name: String) = withCardPredicate(CardPredicate.NameEquals(name))
 
+    /** A spell-specific counting exception. Does not change either card's actual name. */
+    fun namedInGraveyard(name: String, alsoCounts: String) =
+        withCardPredicate(CardPredicate.NameEquals(name, alsoCountsInGraveyard = alsoCounts))
+
     /** Match cards whose name is **not** [name] — e.g. "creatures … that don't have the same name". */
     fun notNamed(name: String) = withCardPredicate(CardPredicate.Not(CardPredicate.NameEquals(name)))
+
+    /** Match cards whose name is the one chosen into [slot]. */
+    fun namedFromVariable(slot: com.wingedsheep.sdk.dsl.ChosenSlot) = namedFromVariable(slot.key)
 
     /** Match cards whose name equals the card name stored in chosenValues[variableName] */
     fun namedFromVariable(variableName: String) =
@@ -344,6 +356,13 @@ interface ObjectFilterBuilder<out Self> {
     /** "with base toughness [value]" — see [CardPredicate.BaseToughnessEquals]. */
     fun baseToughness(value: Int) = withCardPredicate(CardPredicate.BaseToughnessEquals(value))
 
+    fun basePowerOrToughnessAtMost(value: Int) = withCardPredicate(
+        CardPredicate.Or(listOf(
+            CardPredicate.BasePowerEquals(value, ComparisonOperator.LTE),
+            CardPredicate.BaseToughnessEquals(value, ComparisonOperator.LTE),
+        ))
+    )
+
     /** "with base power or toughness [value]" (Sword of the Squeak) — either half qualifies. */
     fun basePowerOrToughness(value: Int) = withCardPredicate(
         CardPredicate.Or(listOf(CardPredicate.BasePowerEquals(value), CardPredicate.BaseToughnessEquals(value)))
@@ -379,6 +398,10 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun couldAttachTo(reference: EffectTarget.SingleEntity) =
         withCardPredicate(CardPredicate.CouldAttachTo(reference))
+
+    /** Legal hosts for an attachment entering the battlefield without targeting (Infectious Rage). */
+    fun couldHost(attachment: EffectTarget.SingleEntity) =
+        withCardPredicate(CardPredicate.CouldAttachTo(attachment, candidateIsHost = true))
 
     fun powerAtMostEntity(reference: EffectTarget.SingleEntity) =
         withCardPredicate(CardPredicate.PowerAtMostEntity(reference))
@@ -416,6 +439,7 @@ interface ObjectFilterBuilder<out Self> {
 
     /** Must have the snow supertype — "snow land", "snow permanent" (CR 205.4g). */
     fun snow() = withCardPredicate(CardPredicate.IsSnow)
+    fun nonsnow() = withCardPredicate(CardPredicate.Not(CardPredicate.IsSnow))
 
     /** Must not be a basic land ("nonbasic land", e.g. Rocket Volley, Shivan Harvest). */
     fun nonbasic() = withCardPredicate(CardPredicate.Not(CardPredicate.IsBasicLand))
@@ -436,6 +460,9 @@ interface ObjectFilterBuilder<out Self> {
 
     /** Must not be of the creature type chosen on the source permanent */
     fun notOfSourceChosenType() = withCardPredicate(CardPredicate.NotOfSourceChosenType)
+
+    /** Must have the subtype chosen into [slot]. */
+    fun withSubtypeFromVariable(slot: com.wingedsheep.sdk.dsl.ChosenSlot) = withSubtypeFromVariable(slot.key)
 
     /** Must have a subtype matching the value stored in chosenValues[variableName] */
     fun withSubtypeFromVariable(variableName: String) =
@@ -460,6 +487,10 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun withSubtypeInEachStoredGroup(groupName: String) =
         withCardPredicate(CardPredicate.HasSubtypeInEachStoredGroup(groupName))
+
+    /** Must share no creature type with any group in the stored list ("don't share a creature type with a creature that convoked this spell"). */
+    fun sharingNoSubtypeWithStoredGroups(groupName: String) =
+        withCardPredicate(CardPredicate.Not(CardPredicate.HasSubtypeInEachStoredGroup(groupName, anyGroup = true)))
 
     /** Must have any one of the given subtypes (OR logic) */
     fun withAnyOfSubtypes(subtypes: List<Subtype>) =
@@ -560,8 +591,8 @@ interface ObjectFilterBuilder<out Self> {
      * **whoever controls it** — "if it has the same name as a permanent" (Mitotic Manipulation).
      * The any-controller form of [sharingNameWithPermanentYouControl].
      */
-    fun sharingNameWithPermanent(filter: GameObjectFilter = GameObjectFilter.Permanent) =
-        withCardPredicate(CardPredicate.SharesNameWithYourCard(filter, anyController = true))
+    fun sharingNameWithPermanent(filter: GameObjectFilter = GameObjectFilter.Permanent, another: Boolean = false) =
+        withCardPredicate(CardPredicate.SharesNameWithYourCard(filter, anyController = true, excludeSelf = another))
 
     /**
      * Must have the same name as at least one card matching [filter] in the evaluating player's own
@@ -657,6 +688,10 @@ interface ObjectFilterBuilder<out Self> {
     /** Must be attacking, with no other creature attacking (CR 506.5). */
     fun attackingAlone() = withStatePredicate(StatePredicate.IsAttackingAlone)
 
+    /** Must be attacking one of your opponents or a planeswalker one of them controls. */
+    fun attackingAnOpponentOrTheirPlaneswalkers() =
+        withStatePredicate(StatePredicate.IsAttackingAnOpponentOrTheirPlaneswalkers)
+
     /**
      * Must be attacking one of *your* opponents — the player themselves, so an attacker pointed at
      * an opponent's planeswalker or battle doesn't match. Narrower than [attacking]; "you" is the
@@ -676,12 +711,14 @@ interface ObjectFilterBuilder<out Self> {
         withStatePredicate(StatePredicate.IsAttackingYouOrYourPlaneswalkers)
 
     /** Scope an attacker to the defending side of a referenced player or permanent. */
-    fun attackingDefenderOf(reference: com.wingedsheep.sdk.scripting.targets.EffectTarget.SingleEntity) =
-        withStatePredicate(StatePredicate.IsAttackingDefenderOf(reference))
+    fun attackingDefenderOf(
+        reference: com.wingedsheep.sdk.scripting.targets.EffectTarget.SingleEntity,
+        includeTeammates: Boolean = true
+    ) = withStatePredicate(StatePredicate.IsAttackingDefenderOf(reference, includeTeammates))
 
     /** "attacking [player]" — that player themself, not their planeswalkers or battles. */
-    fun attackingPlayer(player: com.wingedsheep.sdk.scripting.targets.EffectTarget) =
-        withStatePredicate(StatePredicate.IsAttackingPlayer(player))
+    fun attackingPlayer(player: com.wingedsheep.sdk.scripting.targets.EffectTarget, orTheirPermanents: Boolean = false) =
+        withStatePredicate(StatePredicate.IsAttackingPlayer(player, orTheirPermanents))
 
     /**
      * Must be attacking the player the filtering ability's source is attached to — "creatures
@@ -692,6 +729,9 @@ interface ObjectFilterBuilder<out Self> {
 
     /** Was on the battlefield untapped, as this same object, when this turn began. */
     fun startedTurnUntapped() = withStatePredicate(StatePredicate.StartedTurnUntapped)
+
+    /** A permanent that resulted from a spell you cast this turn, regardless of who controls it now. */
+    fun youCastThisTurn() = withStatePredicate(StatePredicate.EnteredThisTurn(castByYou = true))
 
     /**
      * Entered the battlefield under your control this turn, as this same object — whoever controls
@@ -716,6 +756,7 @@ interface ObjectFilterBuilder<out Self> {
      * Survives leaving combat; cleared at end-of-turn cleanup.
      */
     fun attackedThisTurn() = withStatePredicate(StatePredicate.AttackedThisTurn)
+    fun attackedYouThisTurn() = withStatePredicate(StatePredicate.AttackedYouThisTurn)
 
     /**
      * Was declared as attacking a battle at least once this turn (War Historian). The
@@ -744,8 +785,16 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun attackedLastTurn() = withStatePredicate(StatePredicate.AttackedLastTurn)
 
+    /** Did any of [deeds] since your last upkeep: `didSinceYourLastUpkeep(ATTACKED, BLOCKED)`. */
+    fun didSinceYourLastUpkeep(vararg deeds: CombatDeed) =
+        withStatePredicate(StatePredicate.CombatSinceYourLastUpkeep(deeds.toSet()))
+
     /** Was declared as a blocker at least once this turn (CR 509.1). */
     fun blockedThisTurn() = withStatePredicate(StatePredicate.BlockedThisTurn)
+
+    /** A blocker of the specified attacker, in any combat this turn (Joven's Ferrets). */
+    fun blockedThisTurn(attacker: EffectTarget.SingleEntity) =
+        withStatePredicate(StatePredicate.BlockPairedWithEntity(attacker, BlockDirection.BLOCKED))
 
     /**
      * Was declared as an attacker at least once during the current combat (CR 508.1). Backed by a
@@ -943,6 +992,10 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun blockingIterationEntity() = withStatePredicate(StatePredicate.IsBlockingIterationEntity)
 
+    /** [blockingEntity] in either direction: blocking [reference], or blocked by it. */
+    fun blockingOrBlockedBy(reference: EffectTarget.SingleEntity) =
+        withStatePredicate(StatePredicate.IsBlockingEntity(reference, eitherDirection = true))
+
     /**
      * Blocking the creature [reference] names (CR 509), read live — "each creature blocking it"
      * when "it" is a role such as the triggering creature (Ib Halfheart, Goblin Tactician). Gather
@@ -1089,6 +1142,8 @@ interface ObjectFilterBuilder<out Self> {
      * Tato Farmer). See [StatePredicate.MilledThisTurn].
      */
     fun milledThisTurn() = withStatePredicate(StatePredicate.MilledThisTurn)
+    fun surveilledThisTurn() = withStatePredicate(StatePredicate.SurveilledThisTurn)
+    fun turnedFaceUpThisTurn() = withStatePredicate(StatePredicate.TurnedFaceUpThisTurn)
 
     /**
      * Must currently be in a graveyard *and* have been discarded this turn (Shadow of the Grave).
@@ -1120,6 +1175,8 @@ interface ObjectFilterBuilder<out Self> {
 
     /** Must be suspected (CR 701.60a) — see [StatePredicate.IsSuspected]. */
     fun suspected() = withStatePredicate(StatePredicate.IsSuspected)
+
+    fun goaded() = withStatePredicate(StatePredicate.IsGoaded)
 
     /** Must have the solved designation (CR 719.3b) — see [StatePredicate.IsSolved]. */
     fun solved() = withStatePredicate(StatePredicate.IsSolved)
@@ -1177,6 +1234,10 @@ interface ObjectFilterBuilder<out Self> {
     /** Must not have a counter of the specified type. Other counter types are allowed. */
     fun withoutCounter(counterType: CounterType) =
         withStatePredicate(StatePredicate.Not(StatePredicate.HasCounter(counterType)))
+
+    /** [counterType] counters can be put on it. For the choices of a cost that puts them there. */
+    fun canReceiveCounter(counterType: CounterType) =
+        withStatePredicate(StatePredicate.CanReceiveCounter(counterType))
 
     /** Must have any counter of any type */
     fun withAnyCounter() = withStatePredicate(StatePredicate.HasAnyCounter)
@@ -1238,6 +1299,10 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun blockedOrWasBlockedByThisTurn(partner: GameObjectFilter) =
         withStatePredicate(StatePredicate.BlockPairedWithMatchingThisTurn(partner, BlockDirection.EITHER))
+
+    /** "Was blocked this turn" is attacker-side history, unlike [blockedThisTurn]. */
+    fun wasBlockedThisTurn() =
+        withStatePredicate(StatePredicate.BlockPairedWithMatchingThisTurn(GameObjectFilter.Any, BlockDirection.BLOCKED_BY))
 
     /**
      * Must have blocked, or been blocked by, the creature [reference] names this turn — "all
@@ -1366,6 +1431,9 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun withSingleTarget() = withStatePredicate(StatePredicate.HasSingleTarget)
 
+    /** "With one or more targets" (Wyll's Reversal). */
+    fun withTargets() = withStatePredicate(StatePredicate.HasTargets)
+
     // =============================================================================
     // Fluent Builder Methods - Controller Predicates
     // =============================================================================
@@ -1373,8 +1441,14 @@ interface ObjectFilterBuilder<out Self> {
     /** Must be controlled by you */
     fun youControl() = withControllerPredicate(ControllerPredicate.ControlledByYou)
 
-    /** Must be controlled by an opponent */
+    /** Must be controlled by an opponent — never a teammate (CR 102.3). "You don't control" is [youDontControl]. */
     fun opponentControls() = withControllerPredicate(ControllerPredicate.ControlledByOpponent)
+
+    /**
+     * "… you don't control": anyone else's, a teammate's included — wider than [opponentControls] in a
+     * team game. Use whichever of the two the card prints.
+     */
+    fun youDontControl() = withControllerPredicate(ControllerPredicate.Not(ControllerPredicate.ControlledByYou))
 
     /** Controlled by any player (no controller scope) */
     fun anyController() = withControllerPredicate(ControllerPredicate.ControlledByAny)
@@ -1423,6 +1497,9 @@ interface ObjectFilterBuilder<out Self> {
 
     /** Must be owned by an opponent (for cards in graveyards/exile that don't have controllers) */
     fun ownedByOpponent() = withControllerPredicate(ControllerPredicate.OwnedByOpponent)
+
+    /** "… you don't own": anyone else's, a teammate's included (see [youDontControl]). */
+    fun youDontOwn() = withControllerPredicate(ControllerPredicate.Not(ControllerPredicate.OwnedByYou))
 
     /**
      * Must be owned by the player referenced by [target] — `ownedBy(PlayerRef(Player.OwnerOfSource))`

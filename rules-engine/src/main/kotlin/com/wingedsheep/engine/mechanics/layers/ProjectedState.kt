@@ -1,6 +1,7 @@
 package com.wingedsheep.engine.mechanics.layers
 
 import com.wingedsheep.engine.event.GrantedStaticAbility
+import com.wingedsheep.engine.handlers.DynamicAmountEvaluator
 import com.wingedsheep.engine.mechanics.durations.GrantDurationGate
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.scripting.GameObjectFilter
@@ -10,9 +11,13 @@ import com.wingedsheep.sdk.core.Supertype
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.StaticAbility
+import com.wingedsheep.sdk.scripting.ReplaceColoredMana
+import com.wingedsheep.engine.state.EntityMap
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.ControllerComponent
+import com.wingedsheep.engine.state.components.identity.faceUpCardDefinition
+import com.wingedsheep.engine.state.components.identity.isCopyOfSpell
 import com.wingedsheep.engine.state.components.stack.SpellOnStackComponent
 
 private val allCreatureTypes = Subtype.ALL_CREATURE_TYPES.toSet()
@@ -25,7 +30,7 @@ private val allCreatureTypes = Subtype.ALL_CREATURE_TYPES.toSet()
  * Built by [StateProjector] from each battlefield `GrantChosenSubtype` / `IsAllCreatureTypes` whose cross-zone flags are
  * set, then consulted by every subtype read-site for objects that have no battlefield projection
  * entry (spells on the stack, cards in hand/library/graveyard/exile/command) via
- * [ProjectedState.crossZoneGrantedSubtypes]. Battlefield permanents are unaffected — they get the
+ * [ProjectedState.withCrossZoneSubtypes]. Battlefield permanents are unaffected — they get the
  * type through normal Layer 4 projection.
  *
  * @property controllerId The granting permanent's controller — the player who "controls" the
@@ -35,12 +40,33 @@ private val allCreatureTypes = Subtype.ALL_CREATURE_TYPES.toSet()
  * @property includeControlledSpells Grant reaches creature spells [controllerId] controls (stack).
  * @property includeOwnedCardsOutsideBattlefield Grant reaches creature cards [controllerId] owns in
  *   any non-battlefield, non-stack zone.
+ * @property replacesCreatureTypes The objects lose their other creature types (Conspiracy).
  */
 data class CrossZoneSubtypeGrant(
     val controllerId: EntityId,
     val subtypes: Set<String>,
     val includeControlledSpells: Boolean,
-    val includeOwnedCardsOutsideBattlefield: Boolean
+    val includeOwnedCardsOutsideBattlefield: Boolean,
+    val replacesCreatureTypes: Boolean = false,
+    /** Which objects the grant reaches, as the given state describes them; null for creature spells and cards. */
+    val eligible: ((GameState, EntityId) -> Boolean)? = null
+) {
+    internal fun reaches(state: GameState, entityId: EntityId, card: CardComponent): Boolean =
+        eligible?.invoke(state, entityId) ?: card.typeLine.isCreature
+}
+
+/**
+ * The off-battlefield half of a `ModifyStats` ([Modification.ModifyPowerToughness.crossZone]): the
+ * spells [playerId] controls and the cards that player owns outside the battlefield that are
+ * [eligible] get [power]/[toughness] (The Muckslinger Gang).
+ */
+class CrossZoneStatBonus(
+    val playerId: EntityId,
+    val power: Int,
+    val toughness: Int,
+    val includeControlledSpells: Boolean,
+    val includeOwnedCardsOutsideBattlefield: Boolean,
+    val eligible: (GameState, EntityId) -> Boolean,
 )
 
 /**
@@ -126,6 +152,7 @@ data class ProjectedValues(
     /** Lethal damage to it is judged by its power rather than its toughness (Zilortha) — a rule modification. */
     val lethalDamageByPower: Boolean = false,
     val canAttackAsThoughHasty: Boolean = false,
+    val hastyAttackDefenders: Set<EntityId> = emptySet(),
     val cantBlock: Boolean = false,
     val cantBeTurnedFaceUp: Boolean = false,
     val mustAttack: Boolean = false,
@@ -163,6 +190,11 @@ data class ProjectedValues(
      * [ProjectedState.hasLostAbilitiesInGraveyard].
      */
     val removesGraveyardAbilitiesAt: Long? = null,
+    /**
+     * The working "cards you own that aren't on the battlefield have [keyword]" grants of this
+     * permanent (Teferi, Mage of Zhalfir). Read through [ProjectedState.offBattlefieldKeywordRules].
+     */
+    val offBattlefieldKeywordGrants: List<Modification.GrantKeywordOffBattlefield> = emptyList(),
     /**
      * True when every "loses all abilities" effect on this object spared its mana abilities
      * (Blood Sun: "all lands lose all abilities except mana abilities"). Only meaningful with
@@ -205,14 +237,27 @@ class OffBattlefieldColorRule(
 }
 
 /**
+ * One working [Modification.GrantKeywordOffBattlefield]: the cards [ownerId] owns off the
+ * battlefield that match [eligibility] have [keyword]. [sourceId] is the permanent granting it.
+ */
+class OffBattlefieldKeywordRule(
+    val ownerId: EntityId,
+    val keyword: String,
+    val eligibility: GameObjectFilter,
+    val sourceId: EntityId,
+    /** Whether the object, as the given state describes it, matches [eligibility]. */
+    val eligible: (GameState, EntityId) -> Boolean,
+)
+
+/**
  * The full projected game state.
  */
 class ProjectedState(
-    private val baseState: GameState,
-    private val projectedValues: Map<EntityId, ProjectedValues>,
+    internal val baseState: GameState,
+    projectedValues: Map<EntityId, ProjectedValues>,
     /**
      * Active cross-zone "is the chosen type" grants (Conspiracy / Leyline of Transformation).
-     * Empty for virtually every game state, so [crossZoneGrantedSubtypes] short-circuits to no-op.
+     * Empty for virtually every game state, so [withCrossZoneSubtypes] short-circuits to no-op.
      */
     val crossZoneSubtypeGrants: List<CrossZoneSubtypeGrant> = emptyList(),
     /**
@@ -230,8 +275,83 @@ class ProjectedState(
      * layer order; empty for virtually every game state. Read lazily per object, so
      * a spell mid-resolution (popped off the stack list, still a spell) is reached too.
      */
-    val offBattlefieldColorRules: List<OffBattlefieldColorRule> = emptyList()
+    val offBattlefieldColorRules: List<OffBattlefieldColorRule> = emptyList(),
+    /**
+     * Keywords granted to cards **off the battlefield** (Teferi, Mage of Zhalfir). Empty for
+     * virtually every game state. Read lazily per object, so a card judged as the face it is about
+     * to be cast as is matched by that face.
+     */
+    val offBattlefieldKeywordRules: List<OffBattlefieldKeywordRule> = emptyList(),
+    private val outsideStats: List<CrossZoneStatBonus> = emptyList(),
+    /** See [ProjectionReuse.readsOnlyPermanents]. */
+    internal val readsOnlyPermanents: Boolean = false,
+    private val outsideAmounts: DynamicAmountEvaluator? = null
 ) {
+    private val projectedValues: ProjectedValuesMap = ProjectedValuesMap.of(projectedValues)
+
+    /** Only a cast or activation with targets needs the battlefield's target requirements. */
+    internal val requiredTargetSubtypes by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        buildList<Pair<EntityId, String>> {
+            for (id in baseState.getBattlefield()) {
+                for (ability in getStaticAbilities(id)) {
+                    if (ability is com.wingedsheep.sdk.scripting.OpponentsMustTargetSubtype) {
+                        val controller = getController(id) ?: baseState.getEntity(id)?.get<ControllerComponent>()?.playerId ?: continue
+                        add(controller to ability.subtype)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Additional nonmana costs read at announcement (CR 601.2f, 602.2b). */
+    internal val symbolTaxes by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        buildList<com.wingedsheep.sdk.scripting.SacrificePerManaSymbol> {
+            for (id in baseState.getBattlefield()) {
+                for (ability in getStaticAbilities(id)) {
+                    if (ability is com.wingedsheep.sdk.scripting.SacrificePerManaSymbol) add(ability)
+                }
+            }
+        }
+    }
+
+    /** The board's `CantAttackUnlessPermanentCost` statics, gathered on first use by `AttackPermanentCosts`. */
+    internal var attackPermanentCosts:
+        List<com.wingedsheep.engine.mechanics.combat.CombatStaticScan.Entry<com.wingedsheep.sdk.scripting.CantAttackUnlessPermanentCost>>? = null
+
+    /** Combat tap costs are consulted for every candidate attacker and blocker. */
+    internal var combatTapCosts:
+        List<com.wingedsheep.engine.mechanics.combat.CombatStaticScan.Entry<com.wingedsheep.sdk.scripting.CantAttackOrBlockUnlessPay>>? = null
+
+    private var damageColorMask: Set<String>? = null
+
+    /** Only damage prevention, protection and damage replacement see this view of the colors.
+     * Triggers inspecting the source, targeting, etc. continue to use its actual colors. */
+    internal fun damageColors(colors: Set<String>): Set<String> {
+        if (colors.isEmpty()) return colors
+        val mask = damageColorMask ?: buildSet {
+            for (holder in baseState.getBattlefield()) {
+                for (ability in getStaticAbilities(holder)) {
+                    if (ability is com.wingedsheep.sdk.scripting.ColorlessDamageSources) {
+                        ability.colors.mapTo(this) { it.name }
+                    }
+                }
+            }
+        }.also { damageColorMask = it }
+        return if (mask.isNotEmpty() && colors.any { it in mask }) emptySet() else colors
+    }
+
+    /** This projection as that of [state], for which [ProjectionReuse] has found it still holds. */
+    internal fun carriedTo(state: GameState): ProjectedState =
+        ProjectedState(
+            state, projectedValues, outsideStats = outsideStats, readsOnlyPermanents = true,
+            outsideAmounts = outsideAmounts
+        ).also {
+            it.battlefieldByController = battlefieldByController
+            // The permanents' definitions, faces and granted statics are the same too.
+            it.knownStaticHolders = knownStaticHolders?.takeIf { known -> known.state === baseState }
+                ?.let { known -> StaticHolders(state, known.cardRegistry, known.holders) }
+        }
+
     /**
      * The colors of any object, in any zone: its projected colors on the battlefield, else the
      * colors an off-battlefield `SetColors` gives it, else its printed colors. The one read for
@@ -239,7 +359,7 @@ class ProjectedState(
      * reading `CardComponent.colors` directly misses Mycosynth Lattice.
      */
     fun colorsOf(entityId: EntityId): Set<String> {
-        projectedValues[entityId]?.let { return it.colors }
+        projectedValues.find(entityId)?.let { return it.colors }
         offBattlefieldColors(entityId)?.let { return it }
         return baseState.getEntity(entityId)
             ?.get<com.wingedsheep.engine.state.components.identity.CardComponent>()
@@ -302,62 +422,135 @@ class ProjectedState(
      */
     fun crossZoneGrantedCardTypes(entityId: EntityId): Set<String> = crossZoneCardTypes[entityId] ?: emptySet()
 
+    /**
+     * The keywords an off-battlefield `GrantKeyword` gives [entityId], a card in any zone but the
+     * battlefield or a spell that is a card (a copy of a spell isn't one). [state] is the state
+     * describing the object, which may carry the characteristics it is about to be cast with. A
+     * graveyard card under a newer "Cards in graveyards lose all abilities" has none.
+     */
+    fun offBattlefieldGrantedKeywords(state: GameState, entityId: EntityId): Set<String> {
+        if (offBattlefieldKeywordRules.isEmpty() || projectedValues.containsKey(entityId)) return emptySet()
+        val container = state.getEntity(entityId) ?: return emptySet()
+        val ownerId = container.get<CardComponent>()?.ownerId ?: return emptySet()
+        if (entityId in state.getBattlefield() || container.isCopyOfSpell()) return emptySet()
+        return offBattlefieldKeywordRules
+            .filter {
+                it.ownerId == ownerId && it.eligible(state, entityId) && !graveyardGrantFromLost(entityId, it.sourceId)
+            }
+            .mapTo(linkedSetOf()) { it.keyword }
+    }
+
     fun getBaseState(): GameState = baseState
 
     /**
-     * The chosen creature types granted to a **non-battlefield** object (a creature spell on the
-     * stack, or a creature card in hand/library/graveyard/exile/command) by cross-zone
-     * [CrossZoneSubtypeGrant]s. Battlefield permanents return empty here — they get the type via
-     * normal Layer 4 projection ([getSubtypes]). Returns empty (fast path) when no such grant is
-     * active, which is the common case.
+     * [subtypes] — the ones a **non-battlefield** object (a creature spell on the stack, or a creature
+     * card in hand/library/graveyard/exile/command) has of itself — after the cross-zone
+     * [CrossZoneSubtypeGrant]s that reach it, in the order Layer 4 applies them. Battlefield permanents
+     * come back unchanged: they get the type via normal Layer 4 projection ([getSubtypes]).
      *
      * Read by the subtype predicates in `PredicateEvaluator`
      * for objects with no projection entry, so a Leyline-granted type drives type-matters checks
      * (targeting "a Zombie spell" / "a Zombie card in your graveyard", search filters, …).
      */
-    fun crossZoneGrantedSubtypes(state: GameState, entityId: EntityId): Set<String> {
-        if (crossZoneSubtypeGrants.isEmpty()) return emptySet()
-        val container = state.getEntity(entityId) ?: return emptySet()
-        val card = container.get<CardComponent>() ?: return emptySet()
-        // Only creature spells / creature cards gain the type ("creature spells ... creature cards ...").
-        if (!card.typeLine.isCreature) return emptySet()
+    fun withCrossZoneSubtypes(state: GameState, entityId: EntityId, subtypes: Set<String>): Set<String> =
+        applySubtypeGrants(crossZoneGrantsOn(state, entityId), subtypes)
+
+    /**
+     * [subtypes] — the ones the face being cast has of itself — after the cross-zone grants over
+     * [casterId]'s creature spells. For what looks at a spell while it is being cast (cost modifiers,
+     * restricted mana), when the card may still sit in the zone it is cast from (CR 601.2a, 601.2f).
+     */
+    fun spellSubtypes(casterId: EntityId, isCreature: Boolean, subtypes: Set<String>): Set<String> =
+        if (crossZoneSubtypeGrants.isEmpty() || !isCreature) subtypes
+        else applySubtypeGrants(
+            crossZoneSubtypeGrants.filter { it.includeControlledSpells && it.controllerId == casterId }, subtypes
+        )
+
+    private fun applySubtypeGrants(grants: List<CrossZoneSubtypeGrant>, subtypes: Set<String>): Set<String> =
+        grants.fold(subtypes) { current, grant ->
+            (if (grant.replacesCreatureTypes) current - allCreatureTypes else current) + grant.subtypes
+        }
+
+    private fun crossZoneGrantsOn(state: GameState, entityId: EntityId): List<CrossZoneSubtypeGrant> {
+        if (crossZoneSubtypeGrants.isEmpty()) return emptyList()
+        val container = state.getEntity(entityId) ?: return emptyList()
+        val card = container.get<CardComponent>() ?: return emptyList()
 
         return if (state.isSpellOnStack(entityId)) {
             // A spell's controller is its ControllerComponent if present, else its caster.
             val controller = container.get<ControllerComponent>()?.playerId
                 ?: container.get<SpellOnStackComponent>()?.casterId
-                ?: return emptySet()
-            crossZoneSubtypeGrants
-                .filter { it.includeControlledSpells && it.controllerId == controller }
-                .flatMapTo(mutableSetOf()) { it.subtypes }
+                ?: return emptyList()
+            crossZoneSubtypeGrants.filter { it.includeControlledSpells && it.controllerId == controller && it.reaches(state, entityId, card) }
         } else {
             // Battlefield permanents are covered by Layer 4 projection, not this overlay.
-            if (entityId in state.getBattlefield()) return emptySet()
-            val owner = card.ownerId ?: return emptySet()
-            crossZoneSubtypeGrants
-                .filter { it.includeOwnedCardsOutsideBattlefield && it.controllerId == owner }
-                .flatMapTo(mutableSetOf()) { it.subtypes }
+            if (entityId in state.getBattlefield()) return emptyList()
+            val owner = card.ownerId ?: return emptyList()
+            crossZoneSubtypeGrants.filter { it.includeOwnedCardsOutsideBattlefield && it.controllerId == owner && it.reaches(state, entityId, card) }
         }
     }
 
-    fun getPower(entityId: EntityId): Int? = projectedValues[entityId]?.power
+    /** Layer 7c applies to spells by controller and to cards in other zones by owner. */
+    internal fun creatureStatBonus(entityId: EntityId, power: Boolean): Int {
+        if (outsideStats.isEmpty() || entityId in baseState.getBattlefield()) return 0
+        val container = baseState.getEntity(entityId) ?: return 0
+        val card = container.get<CardComponent>() ?: return 0
+        val caster = container.get<SpellOnStackComponent>()?.casterId
+        val player = caster ?: card.ownerId
+        return outsideStats.sumOf {
+            val reached = it.playerId == player &&
+                (if (caster != null) it.includeControlledSpells else it.includeOwnedCardsOutsideBattlefield) &&
+                it.eligible(baseState, entityId)
+            if (!reached) 0 else if (power) it.power else it.toughness
+        }
+    }
+
+    /**
+     * The part of the bonus [casterId]'s spells get, for what looks at the spell [spellId] is becoming
+     * while it may still sit in the zone it is cast from. The spell-side twin of [spellSubtypes].
+     */
+    internal fun spellStatBonus(casterId: EntityId, spellId: EntityId, power: Boolean): Int =
+        outsideStats.sumOf {
+            if (it.playerId != casterId || !it.includeControlledSpells || !it.eligible(baseState, spellId)) 0
+            else if (power) it.power else it.toughness
+        }
+
+    private fun creatureStatOutsideBattlefield(entityId: EntityId, power: Boolean): Int? {
+        if (creatureStatBonus(entityId, power) == 0) return null
+        // The same calculation as target predicates, including characteristic-defining abilities,
+        // ability loss in graveyards and counters carried into another zone.
+        return outsideAmounts?.offBattlefieldStat(baseState, entityId, power, this)
+    }
+
+    fun getPower(entityId: EntityId): Int? = projectedValues.find(entityId)?.power ?: creatureStatOutsideBattlefield(entityId, true)
 
     /** See [ProjectedValues.basePower]. */
-    fun getBasePower(entityId: EntityId): Int? = projectedValues[entityId]?.basePower
+    fun getBasePower(entityId: EntityId): Int? = projectedValues.find(entityId)?.basePower
 
     /** See [ProjectedValues.baseToughness]. */
-    fun getBaseToughness(entityId: EntityId): Int? = projectedValues[entityId]?.baseToughness
+    fun getBaseToughness(entityId: EntityId): Int? = projectedValues.find(entityId)?.baseToughness
 
-    fun getToughness(entityId: EntityId): Int? = projectedValues[entityId]?.toughness
+    fun getToughness(entityId: EntityId): Int? = projectedValues.find(entityId)?.toughness ?: creatureStatOutsideBattlefield(entityId, false)
 
     /**
      * The object's projected name, if a continuous effect has overwritten it (CR 612.8 —
      * Layer 3 text-changing, e.g. Witness Protection's [Modification.SetName]). Null when no
      * such effect is active; callers should fall back to [com.wingedsheep.engine.state.components.identity.CardComponent.name].
      */
-    fun getName(entityId: EntityId): String? = projectedValues[entityId]?.name
+    fun getName(entityId: EntityId): String? = projectedValues.find(entityId)?.name
 
-    fun getKeywords(entityId: EntityId): Set<String> = projectedValues[entityId]?.keywords ?: emptySet()
+    /** A printed saddle cost and a granted saddle cost are alternatives. */
+    fun saddleRequirement(entityId: EntityId, definition: com.wingedsheep.sdk.model.CardDefinition?): Int? {
+        val printed = if (hasLostAllAbilities(entityId)) null else definition?.keywordAbilities
+            ?.filterIsInstance<com.wingedsheep.sdk.scripting.KeywordAbility.Numeric>()
+            ?.filter { it.keyword == Keyword.SADDLE }?.minOfOrNull { it.n }
+        val granted = getKeywords(entityId).mapNotNull {
+            if (it.startsWith("SADDLE_")) it.substringAfter('_').toIntOrNull() else null
+        }.minOrNull()
+        return listOfNotNull(printed, granted).minOrNull()
+    }
+
+    fun getKeywords(entityId: EntityId): Set<String> = projectedValues.find(entityId)?.keywords ?: emptySet()
 
     /**
      * Every "bands with other [quality]" keyword (CR 702.22b) some permanent has. Empty in
@@ -388,7 +581,7 @@ class ProjectedState(
 
     /** Whether [entityId] "can't have or gain" [keyword] — see [ProjectedValues.prohibitedKeywords]. */
     fun cantGainKeyword(entityId: EntityId, keyword: String): Boolean =
-        projectedValues[entityId]?.prohibitedKeywords?.contains(keyword) == true
+        projectedValues.find(entityId)?.prohibitedKeywords?.contains(keyword) == true
 
     /**
      * Whether [entityId]'s protection keyword [keyword] would remove [attachmentId] from it under
@@ -403,12 +596,14 @@ class ProjectedState(
         attachmentIsAura: Boolean
     ): Boolean {
         if (!hasKeyword(entityId, keyword)) return false
-        val grants = projectedValues[entityId]?.protectionSpares?.get(keyword) ?: return true
+        val grants = projectedValues.find(entityId)?.protectionSpares?.get(keyword) ?: return true
         return grants.any { grant ->
             when (grant.spares) {
                 com.wingedsheep.sdk.scripting.ProtectionSpares.NONE -> true
                 com.wingedsheep.sdk.scripting.ProtectionSpares.SELF -> grant.sourceId != attachmentId
                 com.wingedsheep.sdk.scripting.ProtectionSpares.AURAS -> !attachmentIsAura
+                com.wingedsheep.sdk.scripting.ProtectionSpares.CONTROLLED_ATTACHMENTS ->
+                    getController(grant.sourceId) != getController(attachmentId)
             }
         }
     }
@@ -420,7 +615,7 @@ class ProjectedState(
      * other than a keyword grant) counts once.
      */
     fun grantedKeywordInstances(entityId: EntityId, keyword: String): Int {
-        val values = projectedValues[entityId] ?: return 0
+        val values = projectedValues.find(entityId) ?: return 0
         if (keyword !in values.keywords) return 0
         return maxOf(1, values.grantedKeywordInstances[keyword] ?: 0)
     }
@@ -431,7 +626,7 @@ class ProjectedState(
      * counter). For keywords whose instances also come from elsewhere, e.g. exalted and vanishing.
      */
     fun keywordGrantCount(entityId: EntityId, keyword: String): Int {
-        val values = projectedValues[entityId] ?: return 0
+        val values = projectedValues.find(entityId) ?: return 0
         if (keyword !in values.keywords) return 0
         return values.grantedKeywordInstances[keyword] ?: 0
     }
@@ -467,6 +662,11 @@ class ProjectedState(
             !hasKeyword(entityId, cantReceiveCountersKeyword(counterType)) &&
             !baseState.cantGetCounters(entityId, counterType)
 
+    /** A prohibited removal cannot pay for a move or consume the stun replacement. */
+    fun canRemoveCounters(entityId: EntityId, counterType: com.wingedsheep.sdk.core.CounterType): Boolean =
+        counterType != com.wingedsheep.sdk.core.CounterType.STUN ||
+            !hasKeyword(entityId, com.wingedsheep.sdk.core.AbilityFlag.CANT_REMOVE_STUN_COUNTERS)
+
     companion object {
         /** The projected keyword a kind-scoped `CantReceiveCounters` grants: `CANT_RECEIVE_COUNTERS_<KIND>`. */
         fun cantReceiveCountersKeyword(counterType: com.wingedsheep.sdk.core.CounterType): String =
@@ -486,12 +686,18 @@ class ProjectedState(
     fun canBecomeSuspected(entityId: EntityId): Boolean =
         !hasKeyword(entityId, com.wingedsheep.sdk.core.AbilityFlag.CANT_BECOME_SUSPECTED)
 
-    fun getColors(entityId: EntityId): Set<String> = projectedValues[entityId]?.colors ?: emptySet()
+    fun getColors(entityId: EntityId): Set<String> = projectedValues.find(entityId)?.colors ?: emptySet()
 
     fun hasColor(entityId: EntityId, color: Color): Boolean =
         getColors(entityId).contains(color.name)
 
-    fun getTypes(entityId: EntityId): Set<String> = projectedValues[entityId]?.types ?: emptySet()
+    /** Whether any permanent has the projected [type], found once per projection. */
+    fun anyHasType(type: String): Boolean = projectedValues.anyHasType(type)
+
+    /** Whether any permanent [hasKeyword], found once per projection. */
+    fun anyHasKeyword(keyword: Keyword): Boolean = projectedValues.anyHasKeyword(keyword)
+
+    fun getTypes(entityId: EntityId): Set<String> = projectedValues.find(entityId)?.types ?: emptySet()
 
     fun hasType(entityId: EntityId, type: String): Boolean =
         getTypes(entityId).contains(type)
@@ -517,24 +723,23 @@ class ProjectedState(
      * Use the caller’s [state] for other zones because it may model an alternate spell face.
      */
     fun subtypesOf(state: GameState, entityId: EntityId): Set<String> {
-        projectedValues[entityId]?.let { return it.subtypes }
+        projectedValues.find(entityId)?.let { return it.subtypes }
         val card = state.getEntity(entityId)?.get<CardComponent>() ?: return emptySet()
-        val grants = crossZoneGrantedSubtypes(state, entityId)
         val printed = card.typeLine.subtypes
         val changeling = Keyword.CHANGELING in card.baseKeywords
-        if (changeling && printed.all { it.value in allCreatureTypes } && grants.all { it in allCreatureTypes }) {
-            return allCreatureTypes
+        val own = when {
+            changeling && printed.all { it.value in allCreatureTypes } -> allCreatureTypes
+            !changeling && printed.isEmpty() -> emptySet()
+            !changeling && printed.size == 1 -> setOf(printed.first().value)
+            else -> buildSet {
+                printed.forEach { add(it.value) }
+                if (changeling) addAll(allCreatureTypes)
+            }
         }
-        if (!changeling && printed.isEmpty()) return grants
-        if (!changeling && grants.isEmpty() && printed.size == 1) return setOf(printed.first().value)
-        return buildSet {
-            printed.forEach { add(it.value) }
-            if (changeling) addAll(allCreatureTypes)
-            addAll(grants)
-        }
+        return withCrossZoneSubtypes(state, entityId, own)
     }
 
-    fun getSubtypes(entityId: EntityId): Set<String> = projectedValues[entityId]?.subtypes ?: emptySet()
+    fun getSubtypes(entityId: EntityId): Set<String> = projectedValues.find(entityId)?.subtypes ?: emptySet()
 
     /**
      * Supertypes projected onto this entity (e.g. LEGENDARY). Supertypes are stored in the same
@@ -546,17 +751,18 @@ class ProjectedState(
     fun hasSubtype(entityId: EntityId, subtype: String): Boolean =
         getSubtypes(entityId).any { it.equals(subtype, ignoreCase = true) }
 
-    fun isFaceDown(entityId: EntityId): Boolean = projectedValues[entityId]?.isFaceDown == true
+    fun isFaceDown(entityId: EntityId): Boolean = projectedValues.find(entityId)?.isFaceDown == true
 
-    fun isSuspected(entityId: EntityId): Boolean = projectedValues[entityId]?.isSuspected == true
+    fun isSuspected(entityId: EntityId): Boolean = projectedValues.find(entityId)?.isSuspected == true
 
-    fun canAttackAsThoughHasty(entityId: EntityId): Boolean = projectedValues[entityId]?.canAttackAsThoughHasty == true
+    fun canAttackAsThoughHasty(entityId: EntityId): Boolean = projectedValues.find(entityId)?.canAttackAsThoughHasty == true
+    fun hastyAttackDefenders(entityId: EntityId): Set<EntityId> = projectedValues.find(entityId)?.hastyAttackDefenders.orEmpty()
 
-    fun cantAttack(entityId: EntityId): Boolean = projectedValues[entityId]?.cantAttack == true
+    fun cantAttack(entityId: EntityId): Boolean = projectedValues.find(entityId)?.cantAttack == true
 
-    fun attacksWithoutTapping(entityId: EntityId): Boolean = projectedValues[entityId]?.attacksWithoutTapping == true
+    fun attacksWithoutTapping(entityId: EntityId): Boolean = projectedValues.find(entityId)?.attacksWithoutTapping == true
 
-    fun cantBlock(entityId: EntityId): Boolean = projectedValues[entityId]?.cantBlock == true
+    fun cantBlock(entityId: EntityId): Boolean = projectedValues.find(entityId)?.cantBlock == true
 
     /**
      * The total marked damage at which [entityId] has been dealt lethal damage (CR 120.6, 704.5g):
@@ -566,57 +772,64 @@ class ProjectedState(
      * destroys a creature that has damage marked on it.
      */
     fun lethalDamageThreshold(entityId: EntityId): Int {
-        val values = projectedValues[entityId] ?: return 0
+        val values = projectedValues.find(entityId) ?: return 0
         return if (values.lethalDamageByPower) maxOf(values.power ?: 0, 1) else values.toughness ?: 0
     }
 
     fun cantBeTurnedFaceUp(entityId: EntityId): Boolean =
-        projectedValues[entityId]?.cantBeTurnedFaceUp == true
+        projectedValues.find(entityId)?.cantBeTurnedFaceUp == true
 
-    fun mustAttack(entityId: EntityId): Boolean = projectedValues[entityId]?.mustAttack == true
+    fun mustAttack(entityId: EntityId): Boolean = projectedValues.find(entityId)?.mustAttack == true
 
-    fun mustAttackPlayer(entityId: EntityId): Boolean = projectedValues[entityId]?.mustAttackPlayer == true
+    fun mustAttackPlayer(entityId: EntityId): Boolean = projectedValues.find(entityId)?.mustAttackPlayer == true
 
     fun mustAttackOtherThan(entityId: EntityId): List<EntityId> =
-        projectedValues[entityId]?.mustAttackOtherThan.orEmpty()
+        projectedValues.find(entityId)?.mustAttackOtherThan.orEmpty()
 
     fun mustAttackDefenders(entityId: EntityId): List<com.wingedsheep.engine.state.ObjectRef> =
-        projectedValues[entityId]?.mustAttackDefenders.orEmpty()
+        projectedValues.find(entityId)?.mustAttackDefenders.orEmpty()
 
-    fun mustBlock(entityId: EntityId): Boolean = projectedValues[entityId]?.mustBlock == true
+    fun mustBlock(entityId: EntityId): Boolean = projectedValues.find(entityId)?.mustBlock == true
 
     fun getCantBeBlockedExceptByFilters(entityId: EntityId): List<com.wingedsheep.sdk.scripting.GameObjectFilter> =
-        projectedValues[entityId]?.cantBeBlockedExceptByFilters ?: emptyList()
+        projectedValues.find(entityId)?.cantBeBlockedExceptByFilters ?: emptyList()
 
     fun getCanOnlyBlockCreaturesWithFilters(entityId: EntityId): List<com.wingedsheep.sdk.scripting.GameObjectFilter> =
-        projectedValues[entityId]?.canOnlyBlockCreaturesWithFilters ?: emptyList()
+        projectedValues.find(entityId)?.canOnlyBlockCreaturesWithFilters ?: emptyList()
 
     fun getAdditionalBlockCount(entityId: EntityId): Int =
-        projectedValues[entityId]?.additionalBlockCount ?: 0
+        projectedValues.find(entityId)?.additionalBlockCount ?: 0
 
     /**
      * The additional life each mana ability of [entityId] costs to activate — Thran Portal's
      * [com.wingedsheep.sdk.scripting.ManaAbilitiesCostAdditionalLife]. 0 for nearly everything.
      */
     fun getManaAbilityLifeTax(entityId: EntityId): Int =
-        projectedValues[entityId]?.manaAbilityLifeTax ?: 0
+        projectedValues.find(entityId)?.manaAbilityLifeTax ?: 0
 
     fun getStaticAbilities(entityId: EntityId): List<com.wingedsheep.sdk.scripting.StaticAbility> =
-        projectedValues[entityId]?.staticAbilities ?: emptyList()
+        projectedValues.find(entityId)?.staticAbilities ?: emptyList()
 
     /** See [ProjectedValues.replacementEffects]. */
     fun getGrantedReplacementEffects(entityId: EntityId): List<com.wingedsheep.sdk.scripting.ReplacementEffect> =
-        projectedValues[entityId]?.replacementEffects ?: emptyList()
+        projectedValues.find(entityId)?.replacementEffects ?: emptyList()
 
     /**
      * The ids of the effect sources behind [getStaticAbilities], index for index — see
      * [ProjectedValues.staticAbilitySourceIds].
      */
     fun getStaticAbilitySourceIds(entityId: EntityId): List<EntityId> =
-        projectedValues[entityId]?.staticAbilitySourceIds ?: emptyList()
+        projectedValues.find(entityId)?.staticAbilitySourceIds ?: emptyList()
 
     fun hasLostAllAbilities(entityId: EntityId): Boolean =
-        projectedValues[entityId]?.lostAllAbilities == true
+        projectedValues.find(entityId)?.lostAllAbilities == true
+
+    /**
+     * Whether the abilities printed on this permanent's card are gone: it lost all abilities, or it is
+     * face down (CR 708.2). Every reader of what a permanent's card says it does asks this.
+     */
+    fun hasNoPrintedAbilities(entityId: EntityId): Boolean =
+        projectedValues.find(entityId)?.let { it.lostAllAbilities || it.isFaceDown } == true
 
     /**
      * Whether this object's own mana abilities (CR 605.1a) are gone: it lost all abilities and no
@@ -627,7 +840,7 @@ class ProjectedState(
      * a face-down Zoetic Cavern or Rattleclaw Mystic is not a mana source. Granted ones are kept.
      */
     fun hasLostManaAbilities(entityId: EntityId): Boolean =
-        projectedValues[entityId]?.let { it.isFaceDown || (it.lostAllAbilities && !it.keepsManaAbilities) } == true
+        projectedValues.find(entityId)?.let { it.isFaceDown || (it.lostAllAbilities && !it.keepsManaAbilities) } == true
 
     /**
      * Whether an ability the permanent [entityId] was granted at [grantTimestamp] is gone: a "loses
@@ -638,9 +851,9 @@ class ProjectedState(
      * [GrantDurationGate] check built on it.
      */
     fun abilityGrantLost(entityId: EntityId, grantTimestamp: Long?, isManaAbility: Boolean = false): Boolean {
-        if (grantTimestamp == null && projectedValues[entityId]?.isFaceDown == true) return true
+        if (grantTimestamp == null && projectedValues.find(entityId)?.isFaceDown == true) return true
         val lostAt =
-            if (isManaAbility) projectedValues[entityId]?.lostManaAbilitiesTimestamp else abilitiesStrippedAt(entityId)
+            if (isManaAbility) projectedValues.find(entityId)?.lostManaAbilitiesTimestamp else abilitiesStrippedAt(entityId)
         return !GrantDurationGate.survivesAbilityLoss(grantTimestamp, lostAt)
     }
 
@@ -651,17 +864,40 @@ class ProjectedState(
      * graveyards lose all abilities" takes a graveyard card's; a record mirroring a token's own
      * static goes with any removal and while the token is face down. What an effect only states about
      * the object ("can't be blocked this turn") is no ability of it (CR 113.12) and stays, and so
-     * does a rule a player holds. Every point-of-use reader of granted statics asks this, never the
-     * raw store.
+     * does a rule a player holds. A token's own static reads as its text now does (CR 612.4), any other
+     * as it was given (CR 612.3), so a reader changes no word. Every point-of-use reader of granted
+     * statics asks this, never the raw store.
      */
     val liveStaticGrants: List<GrantedStaticAbility> by lazy(LazyThreadSafetyMode.NONE) {
         val grants = baseState.grantedStaticAbilities
         if (grants.isEmpty()) grants else grants.filter { grant ->
+            if (grant.startsAfterTurn != null &&
+                (baseState.turnNumber <= grant.startsAfterTurn || !baseState.isActiveTurnFor(grant.entityId))
+            ) return@filter false
             GrantDurationGate.holds(baseState, grant.entityId, grant.sourceId, grant.duration) &&
                 (!grant.isAbility || !abilityGrantLost(grant.entityId, grant.layerTimestamp) &&
                     !graveyardGrantLost(grant.entityId, grant.layerTimestamp))
+        }.map { it.asItReads(baseState) }
+    }
+
+    /** A production replacement follows the ability's controller, even when it adds mana to
+     * someone else's pool. Only mana-producing effects and the payment planner need this view. */
+    private val coloredManaReplacements by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        buildMap<EntityId, Color> {
+            for (id in baseState.getBattlefield()) {
+                for (ability in getStaticAbilities(id)) {
+                    if (ability is ReplaceColoredMana) put(getController(id) ?: continue, ability.color)
+                }
+            }
+            for (grant in liveStaticGrants) {
+                val rule = grant.ability as? ReplaceColoredMana ?: continue
+                val holder = grant.entityId
+                if (holder in baseState.turnOrder) put(holder, rule.color)
+            }
         }
     }
+
+    internal fun coloredManaReplacement(controller: EntityId): Color? = coloredManaReplacements[controller]
 
     /** The [liveStaticGrants] held by [entityId]. */
     fun liveStaticGrantsOn(entityId: EntityId): List<StaticAbility> =
@@ -695,7 +931,7 @@ class ProjectedState(
     }
 
     /** [graveyardAbilitiesLostAt] for the one battlefield permanent [entityId], or null if it removes nothing. */
-    fun removesGraveyardAbilitiesAt(entityId: EntityId): Long? = projectedValues[entityId]?.removesGraveyardAbilitiesAt
+    fun removesGraveyardAbilitiesAt(entityId: EntityId): Long? = projectedValues.find(entityId)?.removesGraveyardAbilitiesAt
 
     /**
      * Whether [entityId] is a card in a graveyard that has lost the abilities printed on it.
@@ -735,84 +971,128 @@ class ProjectedState(
      * its abilities. See [ProjectedValues.lostAllAbilitiesTimestamp].
      */
     fun abilitiesStrippedAt(entityId: EntityId): Long? =
-        projectedValues[entityId]?.takeIf { it.lostAllAbilities }?.let { it.lostAllAbilitiesTimestamp ?: Long.MAX_VALUE }
+        projectedValues.find(entityId)?.takeIf { it.lostAllAbilities }?.let { it.lostAllAbilitiesTimestamp ?: Long.MAX_VALUE }
 
     /** See [Modification.GrantExileOnDeathAbility]. */
     fun hasExileOnDeathAbility(entityId: EntityId): Boolean =
-        projectedValues[entityId]?.hasExileOnDeathAbility == true
+        projectedValues.find(entityId)?.hasExileOnDeathAbility == true
 
     /** See [ProjectedValues.basicLandTypesSetByEffect]. */
     fun hasBasicLandTypesSetByEffect(entityId: EntityId): Boolean =
-        projectedValues[entityId]?.basicLandTypesSetByEffect == true
+        projectedValues.find(entityId)?.basicLandTypesSetByEffect == true
 
-    fun getController(entityId: EntityId): EntityId? = projectedValues[entityId]?.controllerId
+    fun getController(entityId: EntityId): EntityId? = projectedValues.find(entityId)?.controllerId
 
-    fun getProjectedValues(entityId: EntityId): ProjectedValues? = projectedValues[entityId]
+    fun getProjectedValues(entityId: EntityId): ProjectedValues? = projectedValues.find(entityId)
 
     fun getAllProjectedValues(): Map<EntityId, ProjectedValues> = projectedValues
 
-    fun getBattlefieldControlledBy(playerId: EntityId): List<EntityId> {
-        return baseState.getBattlefield().filter { entityId ->
-            getController(entityId) == playerId
+    fun getBattlefieldControlledBy(playerId: EntityId): List<EntityId> =
+        (battlefieldByController ?: baseState.getBattlefield().groupBy(::getController).also { battlefieldByController = it })[playerId]
+            .orEmpty()
+
+    @Volatile
+    private var battlefieldByController: Map<EntityId?, List<EntityId>>? = null
+
+    /**
+     * The face-up permanents whose card has any static ability in [cardRegistry], at whatever Class
+     * level or behind whatever door, or that hold one a continuous effect gave them, in battlefield
+     * order. Permission and grant scans ask about every candidate source in turn; walking only these
+     * keeps that from being quadratic in the size of the board. A superset: whether each static is
+     * live is the caller's question.
+     */
+    internal fun staticAbilityHolders(state: GameState, cardRegistry: com.wingedsheep.engine.registry.CardRegistry): List<EntityId> {
+        knownStaticHolders?.let { if (it.state === state && it.cardRegistry === cardRegistry) return it.holders }
+        val holders = state.getBattlefield().filter { id ->
+            val definition = state.faceUpCardDefinition(id, cardRegistry) ?: return@filter false
+            definition.script.mayHaveStatics() || definition.cardFaces.any { it.script.mayHaveStatics() } ||
+                getStaticAbilities(id).isNotEmpty() ||
+                state.getEntity(id)?.get<CardComponent>()?.copyStaticAbilities?.isNotEmpty() == true
         }
+        knownStaticHolders = StaticHolders(state, cardRegistry, holders)
+        return holders
     }
+
+    private fun com.wingedsheep.sdk.model.CardScript.mayHaveStatics(): Boolean =
+        staticAbilities.isNotEmpty() || classLevels.any { it.staticAbilities.isNotEmpty() }
+
+    private class StaticHolders(
+        val state: GameState,
+        val cardRegistry: com.wingedsheep.engine.registry.CardRegistry,
+        val holders: List<EntityId>,
+    )
+
+    @Volatile
+    private var knownStaticHolders: StaticHolders? = null
 }
 
 /**
- * Build an intermediate ProjectedState from in-progress mutable projected values.
- * Used during CDA resolution and dynamic P/T evaluation so that counting
- * uses updated types/subtypes from layers 1-6.
+ * The projection as it stands partway through the layers, for judging a condition, filter or dynamic
+ * amount against updated types, controllers and so on.
+ *
+ * Each permanent is copied when it is first read, since most questions concern one or two of them.
+ * So ask everything before changing [projectedValues] again: a permanent first read after a change
+ * shows the change.
  */
 internal fun buildIntermediateProjectedState(
     state: GameState,
     projectedValues: Map<EntityId, MutableProjectedValues>
-): ProjectedState {
-    val frozen = projectedValues.mapValues { (_, v) ->
-        ProjectedValues(
-            power = v.power,
-            toughness = v.toughness,
-            basePower = v.basePower,
-            baseToughness = v.baseToughness,
-            keywords = v.keywords.toSet(),
-            grantedKeywordInstances = v.grantedKeywordInstances.toMap(),
-            staticAbilities = v.staticAbilities.toList(),
-            staticAbilitySourceIds = v.staticAbilitySourceIds.toList(),
-            replacementEffects = if (v.replacementEffects.isEmpty()) emptyList() else v.replacementEffects.toList(),
-            enchantmentRestrictions = v.enchantmentRestrictions.toList(),
-            protectionSpares = if (v.protectionSpares.isEmpty()) emptyMap() else v.protectionSpares.mapValues { it.value.toList() },
-            prohibitedKeywords = v.prohibitedKeywords.toSet(),
-            colors = v.colors.toSet(),
-            types = v.types.toSet(),
-            subtypes = v.subtypes.toSet(),
-            controllerId = v.controllerId,
-            isFaceDown = v.isFaceDown,
-            isSuspected = v.isSuspected,
-            cantAttack = v.cantAttack,
-            attacksWithoutTapping = v.attacksWithoutTapping,
-            lethalDamageByPower = v.lethalDamageByPower,
-            canAttackAsThoughHasty = v.canAttackAsThoughHasty,
-            cantBlock = v.cantBlock,
-            cantBeTurnedFaceUp = v.cantBeTurnedFaceUp,
-            mustAttack = v.mustAttack,
-            mustAttackPlayer = v.mustAttackPlayer,
-            mustAttackOtherThan = v.mustAttackOtherThan.toList(),
-            mustAttackDefenders = v.mustAttackDefenders.toList(),
-            mustBlock = v.mustBlock,
-            cantBeBlockedExceptByFilters = v.cantBeBlockedExceptByFilters.toList(),
-            canOnlyBlockCreaturesWithFilters = v.canOnlyBlockCreaturesWithFilters.toList(),
-            additionalBlockCount = v.additionalBlockCount,
-            manaAbilityLifeTax = v.manaAbilityLifeTax,
-            lostAllAbilities = v.lostAllAbilities,
-            lostAllAbilitiesTimestamp = v.lostAllAbilitiesTimestamp,
-            lostManaAbilitiesTimestamp = v.lostManaAbilitiesTimestamp,
-            removesGraveyardAbilitiesAt = v.removesGraveyardAbilitiesAt,
-            keepsManaAbilities = v.keepsManaAbilities,
-            hasExileOnDeathAbility = v.hasExileOnDeathAbility,
-            hasUnprojectedAbility = v.hasUnprojectedAbility,
-            name = v.name
-        )
+): ProjectedState = ProjectedState(state, SnapshotOnRead(projectedValues))
+
+/** Every projected permanent's values. A type of its own so the many reads of it don't box the id as [Map.get] does. */
+private sealed class ProjectedValuesMap : AbstractMap<EntityId, ProjectedValues>() {
+    abstract fun find(id: EntityId): ProjectedValues?
+    open fun anyHasType(type: String): Boolean = values.any { type in it.types }
+    open fun anyHasKeyword(keyword: Keyword): Boolean = values.any { it.keywords.containsKeyword(keyword) }
+    override fun get(key: EntityId): ProjectedValues? = find(key)
+
+    companion object {
+        fun of(map: Map<EntityId, ProjectedValues>): ProjectedValuesMap =
+            map as? ProjectedValuesMap ?: FinishedValues(map)
     }
-    return ProjectedState(state, frozen)
+}
+
+/** The outcome of a whole projection, in the order of [source]. */
+private class FinishedValues(source: Map<EntityId, ProjectedValues>) : ProjectedValuesMap() {
+    private val ids: Array<EntityId?> = source.keys.toTypedArray()
+    private val found: Array<ProjectedValues> = source.values.toTypedArray()
+    private val index: IntArray = EntityMap.indexOf(ids)
+
+    override val size: Int get() = ids.size
+    override fun containsKey(key: EntityId): Boolean = EntityMap.positionOf(key, ids, index) >= 0
+    override fun find(id: EntityId): ProjectedValues? {
+        val at = EntityMap.positionOf(id, ids, index)
+        return if (at < 0) null else found[at]
+    }
+
+    @Volatile
+    private var typesInPlay: Set<String>? = null
+
+    @Volatile
+    private var keywordsInPlay: Set<String>? = null
+
+    override fun anyHasType(type: String): Boolean =
+        type in (typesInPlay ?: found.flatMapTo(HashSet()) { it.types }.also { typesInPlay = it })
+
+    override fun anyHasKeyword(keyword: Keyword): Boolean =
+        (keywordsInPlay ?: found.flatMapTo(HashSet()) { it.keywords }.also { keywordsInPlay = it }).containsKeyword(keyword)
+
+    override val values: Collection<ProjectedValues> get() = found.asList()
+    override val entries: Set<Map.Entry<EntityId, ProjectedValues>>
+        get() = ids.indices.associate { ids[it]!! to found[it] }.entries
+}
+
+/** [source] with each entry copied on first read, in the same order. */
+private class SnapshotOnRead(private val source: Map<EntityId, MutableProjectedValues>) : ProjectedValuesMap() {
+    private val taken = HashMap<EntityId, ProjectedValues>()
+
+    override val size: Int get() = source.size
+    override fun containsKey(key: EntityId): Boolean = source.containsKey(key)
+    override fun find(id: EntityId): ProjectedValues? =
+        taken[id] ?: source[id]?.snapshot()?.also { taken[id] = it }
+
+    override val entries: Set<Map.Entry<EntityId, ProjectedValues>>
+        get() = source.keys.associateWith { getValue(it) }.entries
 }
 
 /**
@@ -826,6 +1106,24 @@ fun Set<String>.containsKeyword(keyword: Keyword): Boolean {
     val name = keyword.name
     if (name in this) return true
     if (isEmpty()) return false
-    val prefix = "${name}_"
-    return any { it.length > prefix.length && it.startsWith(prefix) && it.substring(prefix.length).all(Char::isDigit) }
+    return any { it.isNumericInstanceOf(name) }
+}
+
+/**
+ * A filter such as "a creature with hexproof" includes every variant of the keyword (CR 702.11).
+ * Targeting checks [containsKeyword] for unconditional hexproof and tests each quality against
+ * the source separately. Protection variants likewise count once for a filter such as Akroma's.
+ */
+internal fun Set<String>.matchesKeywordPredicate(keyword: Keyword): Boolean = when (keyword) {
+    Keyword.HEXPROOF -> keyword.name in this || any { it.startsWith("HEXPROOF_FROM_") }
+    Keyword.PROTECTION -> keyword.name in this || any { it.startsWith("PROTECTION_FROM_") }
+    else -> containsKeyword(keyword)
+}
+
+/** Whether this projected keyword string is [keywordName]'s numeric `<KEYWORD>_<n>` form. */
+private fun String.isNumericInstanceOf(keywordName: String): Boolean {
+    val digits = keywordName.length + 1
+    if (length <= digits || this[digits - 1] != '_' || !startsWith(keywordName)) return false
+    for (i in digits until length) if (!this[i].isDigit()) return false
+    return true
 }

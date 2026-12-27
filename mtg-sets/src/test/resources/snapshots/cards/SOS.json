@@ -473,7 +473,7 @@
                             "imageUri": "https://cards.scryfall.io/normal/front/d/e/de564776-9d88-4533-8717-842eecdd0594.jpg?1775828279"
                         },
                         {
-                            "type": "MoveAllLastKnownCounters",
+                            "type": "PutSameCounters",
                             "target": {
                                 "type": "PipelineTarget",
                                 "collectionName": "createdTokens"
@@ -989,7 +989,15 @@
                         "space": {
                             "type": "IterationSpace.Group",
                             "filter": {
-                                "baseFilter": "creature ctrl:opponent"
+                                "baseFilter": {
+                                    "cardPredicates": [
+                                        "IsCreature"
+                                    ],
+                                    "controllerPredicate": {
+                                        "type": "ControllerNot",
+                                        "predicate": "ControlledByYou"
+                                    }
+                                }
                             }
                         },
                         "body": {
@@ -8219,9 +8227,13 @@
                 "interveningIf": {
                     "type": "Compare",
                     "left": {
-                        "type": "AggregateZone",
-                        "player": "EachOpponent",
-                        "zone": "Hand"
+                        "type": "GreatestAmongPlayers",
+                        "players": "EachOpponent",
+                        "inner": {
+                            "type": "AggregateZone",
+                            "player": "You",
+                            "zone": "Hand"
+                        }
                     },
                     "operator": "GT",
                     "right": {
@@ -14079,7 +14091,7 @@
                     "to": "Graveyard"
                 },
                 "effect": {
-                    "type": "MoveAllLastKnownCounters",
+                    "type": "PutSameCounters",
                     "target": {
                         "type": "BoundVariable",
                         "name": "t0"

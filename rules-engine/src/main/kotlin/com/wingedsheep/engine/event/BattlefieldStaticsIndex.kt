@@ -12,10 +12,14 @@ import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.ControllerComponent
 import com.wingedsheep.engine.state.components.identity.EmblemStaticAbilityComponent
 import com.wingedsheep.engine.state.components.identity.FaceDownComponent
+import com.wingedsheep.engine.state.components.identity.TextChanges
+import com.wingedsheep.engine.state.components.identity.withTextChangesOf
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.ConditionalStaticAbility
 import com.wingedsheep.sdk.scripting.GrantTriggeredAbility
 import com.wingedsheep.sdk.scripting.GrantWard
+import com.wingedsheep.sdk.scripting.StaticAbility
+import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.filters.unified.Scope
 
 /**
@@ -71,12 +75,21 @@ class BattlefieldStaticsIndex private constructor(
 
     data class WardSuppressor(
         val sourceId: EntityId,
-        val component: SuppressesWardForGroupComponent,
+        val filters: List<GroupFilter>,
         val sourceControllerId: EntityId,
     )
 
     fun attachmentsOn(entityId: EntityId): List<EntityId> =
         attachmentsByTarget[entityId] ?: emptyList()
+
+    /**
+     * This index with [extra] trigger grants beside the battlefield's own — those of granters that
+     * have since left but were on the battlefield when the event being checked happened (CR 603.10,
+     * or 603.10a for a departure alongside them; see `TriggerDetector.detectTriggers`).
+     */
+    fun withTriggerGrantProviders(extra: List<TriggerIndex.GrantProviderEntry>): BattlefieldStaticsIndex =
+        if (extra.isEmpty()) this
+        else BattlefieldStaticsIndex(triggerGrantProviders + extra, wardGrantProviders, wardSuppressors, attachmentsByTarget)
 
     companion object {
         val EMPTY = BattlefieldStaticsIndex(emptyList(), emptyList(), emptyList(), emptyMap())
@@ -91,7 +104,9 @@ class BattlefieldStaticsIndex private constructor(
 
             val projected = state.projectedState
 
-            for (permanentId in state.getBattlefield()) {
+            val attachmentsOrSuppressors = state.anyEntityHas<AttachedToComponent>() ||
+                state.anyEntityHas<SuppressesWardForGroupComponent>()
+            if (attachmentsOrSuppressors) for (permanentId in state.getBattlefield()) {
                 val container = state.getEntity(permanentId) ?: continue
 
                 val attachedTo = container.get<AttachedToComponent>()?.targetId
@@ -102,32 +117,17 @@ class BattlefieldStaticsIndex private constructor(
                 }
 
                 val suppressComponent = container.get<SuppressesWardForGroupComponent>()
-                if (suppressComponent != null) {
+                if (suppressComponent != null && !projected.hasNoPrintedAbilities(permanentId)) {
                     val controller = projected.getController(permanentId)
                     if (controller != null) {
                         (suppressors ?: mutableListOf<WardSuppressor>().also { suppressors = it })
-                            .add(WardSuppressor(permanentId, suppressComponent, controller))
+                            .add(WardSuppressor(permanentId, suppressComponent.filters.withTextChangesOf(state, permanentId), controller))
                     }
                 }
+            }
 
-                // Face-down permanents have no abilities (CR 708.2).
-                if (container.has<FaceDownComponent>() || projected.hasLostAllAbilities(permanentId)) continue
-                val card = container.get<CardComponent>() ?: continue
-                val sourceControllerId = projected.getController(permanentId) ?: continue
-                val cardDef = cardRegistry.getCard(card.cardDefinitionId) ?: continue
-                val classLevel = container.get<ClassLevelComponent>()?.currentLevel
-                for (printed in cardDef.script.effectiveStaticAbilities(classLevel)) {
-                    val grant = if (printed is ConditionalStaticAbility) printed.ability else printed
-                    // Self and attachment grants have dedicated readers in TriggerAbilityResolver.
-                    val scope = when (grant) {
-                        is GrantTriggeredAbility -> grant.filter.scope
-                        is GrantWard -> grant.filter.scope
-                        else -> continue
-                    }
-                    if (!scope.usesProviderIndex()) continue
-                    if (printed is ConditionalStaticAbility && !conditionEvaluator.evaluate(
-                            state, printed.condition, EffectContext(sourceId = permanentId, controllerId = sourceControllerId)
-                        )) continue
+            for (permanentId in projected.staticAbilityHolders(state, cardRegistry)) {
+                forEachActiveGroupGrant(state, permanentId, cardRegistry, conditionEvaluator) { grant, sourceControllerId ->
                     when (grant) {
                         is GrantTriggeredAbility ->
                             (triggerGrants ?: mutableListOf<TriggerIndex.GrantProviderEntry>().also { triggerGrants = it })
@@ -143,7 +143,8 @@ class BattlefieldStaticsIndex private constructor(
             // "Knights you control have ward {1}" on an emblem (Teferi Akosa of Zhalfir). The
             // emblem entity lives in no zone, so the battlefield walk above never reaches it; its
             // grant reads exactly like one printed on a permanent its controller controls.
-            for ((emblemId, container) in state.entities) {
+            for (emblemId in state.emblems) {
+                val container = state.getEntity(emblemId) ?: continue
                 val statics = container.get<EmblemStaticAbilityComponent>() ?: continue
                 val emblemControllerId = container.get<ControllerComponent>()?.playerId ?: continue
                 for (ability in statics.abilities) {
@@ -177,6 +178,64 @@ class BattlefieldStaticsIndex private constructor(
                 wardSuppressors = suppressors ?: emptyList(),
                 attachmentsByTarget = attachments ?: emptyMap(),
             )
+        }
+
+        /**
+         * The battlefield-scope [GrantTriggeredAbility] statics [permanentId] itself provides right
+         * now ("All Slivers have '…'") — what it stops granting as it leaves. Frozen onto its exit
+         * snapshot ([LookBackGrants.providedTriggerGrants]) so a trigger checked for an event before
+         * it left (CR 603.10), or one that looks back to a departure alongside it (CR 603.10a), still
+         * sees the grant.
+         */
+        fun providedTriggerGrants(
+            state: GameState,
+            permanentId: EntityId,
+            cardRegistry: CardRegistry,
+            conditionEvaluator: ConditionEvaluator,
+        ): List<GrantTriggeredAbility> {
+            var result: MutableList<GrantTriggeredAbility>? = null
+            forEachActiveGroupGrant(state, permanentId, cardRegistry, conditionEvaluator) { grant, _ ->
+                if (grant is GrantTriggeredAbility) {
+                    (result ?: mutableListOf<GrantTriggeredAbility>().also { result = it }).add(grant)
+                }
+            }
+            return result ?: emptyList()
+        }
+
+        /**
+         * Each battlefield-scope [GrantTriggeredAbility] / [GrantWard] static [permanentId] has in
+         * effect — not face down (CR 708.2), not stripped of its abilities, its condition holding —
+         * with its projected controller, and reading as the permanent's text now does. Self and attachment grants have dedicated readers in
+         * [TriggerAbilityResolver].
+         */
+        private inline fun forEachActiveGroupGrant(
+            state: GameState,
+            permanentId: EntityId,
+            cardRegistry: CardRegistry,
+            conditionEvaluator: ConditionEvaluator,
+            action: (grant: StaticAbility, sourceControllerId: EntityId) -> Unit,
+        ) {
+            val container = state.getEntity(permanentId) ?: return
+            val projected = state.projectedState
+            if (container.has<FaceDownComponent>() || projected.hasLostAllAbilities(permanentId)) return
+            val card = container.get<CardComponent>() ?: return
+            val sourceControllerId = projected.getController(permanentId) ?: return
+            val cardDef = cardRegistry.getCard(card.cardDefinitionId) ?: return
+            val classLevel = container.get<ClassLevelComponent>()?.currentLevel
+            for (printed in cardDef.script.effectiveStaticAbilities(classLevel)) {
+                val scope = when (val grant = if (printed is ConditionalStaticAbility) printed.ability else printed) {
+                    is GrantTriggeredAbility -> grant.filter.scope
+                    is GrantWard -> grant.filter.scope
+                    else -> continue
+                }
+                if (!scope.usesProviderIndex()) continue
+                val static = TextChanges.of(state, permanentId)?.let(printed::applyTextReplacement) ?: printed
+                val grant = if (static is ConditionalStaticAbility) static.ability else static
+                if (static is ConditionalStaticAbility && !conditionEvaluator.evaluate(
+                        state, static.condition, EffectContext(sourceId = permanentId, controllerId = sourceControllerId)
+                    )) continue
+                action(grant, sourceControllerId)
+            }
         }
     }
 }

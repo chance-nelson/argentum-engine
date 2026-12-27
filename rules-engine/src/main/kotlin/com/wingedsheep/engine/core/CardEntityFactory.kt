@@ -84,6 +84,7 @@ object CardEntityFactory {
                 hasActivatedAbility = cardDef.hasActivatedAbility,
                 hasCycling = cardDef.hasCycling,
                 hasKicker = cardDef.hasKicker,
+                hasDoctorsCompanion = KeywordAbility.doctorsCompanion() in cardDef.keywordAbilities,
                 // Original-printing set (canonical, not the pinned printing) — "originally printed in X".
                 originalSetCode = cardDef.setCode,
                 hasAdventure = cardDef.isAdventure,
@@ -133,6 +134,15 @@ object CardEntityFactory {
             }
         }
 
+        cardDef.creatureOutsideBattlefield?.let { extra ->
+            val card = result.get<CardComponent>()!!
+            result = result.with(card.copy(
+                creatureOutsideBattlefield = extra,
+                typeLine = cardDef.characteristicTypeLine,
+                baseStats = extra.stats,
+            ))
+        }
+
         if (cardDef.script.cantBeCountered) {
             result = result.with(CantBeCounteredComponent)
         }
@@ -158,7 +168,7 @@ object CardEntityFactory {
         // so the cost has to ride the card entity in every zone rather than be looked up from the
         // battlefield — see [MadnessComponent].
         (cardDef.keywordAbilities.firstOrNull { it is KeywordAbility.Madness } as? KeywordAbility.Madness)
-            ?.let { result = result.with(MadnessComponent(it.cost)) }
+            ?.let { result = result.with(MadnessComponent(it.cost, it.payLife)) }
 
         // Statics that function from outside the battlefield (CR 113.6b — Anger's "as long as this
         // is in your graveyard", eminence's "as long as this is in the command zone"). Lowered once
@@ -188,8 +198,7 @@ object CardEntityFactory {
         // mono-/multicolored (`HEXPROOF_FROM_MONOCOLORED` / `_MULTICOLORED`), card types
         // (`HEXPROOF_FROM_CARDTYPE_<TYPE>`) and source kinds (`HEXPROOF_FROM_SOURCEKIND_<KIND>`, see
         // [SourceKindProtection]).
-        // Other [ProtectionScope]s format oracle text but have no targeting wiring yet, so they are
-        // dropped rather than projected as a keyword nothing consults.
+        // The keyword rejects every other [ProtectionScope] at construction.
         val hexproofScopes = cardDef.keywordAbilities
             .filterIsInstance<KeywordAbility.Hexproof>()
             .map { it.scope }
@@ -251,11 +260,14 @@ object CardEntityFactory {
         // Every other numeric keyword's printed N (bushido N), summed per keyword the same way,
         // for EntityNumericProperty.KeywordValue — see [NumericKeywordValuesComponent].
         val numericValues = numericKeywords
-            .filter { it.keyword != Keyword.TOXIC }
+            .filter { it.keyword != Keyword.TOXIC && it.amount == null }
             .groupBy({ it.keyword }, { it.n })
             .mapValues { (_, ns) -> ns.sum() }
-        if (numericValues.isNotEmpty()) {
-            result = result.with(NumericKeywordValuesComponent(numericValues))
+        val dynamicValues = numericKeywords
+            .mapNotNull { numeric -> numeric.amount?.let { numeric.keyword to it } }
+            .groupBy({ it.first }, { it.second })
+        if (numericValues.isNotEmpty() || dynamicValues.isNotEmpty()) {
+            result = result.with(NumericKeywordValuesComponent(numericValues, dynamicValues))
         }
 
         return result
@@ -293,16 +305,18 @@ object CardEntityFactory {
         // "Protection from spells and from permanents that were cast this turn" (Emrakul, the World
         // Anew) — source-kind qualities, enforced through [SourceKindProtection].
         val protectionSourceKinds = protections.mapNotNull { SourceKind.of(it.scope) }.toSet()
+        val protectionMonocolored = protections.any { it.scope == ProtectionScope.Monocolored }
         val protectionMulticolored = protections.any { it.scope == ProtectionScope.Multicolored }
         // "Protection from mana value 3 or greater" (Mistmeadow Skulk).
         val protectionManaValues = protections.mapNotNull { it.scope as? ProtectionScope.ManaValue }.toSet()
+        val protectionEverything = protections.any { it.scope == ProtectionScope.Everything }
         if (protectionColors.isEmpty() && protectionSubtypes.isEmpty() &&
             protectionSupertypes.isEmpty() && protectionCardTypes.isEmpty() && protectionSourceKinds.isEmpty() &&
-            !protectionMulticolored && protectionManaValues.isEmpty()
+            !protectionMonocolored && !protectionMulticolored && protectionManaValues.isEmpty() && !protectionEverything
         ) return null
         return ProtectionComponent(
             protectionColors, protectionSubtypes, protectionSupertypes, protectionCardTypes, protectionSourceKinds,
-            protectionMulticolored, protectionManaValues
+            protectionMulticolored, protectionManaValues, protectionEverything, protectionMonocolored
         )
     }
 }

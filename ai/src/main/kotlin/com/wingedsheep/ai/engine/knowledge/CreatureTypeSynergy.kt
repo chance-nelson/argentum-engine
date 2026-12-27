@@ -1,6 +1,8 @@
 package com.wingedsheep.ai.engine.knowledge
 
 import com.wingedsheep.sdk.scripting.GrantChosenSubtype
+import com.wingedsheep.sdk.scripting.GrantSubtype
+import com.wingedsheep.sdk.scripting.GrantTriggeredAbility
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Subtype
@@ -15,11 +17,11 @@ import com.wingedsheep.sdk.scripting.ModifySpellCost
 import com.wingedsheep.sdk.scripting.ModifyStats
 import com.wingedsheep.sdk.scripting.SpellCostTarget
 import com.wingedsheep.sdk.scripting.StaticAbility
+import com.wingedsheep.sdk.scripting.effects.AddSubtypeEffect
 import com.wingedsheep.sdk.scripting.effects.BecomeCreatureEffect
 import com.wingedsheep.sdk.scripting.effects.CreateTokenEffect
 import com.wingedsheep.sdk.scripting.filters.unified.Scope
 import com.wingedsheep.sdk.scripting.predicates.CardPredicate
-import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.serialization.CardSerialization
 import kotlinx.serialization.json.JsonArray
@@ -39,7 +41,7 @@ import kotlinx.serialization.json.contentOrNull
  * sacrifice cost or a tutor wants, the Pirate an Aura's "as long as enchanted creature is a Pirate"
  * gates its bonus on. A creature-type predicate under a `Not` ("non-Goblin") doesn't
  * count, nor does a check on the card's own types ("if this creature is a Spirit"), nor does one in a filter scoped to an opponent's objects ("Merfolk an opponent controls"),
- * nor a static that shrinks the type ("all Goblins get -1/-1"), which [SynergyStrength.punished] reads.
+ * nor a static that shrinks the type ("all Goblins get -1/-1") or burdens it (Plague Sliver), which [SynergyStrength.punished] reads.
  *
  * The filters live anywhere in the ability tree (statics, triggers, costs, effects, targets), so
  * this walks the card's serialized script — the same canonical form `CardValidator` and the card
@@ -52,7 +54,11 @@ internal object CreatureTypeSynergy {
     /** Creature types [card] asks for, read from the filters in its abilities. */
     fun rewarded(card: CardDefinition): Set<Subtype> {
         val names = mutableSetOf<String>()
-        for (script in scripts(card)) collect(CardSerialization.json.encodeToJsonElement(CardScript.serializer(), script), names)
+        for (script in scripts(card)) {
+            // A grant that only hurts the type's controllers (Plague Sliver) names it to burden it.
+            val asking = script.copy(staticAbilities = script.staticAbilities.filterNot { it is GrantTriggeredAbility && SynergyStrength.burdens(it) })
+            collect(CardSerialization.json.encodeToJsonElement(CardScript.serializer(), asking), names)
+        }
         return names.filter { it in CREATURE_TYPES }.mapTo(mutableSetOf(), ::Subtype)
     }
 
@@ -63,8 +69,14 @@ internal object CreatureTypeSynergy {
             val effects = listOfNotNull(script.spellEffect) +
                 script.triggeredAbilities.map { it.effect } +
                 script.activatedAbilities.filterNot { it.isManaAbility }.map { it.effect }
-            for (effect in effects) for (leaf in EffectWalker.leaves(effect)) {
-                if (leaf is CreateTokenEffect) leaf.creatureTypes.filter { it in CREATURE_TYPES }.mapTo(this, ::Subtype)
+            for (effect in effects) {
+                val leaves = EffectWalker.leaves(effect)
+                for (leaf in leaves) {
+                    if (leaf is CreateTokenEffect) leaf.creatureTypes.filter { it in CREATURE_TYPES }.mapTo(this, ::Subtype)
+                    if (leaf is AddSubtypeEffect && EffectWalker.selfAnimationSubtype(leaf, leaves)) {
+                        add(Subtype(leaf.subtype))
+                    }
+                }
             }
         }
         // A creature land is its animation's types while it fights (Treetop Village is an Ape).
@@ -75,6 +87,23 @@ internal object CreatureTypeSynergy {
     fun grantsChosenTribe(card: CardDefinition): Boolean = scripts(card).any { script ->
         script.staticAbilities.any { it is GrantChosenSubtype && it.filter == GroupFilter.AllCreaturesYouControl }
     }
+
+    /**
+     * The printed type a card gives our creatures ("creatures you control are Slivers in addition to
+     * their other creature types", Hivestone): [grantsChosenTribe]'s conversion, to one tribe only.
+     */
+    fun grantedTribes(card: CardDefinition): Set<Subtype> = scripts(card).flatMapTo(HashSet()) { script ->
+        script.staticAbilities.flatMap(::unwrap).mapNotNull { (it as? GrantSubtype)?.let(::grantedToOurCreatures) }
+    }
+
+    /** The creature type [static] gives every creature of ours (bar itself, perhaps), or null. */
+    internal fun grantedToOurCreatures(static: GrantSubtype): Subtype? =
+        Subtype(static.subtype).takeIf { static.subtype in CREATURE_TYPES && static.filter in OUR_CREATURES }
+
+    private val OUR_CREATURES = setOf(
+        GroupFilter.AllCreaturesYouControl, GroupFilter.OtherCreaturesYouControl,
+        GroupFilter.AllCreatures, GroupFilter.AllOtherCreatures,
+    )
 
     /**
      * A payoff for "the chosen creature type": a static that helps your creatures of the type named
@@ -114,7 +143,7 @@ internal object CreatureTypeSynergy {
     }
 
     private fun opponents(filter: GameObjectFilter): Boolean =
-        filter.controllerPredicate == ControllerPredicate.ControlledByOpponent || filter.anyOf.any(::opponents)
+        CardIntentAnalyzer.someoneElses(filter.controllerPredicate) || filter.anyOf.any(::opponents)
 
     private fun unwrap(ability: StaticAbility): List<StaticAbility> = when (ability) {
         is ConditionalStaticAbility -> unwrap(ability.ability)
@@ -146,7 +175,12 @@ internal object CreatureTypeSynergy {
                 // "All Goblins get -1/-1" names Goblins to shrink them: it punishes the tribe
                 // ([SynergyStrength.punished]), it doesn't ask for it.
                 if (type == "ModifyStats" && (element.int("powerBonus") ?: 0) + (element.int("toughnessBonus") ?: 0) < 0) return
-                if ((element["controllerPredicate"] as? JsonObject)?.string("type") in OPPONENT_SCOPES) return
+                val scope = element["controllerPredicate"] as? JsonObject
+                if (scope?.string("type") in OPPONENT_SCOPES) return
+                // "Creatures you don't control": the same other side, a teammate's included.
+                if (scope?.string("type") == "ControllerNot" &&
+                    (scope["predicate"] as? JsonObject)?.string("type") in OWN_SCOPES
+                ) return
                 // "If defending player controls no Walls" (Siege Dragon): a count of an opponent's
                 // permanents names the tribe it fights, the way an opponent-scoped filter does.
                 if (type in PLAYER_SCOPED_COUNTS && (element["player"] as? JsonObject)?.string("type") in OPPONENT_PLAYERS) return
@@ -202,6 +236,8 @@ internal object CreatureTypeSynergy {
         "AnOpponent", "DefendingPlayer", "EachDefendingPlayer", "EachAttackedPlayer", "EachOpponent",
         "TargetOpponent", "ChosenOpponent",
     )
+
+    private val OWN_SCOPES = setOf("ControlledByYou", "OwnedByYou")
 
     private val OPPONENT_SCOPES = setOf(
         "ControlledByOpponent", "OwnedByOpponent", "ControlledByDefendingPlayer", "ControlledByTargetOpponent",

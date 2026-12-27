@@ -1,10 +1,12 @@
 package com.wingedsheep.engine.mechanics.stack
 
+import com.wingedsheep.engine.handlers.actions.ability.extractManaCost
 import com.wingedsheep.sdk.scripting.AbilityTriggerCause
 import com.wingedsheep.engine.mechanics.ManaValues
 import com.wingedsheep.engine.core.*
 import com.wingedsheep.engine.state.ComponentContainer
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.state.LinkedTargetPlayers
 import com.wingedsheep.engine.state.components.battlefield.TargetedByControllerThisTurnComponent
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.CopyOfComponent
@@ -48,7 +50,7 @@ internal object StackPlacement {
         }
 
         var newState = stateWithId.withEntity(abilityId, container)
-        newState = newState.pushToStack(abilityId)
+        newState = LinkedTargetPlayers.record(newState.pushToStack(abilityId), abilityId)
             .copy(priorityPassedBy = emptySet())
 
         // A face-down permanent can put the ward its face-down mode grants (CR 702.168a disguise /
@@ -182,6 +184,7 @@ internal object StackPlacement {
             // "Target spell can't be countered" acted on the original object, not on its copiable
             // values (CR 707.2): the copy is counterable.
             grantedCantBeCountered = false,
+            castKeywordGrants = emptySet(),
             // "As you cast this spell" captures (CR 601.2i) describe the cast, and a copy wasn't
             // cast (CR 707.10): the DTK Dragon-bonus ruling — "the copy wasn't cast, so whether you
             // controlled a Dragon won't matter" — so a copy reads them as absent (0). The one
@@ -248,6 +251,8 @@ internal object StackPlacement {
                 is ChosenTarget.Card -> target.cardId
             } }
             container = container.with(captured.copy(
+                requiredControllers = captured.requiredControllers.filterKeys { it !in ids } +
+                    sourceTargets?.requiredControllers.orEmpty().filterKeys { it in ids },
                 targetEntryStamps = captured.targetEntryStamps.filterKeys { it !in ids } + sourceTargets?.targetEntryStamps.orEmpty().filterKeys { it in ids },
                 targetObjectRefs = captured.targetObjectRefs.filterKeys { it !in ids } + sourceTargets?.targetObjectRefs.orEmpty().filterKeys { it in ids }
             ))
@@ -314,6 +319,7 @@ internal object StackPlacement {
         loyaltyCountersRemoved: Int = 0,
         sourceLastKnown: com.wingedsheep.engine.state.components.stack.EntitySnapshot? = null,
         sourceZone: com.wingedsheep.sdk.core.Zone? = null,
+        selfGrantsAsTargeted: Map<EntityId, List<com.wingedsheep.sdk.scripting.AbilityId>>? = null,
     ): ExecutionResult {
         val (abilityId, stateWithId) = state.newEntity()
 
@@ -347,9 +353,12 @@ internal object StackPlacement {
                     costsTap = costsTap,
                     isManaAbility = false,
                     onceOnlyKind = onceOnlyKind,
+                    hasXInCost = ability.activatedAbility?.cost?.extractManaCost()?.hasX == true,
+                    lifePaid = ability.lifePaid,
                     isLoyalty = isLoyalty,
                     loyaltyCountersRemoved = loyaltyCountersRemoved,
                     keyword = ability.activatedAbility?.keyword,
+                    spentManaSubtypes = ability.manaSpent.provenance.spentSubtypes,
                     sourceLastKnown = sourceLastKnown,
                     sourceZone = sourceZone,
                 )
@@ -369,7 +378,8 @@ internal object StackPlacement {
         // Use abilityId (the entity on the stack) as source so ward can counter it
         for (target in targets.distinct()) {
             newState = emitBecomesTarget(
-                newState, target, abilityId, ability.controllerId, events, sourceIsSpell = false
+                newState, target, abilityId, ability.controllerId, events, sourceIsSpell = false,
+                selfGrantsAsTargeted = selfGrantsAsTargeted,
             )
         }
 
@@ -409,6 +419,9 @@ internal object StackPlacement {
      *
      * [sourceIsSpell] is required rather than defaulted so every call site has to state whether a
      * spell or an ability did the targeting — `spellsOnly` / `abilitiesOnly` read nothing else.
+     *
+     * [selfGrantsAsTargeted] is [BecomesTargetEvent.selfGrantsAtEvent], for a spell or ability whose
+     * costs were paid since its targets were chosen.
      */
     fun emitBecomesTarget(
         state: GameState,
@@ -416,7 +429,8 @@ internal object StackPlacement {
         sourceEntityId: EntityId,
         controllerId: EntityId,
         events: MutableList<GameEvent>,
-        sourceIsSpell: Boolean
+        sourceIsSpell: Boolean,
+        selfGrantsAsTargeted: Map<EntityId, List<com.wingedsheep.sdk.scripting.AbilityId>>? = null,
     ): GameState {
         val isSpell = target is ChosenTarget.Spell
         val isPlayer = target is ChosenTarget.Player
@@ -444,7 +458,8 @@ internal object StackPlacement {
                 firstTimeThisTurn = firstTimeByAnyone,
                 targetIsSpell = isSpell,
                 sourceIsSpell = sourceIsSpell,
-                targetIsPlayer = isPlayer
+                targetIsPlayer = isPlayer,
+                selfGrantsAtEvent = selfGrantsAsTargeted,
             )
         )
         return if (isSpell) state else markTargetedByController(state, targetEntityId, controllerId)

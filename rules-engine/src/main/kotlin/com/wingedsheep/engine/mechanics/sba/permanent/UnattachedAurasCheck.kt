@@ -14,6 +14,7 @@ import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.battlefield.AttachedToComponent
 import com.wingedsheep.engine.state.components.battlefield.AttachmentHostLeftComponent
 import com.wingedsheep.engine.state.components.identity.CardComponent
+import com.wingedsheep.engine.state.components.player.PlayerLeftGameComponent
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.model.EntityId
 
@@ -69,7 +70,7 @@ class UnattachedAurasCheck(
         val events = mutableListOf<com.wingedsheep.engine.core.GameEvent>()
         val projected = state.projectedState
 
-        for (entityId in state.getBattlefield().toList()) {
+        for (entityId in state.getBattlefield()) {
             val container = state.getEntity(entityId) ?: continue
             val cardComponent = container.get<CardComponent>() ?: continue
 
@@ -79,6 +80,10 @@ class UnattachedAurasCheck(
                     (projected.hasSubtype(entityId, "Equipment") || projected.hasSubtype(entityId, "Fortification")))
 
             // Bestow ends instead of sending an unattached/illegal Aura to the graveyard.
+            // Neither attached nor something that has to be: most of the battlefield.
+            if (!remainsAttachment && !container.has<AttachedToComponent>() &&
+                !container.has<com.wingedsheep.engine.mechanics.BestowedComponent>()) continue
+
             if (container.has<com.wingedsheep.engine.mechanics.BestowedComponent>()) {
                 val host = container.get<AttachedToComponent>()?.targetId
                 val hostLeft = container.get<AttachmentHostLeftComponent>()
@@ -186,11 +191,15 @@ class UnattachedAurasCheck(
                 }
                 // Equipment not attached to anything is fine - stays on battlefield
             } else if (isAura && attachedTo.targetId in state.turnOrder) {
+                // A player who has left the game can't be enchanted (CR 303.4c). One who left during
+                // this pass was still a legal host as it began, so the Aura goes in the next one.
                 // Player protection also forbids enchantment, including protection acquired
                 // after the Aura entered (CR 702.16c).
-                if (com.wingedsheep.engine.mechanics.targeting.PlayerProtectionRules.isProtectedFromSource(
+                if (passStartState.getEntity(attachedTo.targetId)?.has<PlayerLeftGameComponent>() == true ||
+                    com.wingedsheep.engine.mechanics.targeting.PlayerProtectionRules.isProtectedFromSource(
                         state, attachedTo.targetId, entityId, projected.getController(entityId), predicateEvaluator)) {
-                    val result = SbaZoneMovementHelper.putPermanentInGraveyard(zones, newState, entityId, cardComponent)
+                    val result = SbaZoneMovementHelper.putPermanentInGraveyard(
+                        zones, newState, entityId, cardComponent, lastKnownAttachedTo = attachedTo.targetId)
                     newState = result.newState
                     events.addAll(result.events)
                 }
@@ -316,7 +325,8 @@ class UnattachedAurasCheck(
         com.wingedsheep.engine.handlers.predicates.EnchantRestriction.gainedRestrictionAdmits(
             state, projected, predicateEvaluator, auraId, hostId, controllerId
         )?.let { return !it }
-        val requirement = cardRegistry.getCard(auraCard.cardDefinitionId)?.script?.auraTarget ?: return false
+        val requirement = com.wingedsheep.engine.handlers.predicates.EnchantRestriction
+            .requirementOf(state, auraId, auraCard, cardRegistry) ?: return false
         // An enchant ability that names only cards in another zone ("Enchant creature card in a
         // graveyard") can't be enchanting a permanent — Animate Dead whose card another effect
         // returned to the battlefield first is illegally attached.
@@ -347,7 +357,8 @@ class UnattachedAurasCheck(
         }
         val zone = com.wingedsheep.engine.handlers.predicates.EnchantRestriction.zoneOf(state, hostId) ?: return false
         if (zone == com.wingedsheep.sdk.core.Zone.BATTLEFIELD) return false
-        val requirement = cardRegistry.getCard(auraCard.cardDefinitionId)?.script?.auraTarget ?: return false
+        val requirement = com.wingedsheep.engine.handlers.predicates.EnchantRestriction
+            .requirementOf(state, auraId, auraCard, cardRegistry) ?: return false
         val controllerId = projected.getController(auraId) ?: return false
         return com.wingedsheep.engine.handlers.predicates.EnchantRestriction.hostSatisfies(
             state, projected, predicateEvaluator, requirement, hostId, controllerId, auraId, hostZone = zone

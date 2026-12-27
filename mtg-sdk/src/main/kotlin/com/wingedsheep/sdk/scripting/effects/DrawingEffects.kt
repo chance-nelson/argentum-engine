@@ -31,7 +31,10 @@ data class DrawCardsEffect(
             is DynamicAmount.Fixed -> "Draw ${if (c.amount == 1) "a card" else "${c.amount} cards"}"
             else -> "Draw cards equal to ${c.description}"
         }
-        else -> "${target.description.replaceFirstChar { it.uppercase() }} draws cards equal to ${count.description}"
+        else -> "${target.description.replaceFirstChar { it.uppercase() }} draws " + when (val c = count) {
+            is DynamicAmount.Fixed -> if (c.amount == 1) "a card" else "${c.amount} cards"
+            else -> "cards equal to ${c.description}"
+        }
     }
 
     override fun runtimeDescription(resolver: (DynamicAmount) -> Int?): String {
@@ -62,9 +65,11 @@ data class DrawCardsEffect(
 @SerialName("LookAtTargetHand")
 @Serializable
 data class LookAtTargetHandEffect(
-    val target: EffectTarget = EffectTarget.PlayerRef(Player.TargetPlayer)
+    val target: EffectTarget = EffectTarget.PlayerRef(Player.TargetPlayer),
+    val randomCount: Int? = null
 ) : Effect {
-    override val description: String = "Look at ${target.description}'s hand"
+    override val description: String = if (randomCount == null) "Look at ${target.description}'s hand"
+        else "Look at $randomCount random card(s) in ${target.description}'s hand"
 }
 
 /**
@@ -285,7 +290,8 @@ data class RevealHandEffect(
  *
  * @param target The card in hand to keep revealed.
  * @param duration How long — [Duration.UntilAffectedOwnersNextTurn] ("until that player's next
- *   turn"), [Duration.UntilYourNextTurn], [Duration.EndOfTurn] or [Duration.Permanent].
+ *   turn"), [Duration.UntilYourNextTurn], [Duration.EndOfTurn], [Duration.UntilStepOtherThan] or
+ *   [Duration.Permanent].
  */
 @SerialName("RevealCardInHand")
 @Serializable

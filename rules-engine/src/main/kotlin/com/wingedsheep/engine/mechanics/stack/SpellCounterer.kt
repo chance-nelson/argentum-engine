@@ -1,11 +1,20 @@
 package com.wingedsheep.engine.mechanics.stack
 
+import com.wingedsheep.engine.state.components.identity.TextChanges
+import com.wingedsheep.engine.state.components.identity.withTextChangesOf
+import com.wingedsheep.engine.state.components.stack.isFaceDownObject
+import com.wingedsheep.engine.state.components.identity.functioningCardDefinition
+import com.wingedsheep.engine.state.components.identity.FaceDownComponent
+import com.wingedsheep.engine.state.components.identity.FaceDownModeComponent
+import com.wingedsheep.sdk.dsl.Effects
+import com.wingedsheep.sdk.scripting.effects.Effect
 import com.wingedsheep.engine.state.components.identity.TextReplacementComponent
 import com.wingedsheep.engine.core.*
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.handlers.effects.library.LibraryRevealUtils
+import com.wingedsheep.engine.handlers.effects.permanent.types.restoreDfcFrontFace
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.ZoneKey
@@ -28,7 +37,6 @@ import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.GrantCantBeCountered
 import com.wingedsheep.sdk.scripting.effects.LibraryChoicePosition
 import com.wingedsheep.sdk.scripting.targets.*
-import com.wingedsheep.engine.state.components.identity.faceUpCardDefinition
 
 /**
  * Removes a spell or ability from the stack without resolving it: countering (CR 701.6) — to the
@@ -138,6 +146,7 @@ class SpellCounterer(
         newState = com.wingedsheep.engine.mechanics.BestowCasts.end(newState, spellId)
         newState = com.wingedsheep.engine.mechanics.PrototypeCasts.end(newState, spellId)
         newState = com.wingedsheep.engine.mechanics.SplitSpellCasts.end(newState, spellId)
+        newState = restoreDfcFrontFace(newState, cardRegistry, spellId)
         if (destZone == Zone.GRAVEYARD) {
             newState = com.wingedsheep.engine.handlers.effects.ZoneTransitionService
                 .recordSpellGraveyardArrival(newState, spellId, ownerId)
@@ -164,7 +173,7 @@ class SpellCounterer(
         return ExecutionResult.success(
             newState,
             listOf(
-                SpellCounteredEvent(spellId, cardComponent?.name ?: "Unknown", countererId),
+                counteredEvent(state, spellId, cardComponent?.name ?: "Unknown", countererId),
                 ZoneChangeEvent(
                     spellId,
                     cardComponent?.name ?: "Unknown",
@@ -172,7 +181,54 @@ class SpellCounterer(
                     destZone,
                     ownerId, oldObject = state.objectRef(spellId), newObject = destinationObject
                 )
-            ) + listOfNotNull(LibraryShuffledEvent(ownerId).takeIf { shuffledIn }) + riderEvents
+            ) + listOfNotNull(LibraryShuffledEvent(ownerId, causeControllerId = counterRedirect.effectControllerId).takeIf { shuffledIn }) + riderEvents
+        )
+    }
+
+    /**
+     * A counter can replace the graveyard move with a non-cast entry (Desertion). Leave the card
+     * on the stack until the move so the normal entry executor can ask as-enters questions and
+     * observe the correct origin. Only the card enters, never the spell's cast choices or a copy.
+     */
+    fun counterSpellToBattlefield(
+        state: GameState,
+        spellId: EntityId,
+        countererId: EntityId,
+        counteringSourceId: EntityId?,
+        executeEffect: (GameState, Effect, EffectContext) -> EffectResult
+    ): ExecutionResult {
+        val container = state.getEntity(spellId)
+        val card = container?.get<CardComponent>()
+        if (card == null || !card.typeLine.isPermanent ||
+            container.has<CopyOfComponent>() && container.get<CopyOfComponent>()?.originalCardComponent == null ||
+            !wouldReachCounterDestination(state, spellId, countererId, counteringSourceId)
+        ) return counterSpell(state, spellId, countererId, counteringSourceId)
+
+        var prepared = com.wingedsheep.engine.mechanics.BestowCasts.end(state, spellId)
+        prepared = com.wingedsheep.engine.mechanics.PrototypeCasts.end(prepared, spellId)
+        prepared = com.wingedsheep.engine.mechanics.SplitSpellCasts.end(prepared, spellId)
+        prepared = restoreDfcFrontFace(prepared, cardRegistry, spellId)
+        prepared = prepared.updateEntity(spellId) {
+            it.without<SpellOnStackComponent>().without<TargetsComponent>().without<TextReplacementComponent>()
+                .without<FaceDownComponent>().without<FaceDownModeComponent>()
+        }
+        prepared = recordCounter(prepared, state, spellId, countererId)
+        val moved = executeEffect(
+            prepared,
+            Effects.Move(
+                target = EffectTarget.SpecificEntity(spellId),
+                destination = Zone.BATTLEFIELD,
+                fromZone = Zone.STACK,
+                controllerOverride = EffectTarget.Controller
+            ),
+            EffectContext(sourceId = counteringSourceId, controllerId = countererId)
+        )
+        // If an entry lock prevented the move, the spell was still countered.
+        if (moved.outcome == Outcome.Done && spellId in moved.state.stack) {
+            return counterSpell(state, spellId, countererId, counteringSourceId)
+        }
+        return ExecutionResult(
+            moved.state, listOf(counteredEvent(state, spellId, card.name, countererId)) + moved.events, moved.outcome
         )
     }
 
@@ -251,8 +307,8 @@ class SpellCounterer(
      *
      * Neither a hand nor a library is reachable by `RedirectZoneChange` replacements the way a
      * graveyard is (those key on "put into a graveyard from anywhere"), so no redirect check runs
-     * here; an on-counter [AfterResolveDestinationComponent] (flashback's exile) is the only thing
-     * that can move the destination.
+     * here; an on-counter [AfterResolveDestinationComponent] (flashback's exile) and a commander's
+     * owner choosing the command zone (CR 903.9b) are the only things that can move the destination.
      */
     private fun counterSpellIntoOwnersZone(
         state: GameState,
@@ -282,12 +338,12 @@ class SpellCounterer(
             ?: spellComponent?.casterId
             ?: return ExecutionResult.error(state, "Cannot determine spell owner")
 
-        var newState = state.removeFromStack(spellId)
-
         // A flashback/foretell-style "exile it instead" rider that applies on a counter still
         // overrides the printed destination — the same precedence [counterSpell] gives it.
         val riderOnCounter = counterRiderZone(container)
-        val destZone = riderOnCounter ?: printedZone
+        val (asked, destZone) = if (riderOnCounter != null) state to riderOnCounter
+            else com.wingedsheep.engine.replacement.CommanderReplacement.destination(state, spellId, Zone.STACK, printedZone)
+        var newState = asked.removeFromStack(spellId)
         val destZoneKey = ZoneKey(ownerId, destZone)
         newState = if (riderOnCounter == null && destZone == Zone.LIBRARY && position != null) {
             val librarySize = newState.getZone(destZoneKey).size
@@ -305,6 +361,7 @@ class SpellCounterer(
         newState = com.wingedsheep.engine.mechanics.BestowCasts.end(newState, spellId)
         newState = com.wingedsheep.engine.mechanics.PrototypeCasts.end(newState, spellId)
         newState = com.wingedsheep.engine.mechanics.SplitSpellCasts.end(newState, spellId)
+        newState = restoreDfcFrontFace(newState, cardRegistry, spellId)
         if (destZone == Zone.GRAVEYARD) {
             newState = com.wingedsheep.engine.handlers.effects.ZoneTransitionService
                 .recordSpellGraveyardArrival(newState, spellId, ownerId)
@@ -324,7 +381,7 @@ class SpellCounterer(
         return ExecutionResult.success(
             newState,
             listOf(
-                SpellCounteredEvent(spellId, cardComponent?.name ?: "Unknown", countererId),
+                counteredEvent(state, spellId, cardComponent?.name ?: "Unknown", countererId),
                 ZoneChangeEvent(
                     spellId,
                     cardComponent?.name ?: "Unknown",
@@ -383,6 +440,7 @@ class SpellCounterer(
         newState = com.wingedsheep.engine.mechanics.BestowCasts.end(newState, spellId)
         newState = com.wingedsheep.engine.mechanics.PrototypeCasts.end(newState, spellId)
         newState = com.wingedsheep.engine.mechanics.SplitSpellCasts.end(newState, spellId)
+        newState = restoreDfcFrontFace(newState, cardRegistry, spellId)
 
         // Remove stack components and optionally grant the counter's controller a free recast
         // (Kheru Spellsnatcher).
@@ -414,7 +472,7 @@ class SpellCounterer(
         return ExecutionResult.success(
             newState,
             listOf(
-                SpellCounteredEvent(spellId, cardComponent?.name ?: "Unknown", controllerId),
+                counteredEvent(state, spellId, cardComponent?.name ?: "Unknown", controllerId),
                 ZoneChangeEvent(
                     spellId,
                     cardComponent?.name ?: "Unknown",
@@ -472,6 +530,7 @@ class SpellCounterer(
         newState = com.wingedsheep.engine.mechanics.BestowCasts.end(newState, spellId)
         newState = com.wingedsheep.engine.mechanics.PrototypeCasts.end(newState, spellId)
         newState = com.wingedsheep.engine.mechanics.SplitSpellCasts.end(newState, spellId)
+        newState = restoreDfcFrontFace(newState, cardRegistry, spellId)
         newState = newState.updateEntity(spellId) { c ->
             c.without<SpellOnStackComponent>()
                 .without<TextReplacementComponent>()
@@ -636,6 +695,7 @@ class SpellCounterer(
         newState = com.wingedsheep.engine.mechanics.BestowCasts.end(newState, spellId)
         newState = com.wingedsheep.engine.mechanics.PrototypeCasts.end(newState, spellId)
         newState = com.wingedsheep.engine.mechanics.SplitSpellCasts.end(newState, spellId)
+        newState = restoreDfcFrontFace(newState, cardRegistry, spellId)
         newState = newState.updateEntity(spellId) { c ->
             c.without<SpellOnStackComponent>()
                 .without<TextReplacementComponent>()
@@ -665,6 +725,13 @@ class SpellCounterer(
                 )
             )
         )
+    }
+
+    private fun counteredEvent(
+        state: GameState, spellId: EntityId, name: String, countererId: EntityId?
+    ): SpellCounteredEvent {
+        val spell = state.getEntity(spellId)?.get<SpellOnStackComponent>()
+        return SpellCounteredEvent(spellId, name, countererId, spell?.takeIf { it.castFromZone != null }?.castBy)
     }
 
     /**
@@ -710,7 +777,7 @@ class SpellCounterer(
     ): EntitySnapshot? {
         val card = container.get<CardComponent>() ?: return null
         val objectRef = state.objectRef(spellId)
-        if (container.has<com.wingedsheep.engine.state.components.identity.FaceDownComponent>()) {
+        if (container.isFaceDownObject) {
             return EntitySnapshot(
                 entityId = spellId,
                 objectRef = objectRef,
@@ -787,9 +854,9 @@ class SpellCounterer(
         container: ComponentContainer,
         counteringSourceId: EntityId?
     ): Boolean =
-        container.has<CantBeCounteredComponent>() ||
+        !container.isFaceDownObject &&
+            (container.has<CantBeCounteredComponent>() || ownConditionMakesUncounterable(state, spellId, container)) ||
             container.get<SpellOnStackComponent>()?.grantedCantBeCountered == true ||
-            ownConditionMakesUncounterable(state, spellId, container) ||
             isGrantedCantBeCountered(state, spellId, counteringSourceId)
 
     /**
@@ -802,18 +869,20 @@ class SpellCounterer(
     private fun ownConditionMakesUncounterable(state: GameState, spellId: EntityId, container: ComponentContainer): Boolean {
         val spell = container.get<SpellOnStackComponent>() ?: return false
         val definitionId = container.get<CardComponent>()?.cardDefinitionId ?: return false
-        val condition = cardRegistry.getCard(definitionId)?.script?.cantBeCounteredIf ?: return false
+        val condition = cardRegistry.getCard(definitionId)?.script?.cantBeCounteredIf
+            ?.let { condition -> TextChanges.of(state, spellId)?.let(condition::applyTextReplacement) ?: condition }
+            ?: return false
         return predicateEvaluator.conditions.evaluate(state, condition, EffectContext.forSpellOnStack(spellId, spell))
     }
 
     private fun isGrantedCantBeCountered(state: GameState, spellId: EntityId, counteringSourceId: EntityId?): Boolean {
         for (playerId in state.turnOrder) {
             for (entityId in state.getBattlefield(playerId)) {
-                val def = state.getEntity(entityId)?.faceUpCardDefinition(cardRegistry) ?: continue
+                val def = state.functioningCardDefinition(entityId, cardRegistry) ?: continue
                 val sourceControllerId =
                     state.getEntity(entityId)?.get<ControllerComponent>()?.playerId ?: playerId
                 val context = PredicateContext(controllerId = sourceControllerId, sourceId = entityId)
-                for (ability in def.staticAbilities) {
+                for (ability in def.staticAbilities.withTextChangesOf(state, entityId)) {
                     if (ability is GrantCantBeCountered) {
                         if (predicateEvaluator.matches(state, state.projectedState, spellId, ability.filter, context)) {
                             return true
@@ -859,11 +928,11 @@ class SpellCounterer(
     private fun isAbilityGrantedCantBeCountered(state: GameState, abilityId: EntityId): Boolean {
         for (playerId in state.turnOrder) {
             for (entityId in state.getBattlefield(playerId)) {
-                val def = state.getEntity(entityId)?.faceUpCardDefinition(cardRegistry) ?: continue
+                val def = state.functioningCardDefinition(entityId, cardRegistry) ?: continue
                 val sourceControllerId =
                     state.getEntity(entityId)?.get<ControllerComponent>()?.playerId ?: playerId
                 val context = PredicateContext(controllerId = sourceControllerId, sourceId = entityId)
-                for (ability in def.staticAbilities) {
+                for (ability in def.staticAbilities.withTextChangesOf(state, entityId)) {
                     if (ability is GrantCantBeCountered && ability.includesAbilities) {
                         if (predicateEvaluator.matches(state, state.projectedState, abilityId, ability.filter, context)) {
                             return true

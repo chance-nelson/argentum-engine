@@ -8534,7 +8534,8 @@
                                     "type": "BoundVariable",
                                     "name": "t0"
                                 },
-                                "destination": "Battlefield"
+                                "destination": "Battlefield",
+                                "fromZone": "Exile"
                             }
                         }
                     ]
@@ -8616,8 +8617,9 @@
                             "gate": {
                                 "type": "Gate.WhenCondition",
                                 "condition": {
-                                    "type": "SacrificedPermanentHadSubtype",
-                                    "subtype": "Klingon"
+                                    "type": "EntityMatches",
+                                    "entity": "SacrificedAsCost",
+                                    "filter": "Klingon"
                                 }
                             },
                             "then": {

@@ -1,0 +1,176 @@
+package com.wingedsheep.rules.stack
+
+import com.wingedsheep.engine.core.*
+import com.wingedsheep.rules.support.*
+import com.wingedsheep.sdk.core.*
+import com.wingedsheep.sdk.dsl.*
+import com.wingedsheep.sdk.model.*
+import com.wingedsheep.sdk.scripting.*
+import com.wingedsheep.sdk.scripting.costs.*
+import com.wingedsheep.sdk.scripting.effects.*
+import com.wingedsheep.sdk.scripting.events.*
+import com.wingedsheep.sdk.scripting.filters.unified.*
+import com.wingedsheep.sdk.scripting.references.*
+import com.wingedsheep.sdk.scripting.targets.*
+import com.wingedsheep.sdk.scripting.values.*
+import com.wingedsheep.sdk.dsl.Targets
+import io.kotest.matchers.*
+import io.kotest.matchers.collections.*
+
+/** Keywords that work while the card is a spell. */
+class SpellKeywordsTest : RulesTest({
+
+    keyword(Keyword.STORM) {
+        rule("702.40a", "is copied for each spell cast before it this turn, by any player") {
+            you.resolves(spell(Effects.Composite(emptyList())))
+            opponent.resolves(spell(Effects.Composite(emptyList())))
+            you.resolves(instant(text = { keywords(Keyword.STORM) }) { effect = gainLife() })
+            you.life shouldBe 23
+        }
+        rule("707.10f", "copies a creature spell too, and those copies are tokens") {
+            you.resolves(spell(Effects.Composite(emptyList())))
+            you.resolves(creature(2, 2) { keywords(Keyword.STORM) })
+            you.creatures.map { it.isToken }.sorted() shouldBe listOf(false, true)
+        }
+        rule("702.40a", "lets each copy choose a new target") {
+            val first = opponent.controls(creature(1, 1))
+            val second = opponent.controls(creature(1, 1))
+            you.resolves(spell(Effects.Composite(emptyList())))
+            you.casts(instant(text = { keywords(Keyword.STORM) }) {
+                val creature = target(TargetFilter.Creature)
+                effect = Effects.Destroy(creature)
+            }, first)
+            resolve()
+            chooseTargets(second)
+            resolve()
+            opponent.creatures.shouldBeEmpty()
+        }
+    }
+
+    keyword(Keyword.SPLIT_SECOND) {
+        rule("702.61a", "stops spells and non-mana abilities while it is on the stack") {
+            val pinger = opponent.controls(artifact { activatedAbility { cost = Costs.Tap; effect = gainLife() } })
+            val rock = opponent.controls(artifact {
+                activatedAbility { cost = Costs.Tap; manaAbility = true; effect = Effects.AddMana(Color.RED) }
+            })
+            val shock = you.casts(instant(text = { keywords(Keyword.SPLIT_SECOND) }) { effect = gainLife() })
+            illegal { opponent.casts(counterSpell, shock) }
+            illegal { opponent.activates(pinger) }
+            opponent.activates(rock)
+            opponent.pool.red shouldBe 1
+            resolve()
+            opponent.activates(pinger)
+        }
+        rule("702.61a", "only while its own condition gives it") {
+            val disaster = instant("{1}", text = {
+                keywordAbility(KeywordAbility.kicker("{1}"))
+                staticAbility { condition = Conditions.WasKicked; ability = GrantKeyword(Keyword.SPLIT_SECOND, com.wingedsheep.sdk.scripting.filters.unified.GroupFilter.source()) }
+            }) { effect = gainLife() }
+            val spell = you.casts(disaster, paying = "{1}")
+            opponent.casts(counterSpell, spell)
+            resolve()
+            val kicked = you.casts(disaster, paying = "{2}", with = paying(ChoiceSlot.KICKED))
+            illegal { opponent.casts(counterSpell, kicked) }
+        }
+        rule("708.2", "not while it is face down, nor anything else its text says") {
+            you.does(gainLife())
+            val spell = you.casts(creature(1, 1, Keyword.SPLIT_SECOND, Keyword.STORM, cost = "{5}") {
+                morph = "{1}"
+                cantBeCountered = true
+                triggeredAbility { trigger = Triggers.self.isCast(); effect = gainLife(5) }
+            }, paying = "{3}") { copy(castFaceDown = true) }
+            stackSize shouldBe 1
+            opponent.casts(counterSpell, spell)
+            resolve()
+            (spell.zone to you.life) shouldBe (Zone.GRAVEYARD to 21)
+        }
+    }
+
+    keyword(Keyword.FLASH) {
+        rule("702.8a", "can be cast any time you could cast an instant") {
+            illegal { opponent.casts(creature(1, 1)) }
+            opponent.resolves(creature(1, 1, Keyword.FLASH)).onBattlefield shouldBe true
+        }
+    }
+
+    fun split(first: Keyword? = null, second: Keyword? = null) = card("Heads // Tails ${first ?: second}") {
+        layout = CardLayout.SPLIT
+        first?.let { keywords(it) }
+        face("Heads") {
+            manaCost = "{1}{R}"
+            typeLine = "Instant"
+            spell { effect = gainLife(1) }
+        }
+        face("Tails") {
+            manaCost = "{W}"
+            typeLine = "Instant"
+            second?.let { keywords(it) }
+            spell { effect = gainLife(10) }
+        }
+    }
+
+    keyword(Keyword.FUSE) {
+        rule("702.102a", "casts both halves for both costs, from hand only") {
+            val inHand = you.holds(split(first = Keyword.FUSE))
+            you.casts(inHand, paying = "{1}{R}{W}") { copy(castFused = true) }
+            inHand.colors shouldBe setOf("RED", "WHITE")
+            resolve()
+            you.life shouldBe 31
+        }
+        for ((from, best) in listOf(Zone.HAND to 31, Zone.GRAVEYARD to 30)) rule("702.102a", "cast free from the ${from.name.lowercase()}, as ${if (from == Zone.HAND) "both halves too" else "one half only"}") {
+            val card = split(first = Keyword.FUSE).let { if (from == Zone.HAND) you.holds(it) else you.hasInGraveyard(it) }
+            you.does(Effects.Pipeline { run(Effects.CastFromCollectionWithoutPayingCost(chooseSpell(gather(from)))) })
+            if (decision is SelectCardsDecision) choose(card)
+            val ways = pending<ChooseOptionDecision>().options
+            ways shouldBe listOf("${card.name} (fused)", "Heads", "Tails").takeLast(if (from == Zone.HAND) 3 else 2)
+            chooseOption(if (from == Zone.HAND) ways.first() else ways.last())
+            resolve()
+            you.life shouldBe best
+        }
+    }
+
+    keyword(Keyword.AFTERMATH) {
+        rule("702.127a", "casts that half from the graveyard only, and exiles it afterwards") {
+            val card = you.holds(split(second = Keyword.AFTERMATH))
+            illegal { you.casts(card, paying = "{W}") { copy(faceIndex = 1) } }
+            you.casts(card, paying = "{1}{R}") { copy(faceIndex = 0) }
+            resolve()
+            you.casts(card, paying = "{W}") { copy(faceIndex = 1) }
+            resolve()
+            you.life shouldBe 31
+            card.zone shouldBe Zone.EXILE
+        }
+    }
+
+    keyword(Keyword.MUTATE) {
+        fun heron() = creature(3, 4, Keyword.FLYING, cost = "{5}", type = "Creature — Bird") {
+            keywordAbility(KeywordAbility.mutate("{2}"))
+            triggeredAbility { trigger = Triggers.self.mutates(); effect = gainLife() }
+        }
+        rule("702.140c", "merges on top, keeping the abilities of the card below") {
+            val host = you.controls(creature(1, 1, Keyword.VIGILANCE))
+            you.casts(heron(), host, paying = "{2}", with = via(AlternativeCostType.MUTATE))
+            resolve()
+            if (decision is ChooseOptionDecision) chooseOption(0) else yes()
+            resolve()
+            val merged = you.creatures.single()
+            merged.stats shouldBe (3 to 4)
+            (merged has Keyword.FLYING) shouldBe true
+            (merged has Keyword.VIGILANCE) shouldBe true
+            you.life shouldBe 21
+        }
+        rule("702.140b", "is an ordinary creature if its target has gone") {
+            val host = you.controls(creature(1, 1))
+            val bird = you.casts(heron(), host, paying = "{2}", with = via(AlternativeCostType.MUTATE))
+            opponent.casts(destroySpell, host)
+            resolveTop()
+            resolve()
+            bird.onBattlefield shouldBe true
+            you.life shouldBe 20
+        }
+        rule("702.140a", "can't target a Human") {
+            val human = you.controls(creature(1, 1, type = "Creature — Human"))
+            illegal { you.casts(heron(), human, paying = "{2}", with = via(AlternativeCostType.MUTATE)) }
+        }
+    }
+})

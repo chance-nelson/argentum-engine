@@ -140,10 +140,16 @@ export interface CastSpellAction {
    * "SELF_ALTERNATIVE", "MIRACLE"). Used by the action menu to identify the impending cast option.
    */
   readonly alternativeCostType?: string
+  /** The permanent granting the chosen "GRANTED" alternative cost; echoed unchanged. */
+  readonly alternativeCostSource?: EntityId | null
   /** Server-selected beam me up granter (null = the card's printed ability); echoed unchanged. */
   readonly beamMeUpSource?: EntityId | null
   /** Server-selected escape cost; echoed unchanged with the cast action. */
   readonly escapeAbility?: { readonly cost: unknown; readonly additionalCost?: unknown } | null
+  /** Server-selected flashback payment, echoed unchanged with the cast action. */
+  readonly flashbackAbility?: { readonly cost: unknown; readonly additionalCost?: unknown; readonly minimumXValue?: number } | null
+  /** Server-selected harmonize payment, echoed unchanged with the cast action. */
+  readonly harmonizeAbility?: { readonly cost: unknown } | null
   /**
    * Which optional additional cost this cast declares (the server's `ChoiceSlot` name — "KICKED"
    * for kicker/multikicker/offspring, "BARGAINED" for bargain), or absent when none. The server
@@ -155,12 +161,15 @@ export interface CastSpellAction {
    * (replicate). Server-stamped on each "Replicate ×N" variant; the client only echoes it back.
    */
   readonly declaredCostTimes?: number
+  /** Portion of declaredCostTimes paid at the second rate, echoed with the cast variant. */
+  readonly declaredSecondCostTimes?: number
   /**
    * Which of the card's costs under `declaredCostSlot` are paid, by printed position — set only for
    * "Kicker [A] and/or [B]" cards, where each variant ("Kicked {G}", "Kicked {1}{U}", both) is its
    * own server-offered cast. The client only echoes it back.
    */
   readonly declaredCostIndices?: readonly number[]
+  readonly useFlashSacrifice?: boolean | null
   readonly additionalCostChoices?: Readonly<Record<string, number>>
   /**
    * Whether the spell's optional waterbend additional cost was elected (Avatar: The Last
@@ -230,6 +239,8 @@ export interface ActivateAbilityAction {
   readonly playerId: EntityId
   readonly sourceId: EntityId
   readonly abilityId: string
+  /** Decline an optional {0} power-up payment. */
+  readonly payPrintedCost?: boolean
   readonly targets?: readonly ChosenTarget[]
   /** Announcement-time modes. Absent/null asks the server to collect the choice before payment. */
   readonly chosenModes?: readonly number[] | null
@@ -264,6 +275,8 @@ export interface CycleCardAction {
   readonly type: 'CycleCard'
   readonly playerId: EntityId
   readonly cardId: EntityId
+  /** Decline an available {0} alternative and pay the ordinary cycling cost. */
+  readonly payPrintedCost?: boolean
   readonly paymentStrategy?: PaymentStrategy
   /**
    * Chosen X for an `{X}` cycling cost (Webstrike Elite's "Cycling {X}{G}{G}"), set by the
@@ -284,6 +297,8 @@ export interface TypecycleCardAction {
   readonly type: 'TypecycleCard'
   readonly playerId: EntityId
   readonly cardId: EntityId
+  /** Decline an available {0} alternative and pay the ordinary cycling cost. */
+  readonly payPrintedCost?: boolean
   readonly paymentStrategy?: PaymentStrategy
   /**
    * Which of the card's typecycling abilities (0-based, printed order) — a card may print several
@@ -497,6 +512,8 @@ export interface IgnoreStaticEffectAction {
   readonly playerId: EntityId
   readonly sourceId: EntityId
   readonly paymentStrategy?: PaymentStrategy
+  readonly sacrificeId?: EntityId | null
+  readonly exiledCards?: readonly EntityId[]
 }
 
 /** Pay a waiting delayed trigger's stop cost so it never triggers (CR 116.2c, Quenchable Fire). */

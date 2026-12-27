@@ -179,6 +179,122 @@ const SET_SYNERGIES: Record<string, SetSynergies> = {
       },
     ],
   },
+  TOR: {
+    setCode: 'TOR',
+    setName: 'Torment',
+    archetypes: [
+      {
+        name: 'Swamps',
+        colors: ['B'],
+        keyCard: 'Mind Sludge',
+        description: "Play as many Swamps as you can. Mind Sludge makes your opponent discard a card for each one, and Cabal Coffers turns them into extra black mana to grow a creature wearing Shade's Form.",
+      },
+      {
+        name: 'Guarded Fliers',
+        colors: ['W', 'U'],
+        keyCard: 'Hydromorph Gull',
+        description: 'Attack in the air with Mystic Familiar and Skywing Aven. When a removal spell targets one of your other creatures, sacrifice Hydromorph Gull to counter it.',
+      },
+      {
+        name: 'Early Threshold',
+        colors: ['U', 'B'],
+        keyCard: 'Boneshard Slasher',
+        description: 'Discard spare cards to Putrid Imp or Compulsion until your graveyard holds seven. Boneshard Slasher then attacks as a 3/3 flier for two mana, but you sacrifice it if anything targets it.',
+      },
+      {
+        name: 'Nightmares',
+        colors: ['B', 'R'],
+        creatureTypes: ['Nightmare'],
+        keyCard: 'Faceless Butcher',
+        description: 'Exile a blocker with Faceless Butcher, take a card with Mesmeric Fiend and slow your opponent down with Petravark. They get everything back when the Nightmares leave, so clear the way with burn and win quickly.',
+      },
+      {
+        name: 'Threshold Charge',
+        colors: ['R', 'G'],
+        keyCard: 'Centaur Chieftain',
+        description: 'Trade creatures and cast burn until your graveyard holds seven cards. Pardic Arsonist then enters with 3 damage for any target, and Centaur Chieftain gives your team +1/+1 and trample.',
+      },
+      {
+        name: 'Protection from Black',
+        colors: ['G', 'W'],
+        keyCard: 'Anurid Scavenger',
+        description: 'Send Anurid Scavenger past black blockers, and keep a card in your graveyard each upkeep to feed it. Strength of Isolation gives another attacker the same protection.',
+      },
+      {
+        name: 'Flashback Removal',
+        colors: ['W', 'B'],
+        keyCard: 'Crippling Fatigue',
+        description: "Get two uses out of each Crippling Fatigue and Spirit Flare. Each flashback costs 3 life, so Teroh's Faithful pays for one by itself.",
+      },
+      {
+        name: 'Madness Burn',
+        colors: ['U', 'R'],
+        keyCard: 'Violent Eruption',
+        description: 'Turn spare lands into fresh cards with Compulsion. Discard Violent Eruption instead and you can draw a card and split 4 damage between blockers for five mana.',
+      },
+      {
+        name: 'Graveyard Returns',
+        colors: ['B', 'G'],
+        keyCard: 'Restless Dreams',
+        description: 'Trade creatures early, then get them back with Restless Dreams or Cabal Surgeon. Discard Basking Rootwalla to pay for Restless Dreams and you can cast the Rootwalla for free.',
+      },
+      {
+        name: 'Fliers and Fire',
+        colors: ['R', 'W'],
+        keyCard: 'Aven Trooper',
+        description: 'Attack in the air with Mystic Familiar and Aven Trooper while burn clears the way. Discard Fiery Temper to the Trooper to cast it for one red mana and grow the Trooper too.',
+      },
+      {
+        name: 'Madness Creatures',
+        colors: ['G', 'U'],
+        keyCard: 'Arrogant Wurm',
+        description: 'Discard Arrogant Wurm to Aquamoeba and cast it for three mana, even during the opposing turn. Basking Rootwalla costs nothing that way, and Circular Logic costs one blue mana.',
+      },
+    ],
+  },
+  JUD: {
+    setCode: 'JUD',
+    setName: 'Judgment',
+    archetypes: [
+      {
+        name: 'Phantom Counters',
+        colors: ['G', 'W'],
+        keyCard: 'Phantom Nomad',
+        description: 'Give Phantom Nomad another +1/+1 counter with Ironshell Beetle. Enchant it with Elephant Guide to keep it attacking even after its counters run out.',
+      },
+      {
+        name: 'Birds',
+        colors: ['W', 'U'],
+        creatureTypes: ['Bird'],
+        keyCard: "Soulcatchers' Aerie",
+        description: "Follow Suntail Hawk with Aven Fogbringer and race in the air. Count opposing Birds before playing Soulcatchers' Aerie, since its bonus helps them too.",
+      },
+      {
+        name: 'Flying Bears',
+        colors: ['G', 'U'],
+        keyCard: 'Grizzly Fate',
+        description: 'Fill your graveyard with Mental Note to get four Bears from Grizzly Fate. Discard Wonder to Hapless Researcher and keep an Island in play to fly over blockers.',
+      },
+      {
+        name: 'Tokens and Burn',
+        colors: ['R', 'W'],
+        keyCard: 'Battle Screech',
+        description: 'Attack with the Birds from Battle Screech and use Lava Dart to pick off small fliers. Cast Lead Astray before blocks to tap two creatures and push through the last few points.',
+      },
+      {
+        name: 'Trample and First Strike',
+        colors: ['R', 'G'],
+        keyCard: 'Giant Warthog',
+        description: 'Use Harvester Druid to cast Giant Warthog a turn early. Sacrifice Liberated Dwarf after blocks to let the Warthog trample over a 5/5 and survive with first strike.',
+      },
+      {
+        name: 'Threshold Fliers',
+        colors: ['U', 'B'],
+        keyCard: 'Toxic Stench',
+        description: 'Attack with Wormfang Drake while Mental Note fills your graveyard. At seven cards, Toxic Stench can take down even the biggest nonblack flier.',
+      },
+    ],
+  },
   ONS: {
     setCode: 'ONS',
     setName: 'Onslaught',
@@ -492,6 +608,1072 @@ const SET_SYNERGIES: Record<string, SetSynergies> = {
         creatureTypes: ['Treefolk'],
         keyCard: 'Timber Protector',
         description: 'Towering Treefolk with huge toughness wall up the ground while lords and Treefolk payoffs turn them into threats. Pair with any color for removal or tricks.',
+      },
+    ],
+  },
+  VIS: {
+    setCode: 'VIS',
+    setName: 'Visions',
+    archetypes: [
+      {
+        name: 'Vigilant Fliers',
+        colors: ['W', 'U'],
+        keyCard: 'Tempest Drake',
+        description: "Tempest Drake attacks in the air and stays back to block. Use Jamuraan Lion and Man-o'-War to clear the way for your smaller fliers.",
+      },
+      {
+        name: 'Spell Tax',
+        colors: ['U', 'B'],
+        keyCard: 'Mundungu',
+        description: 'Mundungu makes tapping out risky. Use Undo to return two creatures, then keep Mundungu untapped to counter one as your opponent tries to rebuild.',
+      },
+      {
+        name: 'Land Denial',
+        colors: ['B', 'R'],
+        keyCard: 'Army Ants',
+        description: "Open with Fallen Askari and Suq'Ata Lancer, then trade spare lands with Army Ants to keep expensive blockers off the table. Save Fireblast to finish the race.",
+      },
+      {
+        name: 'Stampede',
+        colors: ['R', 'G'],
+        keyCard: 'Simoon',
+        description: 'Curve River Boa into larger attackers. Once blockers are declared, Simoon lets smaller attackers trade up and can clear several blockers at once.',
+      },
+      {
+        name: 'Creature Combat',
+        colors: ['G', 'W'],
+        keyCard: "Scalebane's Elite",
+        description: "Attack with Scalebane's Elite, then return a tapped Forest with Quirion Ranger to untap it for defence. The Ranger can also let Jamuraan Lion stop a second blocker.",
+      },
+    ],
+  },
+  HML: {
+    setCode: 'HML',
+    setName: 'Homelands',
+    archetypes: [
+      {
+        name: 'Serra’s Skies',
+        colors: ['W', 'U'],
+        keyCard: 'Serra Aviary',
+        description: 'Use Wall of Kelp to hold the ground. Attack with Mesa Falcon and Sea Sprite, and count opposing flyers before casting Serra Aviary.',
+      },
+      {
+        name: 'Sengir Control',
+        colors: ['U', 'B'],
+        keyCard: 'Giant Oyster',
+        description: 'Trap a tapped attacker with Giant Oyster. Add counters with Torture to bring it down faster.',
+      },
+      {
+        name: 'Ping and Punish',
+        colors: ['B', 'R'],
+        keyCard: 'Anaba Shaman',
+        description: 'Let Sengir Bats damage a blocker. Finish it off with Anaba Shaman or Dry Spell so the Bats grow.',
+      },
+      {
+        name: 'Minotaur Assault',
+        colors: ['R', 'G'],
+        keyCard: 'Anaba Spirit Crafter',
+        description: 'Build around Anaba Bodyguard and Anaba Shaman. Use Shrink to keep a Minotaur alive in combat.',
+      },
+      {
+        name: 'Forest Patrol',
+        colors: ['G', 'W'],
+        keyCard: 'Willow Priestess',
+        description: 'Put Willow Faerie or Faerie Noble into play at the end of the opponent’s turn. Protect the ground with Abbey Matron.',
+      },
+    ],
+  },
+  ALL: {
+    setCode: 'ALL',
+    setName: 'Alliances',
+    archetypes: [
+      {
+        name: 'Air and Ambush',
+        colors: ['W', 'U'],
+        keyCard: 'Energy Arc',
+        description: 'Attack with Wild Aesthir and Storm Crow. Save Energy Arc to untap your team and stop a counterattack.',
+      },
+      {
+        name: 'Library Control',
+        colors: ['U', 'B'],
+        keyCard: "Lim-D\u00fbl's Vault",
+        description: 'Use Stench of Decay to clear small attackers. Find the answer you need with Lim-Dûl’s Vault and draw it with Soldevi Sage.',
+      },
+      {
+        name: 'Discard and Return',
+        colors: ['B', 'R'],
+        keyCard: "Lim-D\u00fbl's Paladin",
+        description: 'Discard Death Spark to keep Lim-Dûl’s Paladin in play. Arrange a creature above the Spark to get it back.',
+      },
+      {
+        name: 'Trample Rush',
+        colors: ['R', 'G'],
+        keyCard: 'Surge of Strength',
+        description: 'Send in Gorilla Berserkers and Yavimaya Ants. Save Surge of Strength until the opponent commits their blockers.',
+      },
+      {
+        name: 'Build a Band',
+        colors: ['G', 'W'],
+        keyCard: "Nature's Blessing",
+        description: 'Turn spare lands into counters with Nature’s Blessing. Give a creature banding so you can assign combat damage on defense.',
+      },
+    ],
+  },
+  MIR: {
+    setCode: 'MIR',
+    setName: 'Mirage',
+    archetypes: [
+      {
+        name: 'Air Patrol',
+        colors: ['W', 'U'],
+        keyCard: 'Hazerider Drake',
+        description: 'Use Femeref Healer to protect your blockers while Hazerider Drake attacks overhead. Keep Tidal Wave ready for a big ground attacker.',
+      },
+      {
+        name: 'Vanishing Fliers',
+        colors: ['U', 'B'],
+        keyCard: 'Haunting Apparition',
+        description: 'Remove key blockers with Dark Banishing. Use Haunting Apparition and Merfolk Raiders to attack while the coast is clear.',
+      },
+      {
+        name: 'Burn and Flanking',
+        colors: ['B', 'R'],
+        keyCard: "Kaervek's Purge",
+        description: "Put the opponent on the defensive with flanking Knights. Kaervek's Purge turns their most expensive blocker into a final burst of damage.",
+      },
+      {
+        name: 'Survive the Twister',
+        colors: ['R', 'G'],
+        keyCard: 'Savage Twister',
+        description: 'Draft sturdy creatures and hold back a threat. Regenerate Jungle Troll before casting Savage Twister.',
+      },
+      {
+        name: 'Life Races',
+        colors: ['G', 'W'],
+        keyCard: 'Zebra Unicorn',
+        description: 'Attack with Zebra Unicorn to gain life, then untap it with Alarum to block. Bring in larger green creatures as the ground fills up.',
+      },
+    ],
+  },
+  WTH: {
+    setCode: 'WTH',
+    setName: 'Weatherlight',
+    archetypes: [
+      {
+        name: 'Air and Ground',
+        colors: ['W', 'U'],
+        keyCard: 'Cloud Djinn',
+        description: 'Hold off ground attacks with Foriysian Brigade while Duskrider Falcon and Cloud Djinn attack overhead.',
+      },
+      {
+        name: 'Graveyard Fuel',
+        colors: ['U', 'B'],
+        keyCard: 'Buried Alive',
+        description: 'Stock the graveyard for Barrow Ghoul with Buried Alive. Send Ophidian through when blockers phase out.',
+      },
+      {
+        name: 'Death Triggers',
+        colors: ['B', 'R'],
+        keyCard: 'Dingus Staff',
+        description: 'Trade creatures with Abyssal Gatekeeper and Bogardan Firefiend. Dingus Staff makes each death hurt its controller.',
+      },
+      {
+        name: 'Land Trades',
+        colors: ['R', 'G'],
+        keyCard: 'Fallow Wurm',
+        description: 'Discard a land to Fallow Wurm and return it with Harvest Wurm. Finish a race with Thunderbolt.',
+      },
+      {
+        name: 'Combat Tricks',
+        colors: ['G', 'W'],
+        keyCard: 'Familiar Ground',
+        description: 'Limit each attacker to one blocker with Familiar Ground. Use Briar Shield and Guided Strike to win those fights.',
+      },
+    ],
+  },
+  ICE: {
+    setCode: 'ICE',
+    setName: 'Ice Age',
+    archetypes: [
+      {
+        name: 'Kjeldoran Skies',
+        colors: ['W', 'U'],
+        keyCard: 'Wings of Aesthir',
+        description: 'Hold the ground with Shield Bearer and Glacial Wall. Give your largest attacker flying with Wings of Aesthir.',
+      },
+      {
+        name: 'Removal and Evasion',
+        colors: ['U', 'B'],
+        keyCard: 'Essence Vortex',
+        description: 'Attack with Abyssal Specter while Dark Banishing and Essence Vortex clear blockers.',
+      },
+      {
+        name: 'Direct Damage',
+        colors: ['B', 'R'],
+        keyCard: 'Fire Covenant',
+        description: 'Trade life for a clear battlefield with Fire Covenant. Finish the game with Soul Burn or Lava Burst.',
+      },
+      {
+        name: 'Big Creatures',
+        colors: ['R', 'G'],
+        keyCard: 'Giant Trap Door Spider',
+        description: 'Use Fyndhorn Elves to get ahead on mana. Keep Giant Trap Door Spider ready to catch an attacker while your Wurms attack.',
+      },
+      {
+        name: 'Bands and Reinforcements',
+        colors: ['G', 'W'],
+        keyCard: 'Hymn of Rebirth',
+        description: 'Block in groups with Kjeldoran Warrior and Woolly Spider. Return the best creature from either graveyard with Hymn of Rebirth.',
+      },
+    ],
+  },
+  CSP: {
+    setCode: 'CSP',
+    setName: 'Coldsnap',
+    archetypes: [
+      {
+        name: 'Frozen Skies',
+        colors: ['W', 'U'],
+        keyCard: 'Vanish into Memory',
+        description: 'Squall Drifter, Boreal Griffin and Frost Raptor attack in the air while Gelid Shackles and Frozen Solid lock down the ground. Vanish into Memory takes a blocker away for a turn and draws cards equal to its power.',
+      },
+      {
+        name: 'Snow Control',
+        colors: ['U', 'B'],
+        keyCard: 'Blizzard Specter',
+        description: 'Chill to the Bone and Rune Snag answer early threats, and Rimewind Taskmage taps down a permanent each turn once you control four snow permanents. Every hit from Blizzard Specter makes your opponent return a permanent to hand or discard a card.',
+      },
+      {
+        name: 'Sacrifice and Recover',
+        colors: ['B', 'R'],
+        keyCard: 'Deepfire Elemental',
+        description: 'Orcish Bloodpainter and Gutless Ghoul turn your creatures into damage and life, and each death lets you pay recover to get back Grim Harvest or Icefall. Later in the game, Deepfire Elemental spends your spare mana on destroying creatures and artifacts.',
+      },
+      {
+        name: 'Aurochs Stampede',
+        colors: ['R', 'G'],
+        creatureTypes: ['Aurochs'],
+        keyCard: 'Wilderness Elemental',
+        description: 'Bull Aurochs, Rimehorn Aurochs and Aurochs Herd each grow for every other Aurochs in the attack, and Aurochs Herd finds the next one. Skred and Surging Flame clear blockers, and Wilderness Elemental punishes an opponent who plays nonbasic lands.',
+      },
+      {
+        name: 'Growing Ranks',
+        colors: ['G', 'W'],
+        keyCard: 'Juniper Order Ranger',
+        description: 'Every creature you play after Juniper Order Ranger gets a +1/+1 counter and grows the Ranger as well. Surging Sentinels can bring extra copies along with ripple, and Kjeldoran War Cry wins combat for the whole team.',
+      },
+      {
+        name: 'Returning Martyrs',
+        colors: ['W', 'B'],
+        keyCard: 'Grim Harvest',
+        description: "Sacrifice Martyr of Sands or Martyr of Bones with Grim Harvest in your graveyard, pay its recover cost, and cast it to get the Martyr back. Krovikan Rot and Sun's Bounty return the same way in a slow, grinding deck.",
+      },
+      {
+        name: 'Skred Tempo',
+        colors: ['U', 'R'],
+        keyCard: 'Skred',
+        description: 'With enough snow permanents, Skred kills almost anything for one mana. Surging Flame and Rune Snag improve with every copy you draft, and Frost Raptor and Krovikan Mist win in the air.',
+      },
+      {
+        name: 'Snow Mana',
+        colors: ['B', 'G'],
+        keyCard: 'Chilling Shade',
+        description: 'Boreal Druid and Into the North add to your snow mana. Spend it on pumping Chilling Shade in the air and Boreal Centaur on the ground, and on regenerating Zombie Musher.',
+      },
+      {
+        name: 'Surging Assault',
+        colors: ['R', 'W'],
+        keyCard: 'Surging Sentinels',
+        description: 'Draft several copies of Surging Sentinels, Surging Flame and Kjeldoran War Cry, because each gets better the more of them you play. Goblin Rimerunner stops a blocker every turn to keep the attack going.',
+      },
+      {
+        name: 'Deep Winter',
+        colors: ['G', 'U'],
+        keyCard: 'Rimewind Taskmage',
+        description: 'Boreal Druid and Into the North help you reach the four snow permanents that switch on Rimewind Taskmage and Rimewind Cryomancer. Ronom Serpent holds the ground, and Adarkar Windform finishes the game in the air.',
+      },
+    ],
+  },
+  TSP: {
+    setCode: 'TSP',
+    setName: 'Time Spiral',
+    archetypes: [
+      {
+        name: 'Blink Skies',
+        colors: ['W', 'U'],
+        keyCard: 'Momentary Blink',
+        description: 'Riftwing Cloudskate, Cloudchaser Kestrel and Crookclaw Transmuter do something as they enter and then attack in the air, and Momentary Blink uses each of them again, twice with its blue flashback. Castle Raptors holds the ground while the fliers win the race.',
+      },
+      {
+        name: 'Flash Control',
+        colors: ['U', 'B'],
+        keyCard: 'Mystical Teachings',
+        description: 'Pass the turn with your mana up: Mystical Teachings finds any instant or flash card, from Tendrils of Corruption and Sudden Death to Draining Whelk, and does it again from the graveyard. Looter il-Kor and Careful Consideration keep the answers coming.',
+      },
+      {
+        name: 'Madness',
+        colors: ['B', 'R'],
+        keyCard: 'Strangling Soot',
+        description: 'Trespasser il-Vec, Urborg Syphon-Mage, Flowstone Channeler and Lightning Axe turn discarding into an advantage, casting Dark Withering and Gorgon Recluse for one or two mana. Strangling Soot and its flashback clear the way for the attackers.',
+      },
+      {
+        name: 'Sliver Rush',
+        colors: ['R', 'G'],
+        creatureTypes: ['Sliver'],
+        keyCard: 'Firewake Sliver',
+        description: 'Every Sliver shares its ability with the rest: Bonesplitter Sliver and Might Sliver make them all bigger, Two-Headed Sliver makes them hard to block, and Firewake Sliver lets new arrivals attack at once. Gemhide Sliver fixes your mana for Slivers in other colours.',
+      },
+      {
+        name: 'Thallids',
+        colors: ['B', 'G'],
+        creatureTypes: ['Fungus', 'Saproling'],
+        keyCard: 'Deathspore Thallid',
+        description: 'Thallid Germinator, Deathspore Thallid and Savage Thallid grow spore counters into Saprolings, and Sporesower Thallid feeds every Fungus at once. Sacrifice the tokens to shrink blockers and grow attackers, or let Thelonite Hermit pump the whole team.',
+      },
+      {
+        name: 'Flanking Knights',
+        colors: ['R', 'W'],
+        creatureTypes: ['Knight'],
+        keyCard: 'Cavalry Master',
+        description: 'Benalish Cavalry, Blazing Blade Askari and Knight of the Holy Nimbus shrink whatever blocks them, and Cavalry Master gives them flanking a second time. Rift Bolt and Griffin Guide finish what the early Knights start.',
+      },
+      {
+        name: 'Storm',
+        colors: ['U', 'R'],
+        keyCard: 'Empty the Warrens',
+        description: 'Suspend Rift Bolt and Errant Ephemeron so they arrive on the turn you want, chain cheap spells like Think Twice and Snapback, then copy Empty the Warrens or Grapeshot for each one. Coal Stoker\'s mana makes the big turn bigger.',
+      },
+    ],
+  },
+  TMP: {
+    setCode: 'TMP',
+    setName: 'Tempest',
+    archetypes: [
+      {
+        name: 'Sky Patrol',
+        colors: ['W', 'U'],
+        keyCard: 'Sky Spirit',
+        description: 'Use first strike to hold the ground and race with Sky Spirit and Soltari Trooper. Keep mana open for Capsize.',
+      },
+      {
+        name: 'Shadow and Discard',
+        colors: ['U', 'B'],
+        keyCard: 'Lobotomy',
+        description: 'Attack through blockers with Dauthi Horror and Thalakos Seer. Strip a key answer with Lobotomy before committing another threat.',
+      },
+      {
+        name: 'Sacrifice and Burn',
+        colors: ['B', 'R'],
+        keyCard: 'Spontaneous Combustion',
+        description: 'Trade a small creature for a sweeper with Spontaneous Combustion. Use Kindle or Goblin Bombardment to finish the opponent.',
+      },
+      {
+        name: 'Wurms and Burn',
+        colors: ['R', 'G'],
+        keyCard: 'Segmented Wurm',
+        description: 'Accelerate into Segmented Wurm with Harrow. Clear blockers with burn and save targeted pump spells for other attackers.',
+      },
+      {
+        name: 'First Strike',
+        colors: ['G', 'W'],
+        keyCard: 'Ranger en-Vec',
+        description: 'Force difficult blocks with Ranger en-Vec and Talon Sliver. Buy back Elvish Fury to keep winning combat.',
+      },
+    ],
+  },
+  EXO: {
+    setCode: 'EXO',
+    setName: 'Exodus',
+    archetypes: [
+      {
+        name: 'Flying Patrol',
+        colors: ['W', 'U'],
+        keyCard: 'Shackles',
+        description: 'Keep a ground attacker tapped with Shackles. Send Welkin Hawk and Whiptongue Frog over the defenders.',
+      },
+      {
+        name: 'Shadow and Cards',
+        colors: ['U', 'B'],
+        keyCard: 'Curiosity',
+        description: 'Put Curiosity on a shadow attacker. Use spare cards to fuel Thalakos Drifters or buy back Forbid.',
+      },
+      {
+        name: 'Discard for Damage',
+        colors: ['B', 'R'],
+        keyCard: 'Ogre Shaman',
+        description: 'Play the cards you need before discarding at random to Ogre Shaman. Clear blockers for Carnophage and Dauthi Jackal.',
+      },
+      {
+        name: 'Big Attackers',
+        colors: ['R', 'G'],
+        keyCard: 'Crashing Boars',
+        description: 'Use Wood Elves to reach Crashing Boars. The defender picks a blocker, so save Sonic Burst for a large one.',
+      },
+      {
+        name: 'Counters and Fliers',
+        colors: ['G', 'W'],
+        keyCard: 'Spike Rogue',
+        description: 'Move Spike counters onto Welkin Hawk or Soltari Visionary. Hold Kor Chant for a race.',
+      },
+      {
+        name: 'Shadow Race',
+        colors: ['W', 'B'],
+        keyCard: 'Dauthi Warlord',
+        description: 'Dauthi Warlord grows with every shadow creature. Use Soul Warden to gain time and Slaughter to clear opposing shadow blockers.',
+      },
+      {
+        name: 'Spell Recursion',
+        colors: ['U', 'R'],
+        keyCard: 'Anarchist',
+        description: 'Return Aether Tide with Anarchist to clear the board for a flying attack. Use Scrivener to recover Sonic Burst.',
+      },
+      {
+        name: 'Graveyard Value',
+        colors: ['B', 'G'],
+        keyCard: "Death's Duet",
+        description: 'Discard creatures to Vampire Hounds and recover them with Death’s Duet. Wood Elves supplies mana to cast both creatures again.',
+      },
+      {
+        name: 'Fast Reinforcements',
+        colors: ['R', 'W'],
+        keyCard: 'Pegasus Stampede',
+        description: 'Lead with Raging Goblin and cheap white attackers. Trade spare lands for flying tokens with Pegasus Stampede.',
+      },
+      {
+        name: 'Creatures on Demand',
+        colors: ['G', 'U'],
+        keyCard: 'Merfolk Looter',
+        description: 'Use Merfolk Looter to find creatures, then turn extra cards into shadow attacks with Thalakos Drifters. Shift Spike counters onto evasive threats.',
+      },
+    ],
+  },
+  STH: {
+    setCode: 'STH',
+    setName: 'Stronghold',
+    archetypes: [
+      {
+        name: 'Protected Flyers',
+        colors: ['W', 'U'],
+        keyCard: 'Crystalline Sliver',
+        description: 'Hold the ground with Wall of Tears and attack with Cloud Spirit. Use Crystalline Sliver to protect Slivers once your targeted tricks have resolved.',
+      },
+      {
+        name: 'Evasion and Escape',
+        colors: ['U', 'B'],
+        keyCard: 'Hibernation Sliver',
+        description: 'Use Dauthi Trapper to sneak past blockers. Keep life in reserve to return a Sliver in response to removal.',
+      },
+      {
+        name: 'Sacrifice and Burn',
+        colors: ['B', 'R'],
+        keyCard: 'Acidic Sliver',
+        description: 'Make tokens with Lab Rats to feed Stronghold Assassin. Sacrifice blocked Slivers to Acidic Sliver to deal the final points.',
+      },
+      {
+        name: 'Pressure and Pump',
+        colors: ['R', 'G'],
+        keyCard: 'Spined Sliver',
+        description: 'Attack with Spined Sliver and Spike Worker. Move counters after blocks and keep Shock ready for a larger blocker.',
+      },
+      {
+        name: 'Damage Control',
+        colors: ['G', 'W'],
+        keyCard: 'Victual Sliver',
+        description: 'Redirect damage from Warrior en-Kor to Wall of Blossoms. Grow your attackers with Spike counters and cash in a doomed Sliver for life.',
+      },
+    ],
+  },
+  ULG: {
+    setCode: 'ULG',
+    setName: "Urza's Legacy",
+    archetypes: [
+      {
+        name: 'Wings and Wards',
+        colors: ['W', 'U'],
+        keyCard: 'Sustainer of the Realm',
+        description: 'Protect your fliers with Mother of Runes. Hold back Sustainer of the Realm when you need a larger blocker.',
+      },
+      {
+        name: 'Echo Value',
+        colors: ['U', 'B'],
+        keyCard: 'Raven Familiar',
+        description: 'Find a card with Raven Familiar. Sacrifice it to Phyrexian Broodlings before paying echo.',
+      },
+      {
+        name: 'Last Shots',
+        colors: ['B', 'R'],
+        keyCard: 'Ghitu Slinger',
+        description: 'Use Ghitu Slinger and Bone Shredder to clear blockers. Get them back with Unearth for a second pass.',
+      },
+      {
+        name: 'Trampling Rush',
+        colors: ['R', 'G'],
+        keyCard: 'Rancor',
+        description: 'Give Pygmy Pyrosaur trample with Rancor. Pump it after blockers are declared to push damage through.',
+      },
+      {
+        name: 'Land Ambush',
+        colors: ['G', 'W'],
+        keyCard: 'Treetop Village',
+        description: 'Animate Treetop Village before declaring attackers. Hope and Glory can untap it and a second attacker after blocks.',
+      },
+      {
+        name: 'Recurring Sacrifices',
+        colors: ['W', 'B'],
+        keyCard: 'Phyrexian Reclamation',
+        description: 'Gain life with Radiant’s Dragoons and spend it on Phyrexian Reclamation to reuse your echo creatures.',
+      },
+      {
+        name: 'Tap and Untap',
+        colors: ['U', 'R'],
+        keyCard: 'Goblin Medics',
+        description: 'Tap Goblin Medics by attacking. Use Snap to return a blocker and untap two lands for another spell.',
+      },
+      {
+        name: 'Squirrel Supply',
+        colors: ['B', 'G'],
+        keyCard: 'Deranged Hermit',
+        description: 'Feed spare Squirrels to Phyrexian Broodlings. Unearth Yavimaya Granger to find another land.',
+      },
+      {
+        name: 'First Strike',
+        colors: ['R', 'W'],
+        keyCard: 'Knighthood',
+        description: 'Use Knighthood to threaten first strike, then spend spare mana on Ghitu War Cry after blockers are declared.',
+      },
+      {
+        name: 'Open Mana',
+        colors: ['G', 'U'],
+        keyCard: 'Simian Grunts',
+        description: 'Pass with mana for Miscalculation. If your opponent holds back, cast Simian Grunts at the end of their turn.',
+      },
+    ],
+  },
+  USG: {
+    setCode: 'USG',
+    setName: "Urza's Saga",
+    archetypes: [
+      {
+        name: 'Air Patrol',
+        colors: ['W', 'U'],
+        keyCard: 'Pegasus Charger',
+        description: 'Block on the ground with Fog Bank. Send Pegasus Charger and Pendrell Drake over the blockers.',
+      },
+      {
+        name: 'Cycling and Revival',
+        colors: ['U', 'B'],
+        keyCard: 'Victimize',
+        description: 'Cycle Drifting Djinn or Sandbar Serpent early. Sacrifice Ravenous Skirge to Victimize to bring two creatures back.',
+      },
+      {
+        name: 'Goblins for the Ghoul',
+        colors: ['B', 'R'],
+        keyCard: 'Phyrexian Ghoul',
+        description: 'Turn Goblin Offensive tokens into extra damage with Phyrexian Ghoul. Save Arc Lightning for blockers.',
+      },
+      {
+        name: 'Echo Attack',
+        colors: ['R', 'G'],
+        keyCard: 'Acridian',
+        description: 'Cast Acridian early and pay echo before adding another attacker. Use Falter to get past a crowded defense.',
+      },
+      {
+        name: 'Returning Auras',
+        colors: ['G', 'W'],
+        keyCard: 'Monk Idealist',
+        description: 'Put Blanchwood Armor on a flier. Recover it with Monk Idealist if the creature dies.',
+      },
+      {
+        name: 'Pestilence Control',
+        colors: ['W', 'B'],
+        keyCard: 'Pestilence',
+        description: 'Keep Disciple of Grace in play through repeated Pestilence activations. Use Congregate before clearing the board.',
+      },
+      {
+        name: 'Crab and Study',
+        colors: ['U', 'R'],
+        keyCard: 'Hermetic Study',
+        description: 'Enchant Horseshoe Crab with Hermetic Study. Spend blue mana to untap it and finish larger targets with Shower of Sparks.',
+      },
+      {
+        name: 'Graveyard Harvest',
+        colors: ['B', 'G'],
+        keyCard: 'Fecundity',
+        description: 'Sacrifice expendable creatures to Phyrexian Ghoul with Fecundity in play. Rebuild with Victimize.',
+      },
+      {
+        name: 'First Strike',
+        colors: ['R', 'W'],
+        keyCard: 'Angelic Page',
+        description: 'Boost Pegasus Charger with Angelic Page before first strike damage. Use Heat Ray to remove a larger blocker.',
+      },
+      {
+        name: 'Untapped Mana',
+        colors: ['G', 'U'],
+        keyCard: 'Peregrine Drake',
+        description: 'Enchant a land with Fertile Ground. Untap it with Peregrine Drake to cast another spell in the same turn.',
+      },
+    ],
+  },
+  ODY: {
+    setCode: 'ODY',
+    setName: 'Odyssey',
+    archetypes: [
+      {
+        name: 'Birds and tempo',
+        colors: ['W', 'U'],
+        keyCard: 'Soulcatcher',
+        description: 'Fly over ground blockers with Aven Fisher. Tap down opposing fliers with Nomad Decoy, or trade Birds to grow Soulcatcher.',
+      },
+      {
+        name: 'Psychatog control',
+        colors: ['U', 'B'],
+        keyCard: 'Psychatog',
+        description: 'Use Cephalid Looter to find Ghastly Demise and fill your graveyard. Exile pairs of cards to Psychatog when an attack can end the game.',
+      },
+      {
+        name: 'Removal and reach',
+        colors: ['B', 'R'],
+        keyCard: 'Shower of Coals',
+        description: 'Trade creatures early and use Firebolt twice. With seven cards in your graveyard, Shower of Coals deals 4 damage to each of three targets.',
+      },
+      {
+        name: 'Big attacks',
+        colors: ['R', 'G'],
+        keyCard: 'Crashing Centaur',
+        description: 'Attack with Wild Mongrel and Crashing Centaur. Discard Roar of the Wurm for a combat bonus, then cast it from your graveyard.',
+      },
+      {
+        name: 'Squirrel swarm',
+        colors: ['G', 'W'],
+        keyCard: 'Squirrel Nest',
+        description: 'Build up Squirrels with Squirrel Nest. Use Nomad Decoy to open a path for the team or close the game with Overrun.',
+      },
+      {
+        name: 'Sacrifice and recovery',
+        colors: ['W', 'B'],
+        keyCard: 'Malevolent Awakening',
+        description: 'Sacrifice Aven Fisher to Malevolent Awakening to draw a card and recover a creature. Gravedigger can bring the Fisher back.',
+      },
+      {
+        name: 'Spells twice',
+        colors: ['U', 'R'],
+        keyCard: 'Recoup',
+        description: 'Discard Firebolt to Cephalid Looter and cast it with flashback. Save Recoup for a sorcery like Concentrate that has no flashback of its own.',
+      },
+      {
+        name: 'Graveyard value',
+        colors: ['B', 'G'],
+        keyCard: 'Beast Attack',
+        description: 'Sacrifice Diligent Farmhand for a land and a stronger Muscle Burst. Get two threats out of Beast Attack and bring back creatures with Morgue Theft.',
+      },
+      {
+        name: 'First strike and burn',
+        colors: ['R', 'W'],
+        keyCard: 'Spark Mage',
+        description: 'Attack with Patrol Hound and threaten first strike. Clear a blocker with Flame Burst so Spark Mage can hit the player and deal another point to a creature.',
+      },
+      {
+        name: 'Threshold and flashback',
+        colors: ['G', 'U'],
+        keyCard: 'Roar of the Wurm',
+        description: 'Use Careful Study and Cephalid Looter to put Roar of the Wurm into the graveyard. Watch the count before flashing it back so Werebear stays a 4/4.',
+      },
+    ],
+  },
+  APC: {
+    setCode: 'APC',
+    setName: 'Apocalypse',
+    archetypes: [
+      {
+        name: 'Life and Discard',
+        colors: ['W', 'B'],
+        keyCard: "Gerrard's Verdict",
+        description: 'Cast Gerrard’s Verdict early while your opponent still needs lands. Put Soul Link on Putrid Warrior to gain life when it deals damage and again when it takes damage.',
+      },
+      {
+        name: 'Dagger and Fire',
+        colors: ['U', 'R'],
+        keyCard: 'Minotaur Illusionist',
+        description: 'Put Quicksilver Dagger on a spare creature to draw cards while Razorfin Hunter picks off small threats. Give Minotaur Illusionist +2/+0 with Ceta Disciple before sacrificing it to deal 5 damage.',
+      },
+      {
+        name: 'Mana and Muscle',
+        colors: ['B', 'G'],
+        keyCard: 'Ebony Treefolk',
+        description: 'Use Llanowar Dead to cast Penumbra Kavu a turn early. Keep black and green mana open to pump Ebony Treefolk or cast Consume Strength after blocks.',
+      },
+      {
+        name: 'Charging In',
+        colors: ['R', 'W'],
+        keyCard: 'Flowstone Charger',
+        description: 'Attack with Flowstone Charger as a 5/2. Use Manacles of Decay to keep a blocker out of the way or sacrifice Goblin Legionnaire to protect the Charger in combat.',
+      },
+      {
+        name: 'Fliers and Saprolings',
+        colors: ['G', 'U'],
+        keyCard: 'Aether Mutation',
+        description: 'Attack with Gaea’s Skyfolk while Jungle Barrier holds the ground. Return an expensive blocker with Aether Mutation, then cast Strength of Night when your Saprolings attack.',
+      },
+      {
+        name: 'Dega Lifegain',
+        colors: ['W', 'B', 'R'],
+        keyCard: 'Dega Sanctuary',
+        description: 'With Putrid Warrior and Goblin Legionnaire in play, Dega Sanctuary gives you 4 life on your upkeep. Spend 3 of it to regenerate a Degavolver kicked with black mana.',
+      },
+      {
+        name: 'Ceta Card Draw',
+        colors: ['U', 'R', 'G'],
+        keyCard: 'Ceta Sanctuary',
+        description: 'Keep Razorfin Hunter and Gaea’s Skyfolk in play to draw two cards and discard one on your upkeep with Ceta Sanctuary. Look for Jilt to clear two blockers.',
+      },
+      {
+        name: 'Necra Attrition',
+        colors: ['B', 'G', 'W'],
+        keyCard: 'Necra Sanctuary',
+        description: 'Hold the ground with Llanowar Dead and Coalition Honor Guard while Necra Sanctuary takes 3 life from your opponent on your upkeep. Keep white mana open for Necra Disciple to protect a blocker.',
+      },
+      {
+        name: 'Raka Air Force',
+        colors: ['R', 'W', 'U'],
+        keyCard: 'Raka Sanctuary',
+        description: 'Standard Bearer and Coastal Drake let Raka Sanctuary deal 3 damage to a creature on your upkeep. Watch out when the other side is empty, since you must still choose a target.',
+      },
+      {
+        name: 'Ana Assault',
+        colors: ['G', 'U', 'B'],
+        keyCard: 'Ana Sanctuary',
+        description: 'Llanowar Dead supplies black mana and counts as a black permanent. Add Gaea’s Skyfolk and Ana Sanctuary can send a 7/7 flier into combat each turn.',
+      },
+    ],
+  },
+  DST: {
+    setCode: 'DST',
+    setName: 'Darksteel',
+    archetypes: [
+      {
+        name: 'Equipment in the air',
+        colors: ['W', 'U'],
+        keyCard: 'Emissary of Hope',
+        description: 'Equip Emissary of Hope with Vulshok Morningstar and race in the air. Tap a blocker with Leonin Bola before attacking.',
+      },
+      {
+        name: 'Evasive pressure',
+        colors: ['U', 'B'],
+        keyCard: 'Emissary of Despair',
+        description: 'Force a repeat draw with Chittering Rats. Keep Emissary of Despair attacking and use Echoing Decay on a flying blocker.',
+      },
+      {
+        name: 'Modular sacrifice',
+        colors: ['B', 'R'],
+        keyCard: 'Vulshok War Boar',
+        description: 'Feed Arcbound Worker to Vulshok War Boar. Move the counter onto Dross Golem so it can hit harder through a narrow defense.',
+      },
+      {
+        name: 'Break through artifacts',
+        colors: ['R', 'G'],
+        keyCard: 'Oxidize',
+        description: 'Open a path for Vulshok War Boar with Oxidize. Save Barbed Lightning for the creatures that Tel-Jilad Outrider cannot slip past.',
+      },
+      {
+        name: 'Protected attackers',
+        colors: ['G', 'W'],
+        keyCard: 'Stand Together',
+        description: 'Equip Auriok Glaivemaster and attack alongside Tel-Jilad Outrider. Spread counters with Stand Together after blocks.',
+      },
+      {
+        name: 'Steal their gear',
+        colors: ['W', 'B'],
+        keyCard: 'Murderous Spoils',
+        description: 'Use Murderous Spoils on an equipped creature, then move the stolen gear onto Grimclaw Bats or Auriok Glaivemaster.',
+      },
+      {
+        name: 'Power out artifacts',
+        colors: ['U', 'R'],
+        keyCard: 'Fireball',
+        description: 'Spend Vedalken Engineer mana on large artifact creatures. Use Krark-Clan Stoker to turn a spare artifact into two more points of Fireball damage.',
+      },
+      {
+        name: 'Hold the ground',
+        colors: ['B', 'G'],
+        keyCard: 'Infested Roothold',
+        description: 'Block artifact creatures with Infested Roothold. Use its Insects to buy time for Grimclaw Bats and Essence Drain.',
+      },
+      {
+        name: 'Equipment rush',
+        colors: ['R', 'W'],
+        keyCard: 'Test of Faith',
+        description: 'Attack early with Auriok Glaivemaster wearing Vulshok Morningstar. Turn a close combat into permanent growth with Test of Faith.',
+      },
+      {
+        name: 'Build a trampler',
+        colors: ['G', 'U'],
+        keyCard: 'Arcbound Crusher',
+        description: 'Cast Arcbound Crusher early with Vedalken Engineer. Follow it with cheap artifacts and keep Echoing Courage ready for combat.',
+      },
+    ],
+  },
+  PCY: {
+    setCode: 'PCY',
+    setName: 'Prophecy',
+    archetypes: [
+      {
+        name: 'Flying Patrol',
+        colors: ['W', 'U'],
+        keyCard: 'Diving Griffin',
+        description: 'Attack with Diving Griffin and leave it up to block. Use Rhystic Deluge to tap a blocker or force the opponent to spend mana.',
+      },
+      {
+        name: 'Hand Pressure',
+        colors: ['U', 'B'],
+        keyCard: 'Chilling Apparition',
+        description: 'Use Rhystic Deluge to tap blockers so Chilling Apparition connects. Once an opponent’s hand is empty, Avatar of Will costs only two blue mana.',
+      },
+      {
+        name: 'Finishing Blows',
+        colors: ['B', 'R'],
+        keyCard: 'Rhystic Lightning',
+        description: 'Keep opposing creatures small with Greel’s Caress and Steal Strength. Save Rhystic Lightning for a bigger target when its controller taps out.',
+      },
+      {
+        name: 'Tapped Out',
+        colors: ['R', 'G'],
+        keyCard: 'Scoria Cat',
+        description: 'Spend your mana before combat to grow Scoria Cat and Spur Grappler. Silt Crawler taps the rest of your lands when it enters.',
+      },
+      {
+        name: 'Protected Growth',
+        colors: ['G', 'W'],
+        keyCard: 'Troubled Healer',
+        description: 'Put counters on small attackers with Thrive. Keep a land to sacrifice to Troubled Healer if a blocker would trade.',
+      },
+      {
+        name: 'Combat Taxes',
+        colors: ['W', 'B'],
+        keyCard: 'Soul Charmer',
+        description: 'Attack with Soul Charmer and Death Charmer when your opponent has little mana left. Steal Strength can swing two blocks at once.',
+      },
+      {
+        name: 'Clear the Way',
+        colors: ['U', 'R'],
+        keyCard: 'Gulf Squid',
+        description: 'Tap opposing lands with Gulf Squid to let Veteran Brawlers attack. Follow up with Rhystic Lightning while the opponent cannot pay.',
+      },
+      {
+        name: 'Graveyard Resources',
+        colors: ['B', 'G'],
+        keyCard: 'Soul Strings',
+        description: 'Trade creatures early to grow an Elephant Resurgence token. Wait for opponents to spend their mana before casting Soul Strings.',
+      },
+      {
+        name: 'Last Land',
+        colors: ['R', 'W'],
+        keyCard: 'Fault Riders',
+        description: 'Attack with Fault Riders and keep Troubled Healer ready. Sacrifice a land for first strike or damage prevention after blockers are declared.',
+      },
+      {
+        name: 'Rhystic Pressure',
+        colors: ['G', 'U'],
+        keyCard: 'Vintara Elephant',
+        description: 'Attack with Vintara Elephant. If your opponent spends three mana to take away trample, cast a Rhystic spell after combat.',
+      },
+    ],
+  },
+  NEM: {
+    setCode: 'NEM',
+    setName: 'Nemesis',
+    archetypes: [
+      {
+        name: 'Flying Rebels',
+        colors: ['W', 'U'],
+        keyCard: 'Defiant Falcon',
+        description: 'Use Defiant Falcon to find Defiant Vanguard. Hold the ground with the Vanguard while Cloudskate attacks overhead.',
+      },
+      {
+        name: 'Fading Fliers',
+        colors: ['U', 'B'],
+        keyCard: 'Cloudskate',
+        description: 'Attack with Cloudskate and clear the air with Seal of Doom. Recast a fading flier after bouncing it with Seal of Removal.',
+      },
+      {
+        name: 'Repeatable Damage',
+        colors: ['B', 'R'],
+        keyCard: 'Arc Mage',
+        description: 'Use Arc Mage and Plague Witch to wear down blockers. Turn excess lands into damage and keep Seal of Doom for bigger threats.',
+      },
+      {
+        name: 'Laccolith Attacks',
+        colors: ['R', 'G'],
+        keyCard: 'Laccolith Grunt',
+        description: 'Attack with Laccolith Grunt and a Seal of Strength in play. Sacrifice the Seal in response to the blocked trigger to take down a larger creature.',
+      },
+      {
+        name: 'Rebel Stampede',
+        colors: ['G', 'W'],
+        keyCard: 'Stampede Driver',
+        description: 'Find Rebels with Defiant Falcon and Defiant Vanguard. Discard a spare card to Stampede Driver to push damage past blockers.',
+      },
+      {
+        name: 'Recruiting Rivals',
+        colors: ['W', 'B'],
+        keyCard: 'Rathi Intimidator',
+        description: 'Use Rathi Intimidator and Defiant Falcon to recruit at the end of the opposing turn. Sacrifice spare recruits to Fanatical Devotion to protect a recruiter.',
+      },
+      {
+        name: 'Open Skies',
+        colors: ['U', 'R'],
+        keyCard: 'Seal of Fire',
+        description: 'Play Seal of Fire early and tap out for Stronghold Zeppelin. Use the Seal or Submerge to clear a blocker.',
+      },
+      {
+        name: 'Fading Sacrifices',
+        colors: ['B', 'G'],
+        keyCard: 'Blastoderm',
+        description: 'Attack with Blastoderm while it has time left. Sacrifice it to Mind Slash before it fades away.',
+      },
+      {
+        name: 'First Strike',
+        colors: ['R', 'W'],
+        keyCard: 'Lashknife',
+        description: 'Give a Laccolith first strike with Lashknife. When blocked, choose between winning combat and dealing damage to a different creature.',
+      },
+      {
+        name: 'Second Wind',
+        colors: ['G', 'U'],
+        keyCard: 'Seal of Removal',
+        description: 'Save Seal of Removal for your own Skyshroud Behemoth or Cloudskate. Return it before the last upkeep trigger resolves and cast it again.',
+      },
+    ],
+  },
+  MMQ: {
+    setCode: 'MMQ',
+    setName: 'Mercadian Masques',
+    archetypes: [
+      {
+        name: 'Flying Rebels',
+        colors: ['W', 'U'],
+        keyCard: 'Ramosian Sergeant',
+        description: 'Use Ramosian Sergeant to recruit a ground force while Rishadan Airship attacks overhead. Keep mana up for Counterspell or a search.',
+      },
+      {
+        name: 'Mercenary Disruption',
+        colors: ['U', 'B'],
+        keyCard: 'Cateran Kidnappers',
+        description: 'Recruit smaller Mercenaries with Cateran Kidnappers. Bounce an expensive blocker with Waterfront Bouncer before attacking.',
+      },
+      {
+        name: 'Repeatable Removal',
+        colors: ['B', 'R'],
+        keyCard: 'Kris Mage',
+        description: 'Pick off small creatures with Kris Mage and save Vendetta for bigger threats. Discard Squee, Goblin Nabob each turn for extra shots.',
+      },
+      {
+        name: 'Fast Giants',
+        colors: ['R', 'G'],
+        keyCard: 'Hickory Woodlot',
+        description: 'Spend Hickory Woodlot counters to cast large creatures early. Clear the last blocker with Thunderclap.',
+      },
+      {
+        name: 'Rebel Reinforcements',
+        colors: ['G', 'W'],
+        keyCard: 'Ramosian Lieutenant',
+        description: 'Fetch Rebels with Ramosian Lieutenant and hold up Invigorate. Spidersilk Armor lets the smaller recruits block fliers.',
+      },
+      {
+        name: 'Rival Recruiters',
+        colors: ['W', 'B'],
+        keyCard: 'Cateran Brute',
+        description: 'Use Cateran Brute and Ramosian Sergeant to find creatures in both colors. Arrest keeps a larger threat out of combat.',
+      },
+      {
+        name: 'Spellshaper Tempo',
+        colors: ['U', 'R'],
+        keyCard: 'Waterfront Bouncer',
+        description: 'Bounce a blocker with Waterfront Bouncer, then attack with Rishadan Airship. Discard spare lands to Kris Mage for damage.',
+      },
+      {
+        name: 'Graveyard Recycling',
+        colors: ['B', 'G'],
+        keyCard: 'Undertaker',
+        description: 'Discard excess lands to Undertaker to replay Highway Robber or Silverglade Elemental. Use their entry abilities to pull ahead.',
+      },
+      {
+        name: 'Wide Attacks',
+        colors: ['R', 'W'],
+        keyCard: 'Ramosian Rally',
+        description: 'Recruit blockers at the end of the opposing turn, then attack in numbers. Tap a fresh creature to cast Ramosian Rally without spending mana.',
+      },
+      {
+        name: 'Spare Lands',
+        colors: ['G', 'U'],
+        keyCard: 'Silverglade Pathfinder',
+        description: 'Trade spare cards for lands with Silverglade Pathfinder, then use the mana for large threats. Keep Waterfront Bouncer ready to break up a double block.',
+      },
+    ],
+  },
+  UDS: {
+    setCode: 'UDS',
+    setName: "Urza's Destiny",
+    archetypes: [
+      {
+        name: 'Enchanted Fliers',
+        colors: ['W', 'U'],
+        keyCard: 'Fledgling Osprey',
+        description: 'Put Capashen Standard on Fledgling Osprey to send it over blockers. Cash in the Aura for a card if the creature is about to die.',
+      },
+      {
+        name: 'Evasive Saboteurs',
+        colors: ['U', 'B'],
+        keyCard: 'Sigil of Sleep',
+        description: 'Enchant Metathran Soldier with Sigil of Sleep to bounce a blocker. Replay Ravenous Rats with Rescue to attack the hand as well.',
+      },
+      {
+        name: 'Sacrifice Outlets',
+        colors: ['B', 'R'],
+        keyCard: 'Attrition',
+        description: 'Feed Goblin Marshal tokens to Attrition. Sacrifice the Marshal before its echo payment to get two more Goblins.',
+      },
+      {
+        name: 'Trample and Burn',
+        colors: ['R', 'G'],
+        keyCard: 'Scent of Cinder',
+        description: 'Clear a blocker with Scent of Cinder before casting more red creatures. Attack with Goliath Beetle and use Ivy Seer to push damage through.',
+      },
+      {
+        name: 'Growing Auras',
+        colors: ['G', 'W'],
+        keyCard: 'Yavimaya Enchantress',
+        description: 'Grow Yavimaya Enchantress with Momentum. Leave mana to sacrifice Capashen Standard if its host faces removal.',
+      },
+      {
+        name: 'Death Triggers',
+        colors: ['W', 'B'],
+        keyCard: 'Chime of Night',
+        description: 'Enchant a disposable creature with Chime of Night, then sacrifice it to Attrition to destroy two nonblack creatures.',
+      },
+      {
+        name: 'Tap and Attack',
+        colors: ['U', 'R'],
+        keyCard: 'Opposition',
+        description: 'Use Goblin Marshal tokens to tap blockers with Opposition. Leave a blue card in hand for Brine Seer.',
+      },
+      {
+        name: 'Graveyard Value',
+        colors: ['B', 'G'],
+        keyCard: 'Yavimaya Elder',
+        description: 'Sacrifice Yavimaya Elder for cards and lands. Apprentice Necromancer can bring it back for another trip to the graveyard.',
+      },
+      {
+        name: 'Goblin Assault',
+        colors: ['R', 'W'],
+        keyCard: 'Trumpet Blast',
+        description: 'Build a board with Goblin Marshal. After blocks, cast Trumpet Blast to turn small attackers into serious threats.',
+      },
+      {
+        name: 'Card Advantage',
+        colors: ['G', 'U'],
+        keyCard: 'Thieving Magpie',
+        description: 'Draw extra cards with Thieving Magpie. Use Ivy Seer to turn the green cards you keep into combat tricks.',
       },
     ],
   },
@@ -1364,6 +2546,72 @@ const SET_SYNERGIES: Record<string, SetSynergies> = {
         colors: ['G', 'U'],
         keyCard: 'Genghis Frog',
         description: 'Mutants make Mutagen tokens that you sacrifice to put +1/+1 counters on your creatures, while Lessons from Life keeps the land drops coming. A ramp-and-counters midrange deck that wins with big tramplers.',
+      },
+    ],
+  },
+  PLS: {
+    setCode: 'PLS',
+    setName: 'Planeshift',
+    archetypes: [
+      {
+        name: 'Returning Fliers',
+        colors: ['W', 'U'],
+        keyCard: 'Sawtooth Loon',
+        description: 'Return Hunting Drake with Sawtooth Loon and put spare lands on the bottom of your library. Replay the Drake to send a red or green blocker back to the top of its owner’s library.',
+      },
+      {
+        name: 'Empty Hands',
+        colors: ['U', 'B'],
+        keyCard: 'Marsh Crocodile',
+        description: 'Cast Marsh Crocodile as your last card. Let each player discard before you return a creature to your hand, then replay it next turn.',
+      },
+      {
+        name: 'Land Pressure',
+        colors: ['B', 'R'],
+        keyCard: 'Razing Snidd',
+        description: 'Attack with Lava Zombie while Terminate clears blockers. Once you have the lead, cast Razing Snidd to take a land from each player and return a cheap Familiar.',
+      },
+      {
+        name: 'Kavu Assault',
+        colors: ['R', 'G'],
+        keyCard: 'Sparkcaster',
+        description: 'Start with Thornscape Familiar to bring out Sparkcaster early. Later, return Flametongue Kavu with Horned Kavu and replay it to clear another blocker.',
+      },
+      {
+        name: 'Ambush and Rescue',
+        colors: ['G', 'W'],
+        keyCard: 'Fleetfoot Panther',
+        description: 'Flash in Fleetfoot Panther to rescue a creature targeted by removal. Keep green and white mana open for Gerrard’s Command to turn an attacker into a surprise blocker.',
+      },
+      {
+        name: 'Protected Fliers',
+        colors: ['W', 'U', 'B'],
+        keyCard: "Dromar's Charm",
+        description: 'Attack with Silver Drake while Samite Pilgrim protects your creatures. Hold Dromar’s Charm to counter a threat or shrink a blocker.',
+      },
+      {
+        name: 'Bounce and Discard',
+        colors: ['U', 'B', 'R'],
+        keyCard: "Crosis's Charm",
+        description: 'With Warped Devotion in play, return an opposing permanent with Crosis’s Charm to force a discard. Kick Rushing River to do it twice.',
+      },
+      {
+        name: 'Battlemage Recovery',
+        colors: ['B', 'R', 'G'],
+        keyCard: "Darigaaz's Charm",
+        description: 'Trade a kicked Thornscape Battlemage in combat. Use Darigaaz’s Charm to bring it back for a second shot or deal the last three damage directly.',
+      },
+      {
+        name: 'Saproling Reinforcements',
+        colors: ['R', 'G', 'W'],
+        keyCard: "Rith's Charm",
+        description: 'Make three Saprolings with Rith’s Charm before blockers. Sacrifice a survivor to kick Primal Growth and find the colours for both of Thornscape Battlemage’s kickers.',
+      },
+      {
+        name: 'Domain and Draw',
+        colors: ['G', 'W', 'U'],
+        keyCard: "Treva's Charm",
+        description: 'Fetch different basics with Primal Growth to draw more cards with Allied Strategies. Keep Treva’s Charm ready to exile the largest attacker.',
       },
     ],
   },
@@ -5570,6 +6818,19 @@ function isLand(card: SealedCardInfo): boolean {
   return card.typeLine.toLowerCase().includes('land')
 }
 
+/** Creature types whose plural isn't just "+s". */
+const CREATURE_TYPE_PLURALS: Readonly<Record<string, string>> = {
+  Ally: 'Allies', Elf: 'Elves', Fungus: 'Fungi', Hero: 'Heroes', Mercenary: 'Mercenaries', Mouse: 'Mice',
+  Werewolf: 'Werewolves', Wolf: 'Wolves',
+  Aurochs: 'Aurochs', Borg: 'Borg', Eldrazi: 'Eldrazi', Kithkin: 'Kithkin', Merfolk: 'Merfolk', Moonfolk: 'Moonfolk',
+  Myr: 'Myr', Samurai: 'Samurai', Spacecraft: 'Spacecraft', Treefolk: 'Treefolk',
+}
+
+/** "1 Aurochs", "5 Aurochs", "3 Elves", "2 Goblins". */
+export function creatureTypeCountLabel(type: string, count: number): string {
+  return `${count} ${count === 1 ? type : CREATURE_TYPE_PLURALS[type] ?? `${type}s`}`
+}
+
 function getCreatureSubtypes(card: SealedCardInfo): string[] {
   const dashIndex = card.typeLine.indexOf('—')
   if (dashIndex === -1) return []
@@ -5863,9 +7124,9 @@ function ArchetypeCard({
                     borderRadius: 4,
                     backdropFilter: 'blur(2px)',
                   }}
-                  title={`${count} ${type}${count !== 1 ? 's' : ''} in pool`}
+                  title={`${creatureTypeCountLabel(type, count)} in pool`}
                 >
-                  {count} {type}{count !== 1 ? 's' : ''}
+                  {creatureTypeCountLabel(type, count)}
                 </span>
               ))}
             </div>

@@ -6268,7 +6268,7 @@
         "spellEffect": {
             "type": "Composite",
             "effects": [
-                "EndTheTurn",
+                "EndTurnOrPhase",
                 {
                     "type": "CreateDelayedTrigger",
                     "step": "END",
@@ -8808,7 +8808,15 @@
                     "space": {
                         "type": "IterationSpace.Group",
                         "filter": {
-                            "baseFilter": "creature ctrl:opponent"
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsCreature"
+                                ],
+                                "controllerPredicate": {
+                                    "type": "ControllerNot",
+                                    "predicate": "ControlledByYou"
+                                }
+                            }
                         }
                     },
                     "body": {
@@ -15900,7 +15908,8 @@
                                             "type": "BoundVariable",
                                             "name": "t0"
                                         },
-                                        "destination": "Battlefield"
+                                        "destination": "Battlefield",
+                                        "fromZone": "Exile"
                                     }
                                 }
                             ]

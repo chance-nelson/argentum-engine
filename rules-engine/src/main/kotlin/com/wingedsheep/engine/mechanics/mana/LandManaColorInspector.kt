@@ -8,6 +8,7 @@ import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.identity.CardComponent
+import com.wingedsheep.engine.state.components.identity.withTextChangesOf
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.ActivatedAbility
@@ -22,9 +23,19 @@ import com.wingedsheep.sdk.scripting.effects.AddColorlessManaEffect
 import com.wingedsheep.sdk.scripting.effects.AddDynamicManaEffect
 import com.wingedsheep.sdk.scripting.effects.AddManaEffect
 import com.wingedsheep.sdk.scripting.effects.AddManaOfChoiceEffect
+import com.wingedsheep.sdk.scripting.effects.AnyPlayerMayPayEffect
+import com.wingedsheep.sdk.scripting.effects.ChooseColorThenEffect
 import com.wingedsheep.sdk.scripting.effects.CompositeEffect
 import com.wingedsheep.sdk.scripting.effects.Effect
 import com.wingedsheep.sdk.scripting.values.ManaColorSet
+import kotlinx.serialization.Serializable
+
+/** The types of mana a land could produce. Colorless is a type but not a color (CR 106.1b). */
+@Serializable
+data class LandManaTypes(val colors: Set<Color> = emptySet(), val colorless: Boolean = false) {
+    fun sharesAnyWith(other: LandManaTypes): Boolean =
+        (colorless && other.colorless) || colors.any { it in other.colors }
+}
 
 /**
  * Inspects what colors a land's mana abilities *could* produce, regardless of whether
@@ -43,6 +54,18 @@ import com.wingedsheep.sdk.scripting.values.ManaColorSet
  * if a land an opponent controls could produce colorless mana").
  */
 object LandManaColorInspector {
+
+    /** Every type of mana a single land could produce: its colors and colorless (CR 106.1b, 106.7). */
+    fun typesLandCouldProduce(
+        state: GameState,
+        projected: ProjectedState,
+        entityId: EntityId,
+        cardRegistry: CardRegistry,
+        predicateEvaluator: PredicateEvaluator,
+    ): LandManaTypes = LandManaTypes(
+        colors = colorsLandCouldProduce(state, projected, entityId, cardRegistry, predicateEvaluator),
+        colorless = landCouldProduceColorless(state, projected, entityId, cardRegistry, predicateEvaluator),
+    )
 
     /**
      * The colors that any land in [landIds] could produce. Lands in [visiting] — the chain of
@@ -66,10 +89,28 @@ object LandManaColorInspector {
     }
 
     /**
-     * The colors a single land could produce via any of its mana abilities.
-     * Returns the empty set for non-lands.
+     * The colors a single land could produce via any of its mana abilities, after any replacement of
+     * the mana that land makes (CR 106.7). Returns the empty set for non-lands.
      */
     fun colorsLandCouldProduce(
+        state: GameState,
+        projected: ProjectedState,
+        entityId: EntityId,
+        cardRegistry: CardRegistry,
+        predicateEvaluator: PredicateEvaluator,
+        visiting: Set<EntityId> = emptySet(),
+    ): Set<Color> {
+        val colors = unreplacedColors(state, projected, entityId, cardRegistry, predicateEvaluator, visiting)
+        val rules = LandManaReplacement.rulesFor(state, entityId, cardRegistry, predicateEvaluator)
+        val produced = if (rules.isEmpty()) colors else {
+            val colorless = unreplacedColorless(state, projected, entityId, cardRegistry, predicateEvaluator, visiting)
+            LandManaReplacement.producible(if (colorless) colors + null else colors, rules).filterNotNull().toSet()
+        }
+        val replacement = projected.getController(entityId)?.let(projected::coloredManaReplacement)
+        return if (replacement != null && produced.isNotEmpty()) setOf(replacement) else produced
+    }
+
+    private fun unreplacedColors(
         state: GameState,
         projected: ProjectedState,
         entityId: EntityId,
@@ -100,6 +141,21 @@ object LandManaColorInspector {
      * False for non-lands.
      */
     fun landCouldProduceColorless(
+        state: GameState,
+        projected: ProjectedState,
+        entityId: EntityId,
+        cardRegistry: CardRegistry,
+        predicateEvaluator: PredicateEvaluator,
+        visiting: Set<EntityId> = emptySet(),
+    ): Boolean {
+        val colorless = unreplacedColorless(state, projected, entityId, cardRegistry, predicateEvaluator, visiting)
+        val rules = LandManaReplacement.rulesFor(state, entityId, cardRegistry, predicateEvaluator)
+        if (rules.isEmpty()) return colorless
+        val colors = unreplacedColors(state, projected, entityId, cardRegistry, predicateEvaluator, visiting)
+        return null in LandManaReplacement.producible(if (colorless) colors + null else colors, rules)
+    }
+
+    private fun unreplacedColorless(
         state: GameState,
         projected: ProjectedState,
         entityId: EntityId,
@@ -158,7 +214,7 @@ object LandManaColorInspector {
     }
 
     /**
-     * Every mana ability the land has: intrinsic basic-land-type abilities, else its printed ones,
+     * Every mana ability the land has: intrinsic basic-land-type abilities and any retained printed ones,
      * plus granted ones.
      */
     private fun manaAbilities(
@@ -173,34 +229,18 @@ object LandManaColorInspector {
 
         val abilities = mutableListOf<ActivatedAbility>()
 
-        // A land that has lost all abilities (e.g. Imprisoned in the Moon) keeps its land
-        // subtypes (only card types/abilities are overwritten, not subtypes — CR 205.4b) but per
-        // ruling loses the intrinsic mana ability that subtype implies, and loses its printed
-        // mana ability too. Only granted abilities (handled below) survive.
-        // A face-down permanent has none of its card's abilities either (CR 708.2) — and it is a
-        // land only if an effect made it one.
-        val ownAbilitiesSuppressed = projected.hasLostManaAbilities(entityId) || projected.isFaceDown(entityId)
-
-        if (!ownAbilitiesSuppressed) {
-            // Intrinsic abilities derived from projected basic-land subtypes (Plains/Island/...).
-            val intrinsic = IntrinsicManaAbilities.forEntity(state, projected, entityId)
-            abilities.addAll(intrinsic)
-
-            // Card-defined activated abilities (if any). Skip when intrinsic abilities are
-            // present — basic land types replace the printed mana ability (matches
-            // ManaAbilityEnumerator's behavior for shock lands etc.).
-            if (intrinsic.isEmpty()) {
-                cardRegistry.getCard(card.cardDefinitionId)?.script?.activatedAbilities
-                    ?.filterTo(abilities) { it.isManaAbility }
-            }
+        if (IntrinsicManaAbilities.retainsIntrinsic(projected, entityId)) {
+            abilities.addAll(IntrinsicManaAbilities.forEntity(state, projected, entityId))
         }
+        cardRegistry.getCard(card.cardDefinitionId)?.script?.activatedAbilities?.withTextChangesOf(state, entityId)
+            ?.filterTo(abilities) { IntrinsicManaAbilities.printedManaAbility(it, projected, entityId) }
 
-        // Granted mana abilities (e.g., from auras / continuous effects)
+        abilities.addAll(projected.selfGrantedManaAbilities(entityId))
         state.grantedActivatedAbilities
             .filter {
                 it.entityId == entityId && it.ability.isManaAbility && !GrantDurationGate.activatedGrantLost(projected, it)
             }
-            .mapTo(abilities) { it.ability }
+            .mapTo(abilities) { it.abilityIn(state) }
 
         return abilities
     }
@@ -236,6 +276,9 @@ object LandManaColorInspector {
     private fun producesColorless(effect: Effect): Boolean = when (effect) {
         is AddColorlessManaEffect -> true
         is CompositeEffect -> effect.effects.any(::producesColorless)
+        is ChooseColorThenEffect -> producesColorless(effect.then)
+        is AnyPlayerMayPayEffect ->
+            listOfNotNull(effect.consequence, effect.consequenceIfNonePaid).any(::producesColorless)
         else -> false
     }
 
@@ -253,6 +296,9 @@ object LandManaColorInspector {
             is CompositeEffect -> {
                 for (sub in effect.effects) collectColors(sub, sourceContainer, out, reflect)
             }
+            is ChooseColorThenEffect -> collectColors(effect.then, sourceContainer, out, reflect)
+            is AnyPlayerMayPayEffect -> listOfNotNull(effect.consequence, effect.consequenceIfNonePaid)
+                .forEach { collectColors(it, sourceContainer, out, reflect) }
             else -> Unit
         }
     }
@@ -274,6 +320,7 @@ object LandManaColorInspector {
         when (colorSet) {
             is ManaColorSet.AnyColor -> out.addAll(Color.entries)
             is ManaColorSet.Specific -> out.addAll(colorSet.colors)
+            is ManaColorSet.SacrificedLand, is ManaColorSet.UntappedLand -> Unit
             is ManaColorSet.SourceChosenColor -> {
                 sourceContainer.chosenColor()?.let { out.add(it) }
             }

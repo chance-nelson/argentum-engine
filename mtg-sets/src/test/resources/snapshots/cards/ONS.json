@@ -871,7 +871,8 @@
                                         "type": "BoundVariable",
                                         "name": "t0"
                                     },
-                                    "destination": "Battlefield"
+                                    "destination": "Battlefield",
+                                    "fromZone": "Exile"
                                 }
                             }
                         ]
@@ -10095,36 +10096,6 @@
     ]
 }
 
-// Meddle
-{
-    "name": "Meddle",
-    "manaCost": "{1}{U}",
-    "typeLine": "Instant",
-    "oracleText": "If target spell has only one target and that target is a creature, change that spell's target to another creature.",
-    "script": {
-        "spellEffect": "ChangeSpellTarget",
-        "targetRequirements": [
-            {
-                "type": "TargetObject",
-                "filter": {
-                    "baseFilter": {},
-                    "zone": "Stack"
-                },
-                "id": "t0"
-            }
-        ]
-    },
-    "metadata": {
-        "collectorNumber": "92",
-        "rarity": "UNCOMMON",
-        "artist": "Pete Venters",
-        "imageUri": "https://cards.scryfall.io/normal/front/6/8/685edfe8-9770-47c6-95fb-0816f3126f04.jpg?1562919580"
-    },
-    "colorIdentityOverride": [
-        "BLUE"
-    ]
-}
-
 // Menacing Ogre
 {
     "name": "Menacing Ogre",
@@ -13387,6 +13358,7 @@
     "name": "Shade's Breath",
     "manaCost": "{1}{B}",
     "typeLine": "Instant",
+    "oracleText": "Until end of turn, each creature you control becomes a black Shade and gains \"{B}: This creature gets +1/+1 until end of turn.\"",
     "script": {
         "spellEffect": {
             "type": "Composite",
@@ -15617,39 +15589,6 @@
     ]
 }
 
-// Taunting Elf
-{
-    "name": "Taunting Elf",
-    "manaCost": "{G}",
-    "typeLine": "Creature — Elf",
-    "oracleText": "All creatures able to block Taunting Elf do so.",
-    "creatureStats": {
-        "power": 0,
-        "toughness": 1
-    },
-    "script": {
-        "triggeredAbilities": [
-            {
-                "id": "Taunting Elf:1",
-                "trigger": "AttackEvent",
-                "effect": {
-                    "type": "MustBeBlocked",
-                    "target": "Self"
-                }
-            }
-        ]
-    },
-    "metadata": {
-        "collectorNumber": "290",
-        "artist": "Rebecca Guay",
-        "flavorText": "The safety of the village depends on the beast thinking with its stomach.",
-        "imageUri": "https://cards.scryfall.io/normal/front/6/b/6b24af94-9632-47da-9bf3-e81bb743cd43.jpg?1562920244"
-    },
-    "colorIdentityOverride": [
-        "GREEN"
-    ]
-}
-
 // Tempting Wurm
 {
     "name": "Tempting Wurm",
@@ -15811,21 +15750,15 @@
                 },
                 "binding": "ANY",
                 "effect": {
-                    "type": "Gated",
-                    "gate": {
-                        "type": "Gate.WhenCondition",
-                        "condition": {
-                            "type": "APlayerControlsMostOfSubtype",
-                            "subtype": "Wizard"
-                        }
-                    },
-                    "then": {
-                        "type": "GainControlByRank",
-                        "metric": {
-                            "type": "CreaturesOfSubtype",
-                            "subtype": "Wizard"
-                        }
+                    "type": "GainControlByRank",
+                    "metric": {
+                        "type": "CreaturesOfSubtype",
+                        "subtype": "Wizard"
                     }
+                },
+                "interveningIf": {
+                    "type": "APlayerControlsMostOfSubtype",
+                    "subtype": "Wizard"
                 }
             }
         ]

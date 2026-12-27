@@ -59,6 +59,10 @@ data class GameObjectFilter(
     val description: String
         get() = buildDescription()
 
+    /** True for [Any]: nothing restricts what matches. Same answer as `== Any`, without comparing lists. */
+    val matchesEverything: Boolean
+        get() = cardPredicates.isEmpty() && statePredicates.isEmpty() && controllerPredicate == null && anyOf.isEmpty()
+
     /**
      * The English indefinite article ("a" or "an") for this filter's type name.
      * Derived from the card predicates' leading type word (e.g. "artifact", "equipment"),
@@ -101,11 +105,21 @@ data class GameObjectFilter(
         this == CardPredicate.IsNonartifact || this == CardPredicate.IsNonland ||
             this == CardPredicate.IsNoncreature || this == CardPredicate.IsNonenchantment
 
-    /** One-word color predicates that read as an adjective ahead of the noun ("nonblack", "multicolored"). */
+    /** Color predicates that read as an adjective ahead of the noun ("nonblack", "multicolored", "white or blue"). */
     private fun CardPredicate.isColorAdjective(): Boolean =
         this is CardPredicate.HasColor || this is CardPredicate.NotColor ||
             this == CardPredicate.IsColorless || this == CardPredicate.IsMulticolored ||
-            this == CardPredicate.IsMonocolored
+            this == CardPredicate.IsMonocolored ||
+            (this is CardPredicate.Or && predicates.all { it.isColorAdjective() })
+
+    /** True when [description] is an adjective with no noun: "red", "legendary", "suspected", "red or black". */
+    val readsAsAdjective: Boolean
+        get() = !matchesEverything && controllerPredicate == null && anyOf.all { it.readsAsAdjective } &&
+            statePredicates.all { it.isAdjective() } &&
+            cardPredicates.all {
+                it.isColorAdjective() || it == CardPredicate.IsLegendary || it == CardPredicate.IsNonlegendary ||
+                    it == CardPredicate.IsSnow || it == CardPredicate.IsNontoken
+            }
 
     /**
      * A basic land narrowed by land type reads the way Oracle prints it — "basic Island, Swamp, or
@@ -500,7 +514,9 @@ data class GameObjectFilter(
     override fun applyTextReplacement(replacer: TextReplacer): GameObjectFilter {
         val newPredicates = cardPredicates.applyTextReplacement(replacer)
         val newAnyOf = anyOf.applyTextReplacement(replacer)
-        return if (newPredicates !== cardPredicates || newAnyOf !== anyOf) copy(cardPredicates = newPredicates, anyOf = newAnyOf) else this
+        val newStatePredicates = statePredicates.applyTextReplacement(replacer)
+        return if (newPredicates !== cardPredicates || newAnyOf !== anyOf || newStatePredicates !== statePredicates)
+            copy(cardPredicates = newPredicates, anyOf = newAnyOf, statePredicates = newStatePredicates) else this
     }
 }
 

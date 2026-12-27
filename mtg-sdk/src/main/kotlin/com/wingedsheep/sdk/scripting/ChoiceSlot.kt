@@ -45,6 +45,12 @@ enum class ChoiceSlot {
      */
     CARD_NAME,
 
+    /** A second independently chosen name (Null Chamber). */
+    SECOND_CARD_NAME,
+    THIRD_CARD_NAME,
+    /** Bit set of numbers revealed for earlier rounds of a guessing game. */
+    REVEALED_NUMBERS,
+
     /**
      * A card type chosen as the object entered (e.g. Arachne, Psionic Weaver "choose a card type
      * other than creature"). Stored as a
@@ -370,6 +376,9 @@ enum class ChoiceSlot {
      * spell" payoffs.
      */
     ADDITIONAL_COST_PAID,
+
+    /** Repetitions of the second of two repeatable mana costs, included in ADDITIONAL_COST_PAID. */
+    SECOND_ADDITIONAL_COST_PAID,
 
     /**
      * Whether the spell's **buyback** cost was paid when cast (CR 702.27a — "You may pay an

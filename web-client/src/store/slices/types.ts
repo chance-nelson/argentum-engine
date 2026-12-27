@@ -76,7 +76,10 @@ export interface MulliganState {
   phase: 'deciding' | 'choosingBottomCards'
   hand: readonly EntityId[]
   mulliganCount: number
+  canExileAndRedraw?: boolean
   cardsToPutOnBottom: number
+  /** Bottoming comes first; keep or mulligan is asked afterwards. */
+  beforeKeeping?: boolean
   selectedCards: readonly EntityId[]
   cards: Record<EntityId, MulliganCardInfo>
   isOnThePlay: boolean
@@ -945,7 +948,9 @@ export interface FlipShow {
 export interface CoinFlipAnimation {
   id: string
   sourceName: string
-  won: boolean
+  heads: boolean
+  /** Null when nobody wins or loses this flip: show the side instead. */
+  won: boolean | null
   isOpponent: boolean
   startTime: number
   /** This coin was flipped but ignored by a Krark's Thumb-style replacement. */
@@ -1157,7 +1162,7 @@ export type GameStore = {
   submitCancelDecision: (decisionId: string) => void
   submitSplitPilesDecision: (decisionId: string, piles: readonly (readonly EntityId[])[]) => void
   keepHand: () => void
-  mulligan: () => void
+  mulligan: (exileAndRedraw?: boolean) => void
   chooseBottomCards: (cardIds: readonly EntityId[]) => void
   toggleMulliganCard: (cardId: EntityId) => void
   /**
@@ -1385,18 +1390,19 @@ export type GameStore = {
     source: string | null
     isYourReveal: boolean
     /**
-     * Per-card revealer attribution (parallel to cardIds), present when one effect reveals cards
-     * from more than one player at once (e.g. Psychic Battle). `true` = the viewing player,
-     * `false` = an opponent. Absent for single-player reveals (use [isYourReveal]).
+     * Whether each revealed card (parallel to cardIds) belongs to the viewing player. Present when
+     * any card isn't the revealing player's own (Psychic Battle, clash, "target player reveals").
      */
     cardOwnerIsYours?: readonly boolean[]
     /**
      * Owner of each revealed card (parallel to cardIds), present alongside [cardOwnerIsYours].
-     * Lets a multiplayer reveal name *which* opponent a card belongs to (clash).
+     * Lets the overlay name *whose* cards these are.
      */
     cardOwnerIds?: readonly EntityId[]
-    /** Player who performed the reveal; absent for locally-triggered reveals. */
+    /** Player whose effect revealed the cards, not necessarily their owner; absent for locally-triggered reveals. */
     revealingPlayerId?: EntityId
+    /** Reveals by several players were merged; [revealingPlayerId] is only the first of them. */
+    multipleRevealers?: boolean
     /** Zone the card came from (e.g., 'Graveyard', 'Exile') when this reveal is a zone transition. */
     fromZone?: string | null
     /** Zone the card moved to (e.g., 'Hand', 'Library') when this reveal is a zone transition. */

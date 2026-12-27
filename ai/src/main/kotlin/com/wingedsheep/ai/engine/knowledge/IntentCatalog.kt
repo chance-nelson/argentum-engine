@@ -4,6 +4,7 @@ import com.wingedsheep.ai.engine.castingCosts
 import com.wingedsheep.engine.core.CastSpell
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.legalactions.utils.CastPermissionUtils
+import com.wingedsheep.engine.mechanics.combat.CombatTaxes
 import com.wingedsheep.engine.mechanics.mana.ManaSolver
 import com.wingedsheep.ai.engine.castingCost
 import com.wingedsheep.engine.registry.CardRegistry
@@ -25,6 +26,7 @@ import com.wingedsheep.sdk.scripting.AbilityId
 import com.wingedsheep.sdk.scripting.ControlEnchantedPermanent
 import com.wingedsheep.sdk.scripting.ActivatedAbility
 import com.wingedsheep.sdk.scripting.effects.Effect
+import com.wingedsheep.sdk.scripting.effects.GatedEffect
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
 
 /**
@@ -259,6 +261,25 @@ class IntentCatalog private constructor(private val registry: CardRegistry?) {
     }
 
     /**
+     * The activated ability [abilityId] of [permanentId] as it stands in [state]: printed on it, or
+     * handed to it by a static ability, its own included (Possessed Nomad's threshold ability).
+     */
+    fun activatedAbility(state: GameState, permanentId: EntityId, abilityId: AbilityId): ActivatedAbility? {
+        val name = state.getEntity(permanentId)?.get<CardComponent>()?.name ?: return null
+        return activatedAbility(name, abilityId)
+            ?: grants?.getStaticGrantedActivatedAbilities(permanentId, state)?.find { it.id == abilityId }
+    }
+
+    /** Whether [attacker] can be declared attacking each of [defenders] without paying anything. */
+    fun attacksUntaxed(state: GameState, attacker: EntityId, defenders: Collection<EntityId>): Boolean {
+        val registry = registry ?: return false
+        val predicates = predicates ?: return false
+        return defenders.all {
+            CombatTaxes.attackCosts(state, registry, mapOf(attacker to it), state.projectedState, predicates).isEmpty()
+        }
+    }
+
+    /**
      * Whether the planeswalker called [cardName] can only *spend* loyalty: it prints at least one
      * loyalty ability and every one of them costs −N or −X. The empower-Jace token
      * ("−1: Surveil 1. −3: Draw a card.") is the shape. Such a walker's loyalty is nothing but a
@@ -297,6 +318,24 @@ class IntentCatalog private constructor(private val registry: CardRegistry?) {
             grants.getEmblemGrantedActivatedAbilities(permanentId, state)
         return (printed + granted).filter { it.isPlaneswalkerAbility }
     }
+
+    /**
+     * The triggers of the card called [name] that make an opponent pay to attack
+     * ([CardIntentAnalyzer.taxesAttacksOnUs]) every turn, with no "if" of their own. Read per
+     * battlefield permanent by the evaluator, so memoized. Empty for [NONE].
+     */
+    fun attackTaxes(name: String): List<GatedEffect> = attackTaxesByName.getOrPut(name) {
+        definition(name)?.script?.triggeredAbilities.orEmpty()
+            .filter { it.interveningIf == null && CardIntentAnalyzer.taxesAttacksOnUs(it) }
+            .flatMap { EffectWalker.leaves(it.effect) }
+            .filterIsInstance<GatedEffect>()
+            .filter { CardIntentAnalyzer.taxesAttacksOnUs(it) }
+    }
+
+    private val attackTaxesByName = java.util.concurrent.ConcurrentHashMap<String, List<GatedEffect>>()
+
+    /** Whether the card called [name] prints a mana ability (a mana rock, a mana creature). */
+    fun makesMana(name: String): Boolean = definition(name)?.script?.activatedAbilities.orEmpty().any { it.isManaAbility }
 
     private val grants: CastPermissionUtils? by lazy {
         val registry = registry ?: return@lazy null

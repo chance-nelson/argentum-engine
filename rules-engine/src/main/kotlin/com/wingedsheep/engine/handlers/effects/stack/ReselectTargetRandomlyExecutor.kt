@@ -56,7 +56,7 @@ class ReselectTargetRandomlyExecutor(
         }
 
         val currentTarget = spellTargets.first()
-        val requirement = targetsComponent.targetRequirements.firstOrNull()
+        val requirement = targetsComponent.requirementsAsRead(state, triggeringEntityId).firstOrNull()
             ?: return EffectResult.success(state)
 
         // 3. Find all legal targets. The object's own controller judges them ("an opponent
@@ -108,7 +108,8 @@ class ReselectTargetRandomlyExecutor(
             emptyList()
         }
 
-        return EffectResult.success(retargeted.state, events + retargeted.events)
+        return EffectResult.success(retargeted.state, events + retargeted.events +
+            com.wingedsheep.engine.core.PlayerActionTakenEvent(context.controllerId, "Selected a target at random", randomChoice = true))
     }
 
     /**

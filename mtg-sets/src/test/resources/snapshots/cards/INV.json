@@ -162,7 +162,8 @@
                                     "amount": 1
                                 }
                             },
-                            "storeSelected": "selected1"
+                            "storeSelected": "selected1",
+                            "randomDiscard": true
                         },
                         {
                             "type": "MoveCollection",
@@ -1545,7 +1546,7 @@
                 "condition": "WasKicked"
             },
             {
-                "type": "EntersWithKeywords",
+                "type": "EntersWithAbilities",
                 "keywords": [
                     "FIRST_STRIKE"
                 ],
@@ -3311,71 +3312,6 @@
     ]
 }
 
-// Crown of Flames
-{
-    "name": "Crown of Flames",
-    "manaCost": "{R}",
-    "typeLine": "Enchantment — Aura",
-    "oracleText": "Enchant creature\n{R}: Enchanted creature gets +1/+0 until end of turn.\n{R}: Return this Aura to its owner's hand.",
-    "script": {
-        "activatedAbilities": [
-            {
-                "id": "Crown of Flames:1",
-                "cost": {
-                    "type": "CostAtomWrapper",
-                    "atom": {
-                        "type": "AtomMana",
-                        "cost": "{R}"
-                    }
-                },
-                "effect": {
-                    "type": "ModifyStats",
-                    "powerModifier": {
-                        "type": "Fixed",
-                        "amount": 1
-                    },
-                    "toughnessModifier": {
-                        "type": "Fixed",
-                        "amount": 0
-                    },
-                    "target": "EnchantedCreature"
-                },
-                "descriptionOverride": "{R}: Enchanted creature gets +1/+0 until end of turn."
-            },
-            {
-                "id": "Crown of Flames:2",
-                "cost": {
-                    "type": "CostAtomWrapper",
-                    "atom": {
-                        "type": "AtomMana",
-                        "cost": "{R}"
-                    }
-                },
-                "effect": {
-                    "type": "MoveToZone",
-                    "target": "Self",
-                    "destination": "Hand"
-                },
-                "descriptionOverride": "{R}: Return this Aura to its owner's hand."
-            }
-        ],
-        "auraTarget": {
-            "type": "TargetObject",
-            "filter": {
-                "baseFilter": "creature"
-            }
-        }
-    },
-    "metadata": {
-        "collectorNumber": "142",
-        "artist": "Christopher Moeller",
-        "imageUri": "https://cards.scryfall.io/normal/front/5/a/5a46239c-3de7-48ca-8f5c-b51f307fd0e5.jpg?1562913336"
-    },
-    "colorIdentityOverride": [
-        "RED"
-    ]
-}
-
 // Crusading Knight
 {
     "name": "Crusading Knight",
@@ -4088,9 +4024,15 @@
     "script": {
         "replacementEffects": [
             {
-                "type": "CapDamage",
-                "maxAmount": 3,
-                "appliesTo": "DamageEvent"
+                "type": "SetDamageAmount",
+                "amount": 3,
+                "appliesTo": {
+                    "type": "DamageEvent",
+                    "amount": {
+                        "type": "AmountAtLeast",
+                        "value": 4
+                    }
+                }
             }
         ]
     },
@@ -4517,7 +4459,7 @@
                 "condition": "WasKicked"
             },
             {
-                "type": "EntersWithKeywords",
+                "type": "EntersWithAbilities",
                 "keywords": [
                     "FEAR"
                 ],
@@ -5092,7 +5034,7 @@
                 "condition": "WasKicked"
             },
             {
-                "type": "EntersWithKeywords",
+                "type": "EntersWithAbilities",
                 "keywords": [
                     "FLYING"
                 ],
@@ -6869,7 +6811,7 @@
                 "condition": "WasKicked"
             },
             {
-                "type": "EntersWithKeywords",
+                "type": "EntersWithAbilities",
                 "keywords": [
                     "TRAMPLE"
                 ],
@@ -6991,7 +6933,8 @@
                             "type": "BoundVariable",
                             "name": "t0"
                         },
-                        "destination": "Battlefield"
+                        "destination": "Battlefield",
+                        "fromZone": "Exile"
                     }
                 }
             ]
@@ -7343,128 +7286,6 @@
     },
     "colorIdentityOverride": [
         "RED"
-    ]
-}
-
-// Lobotomy
-{
-    "name": "Lobotomy",
-    "manaCost": "{2}{U}{B}",
-    "typeLine": "Sorcery",
-    "oracleText": "Target player reveals their hand, then you choose a card other than a basic land card from it. Search that player's graveyard, hand, and library for all cards with the same name as the chosen card and exile them. Then that player shuffles.",
-    "script": {
-        "spellEffect": {
-            "type": "Composite",
-            "effects": [
-                {
-                    "type": "RevealHand",
-                    "target": {
-                        "type": "BoundVariable",
-                        "name": "t0"
-                    }
-                },
-                {
-                    "type": "GatherCards",
-                    "source": {
-                        "type": "FromZone",
-                        "zone": "Hand",
-                        "player": {
-                            "type": "BoundVariable",
-                            "name": "t0"
-                        }
-                    },
-                    "storeAs": "gathered1"
-                },
-                {
-                    "type": "SelectFromCollection",
-                    "from": "gathered1",
-                    "selection": {
-                        "type": "ChooseExactly",
-                        "count": {
-                            "type": "Fixed",
-                            "amount": 1
-                        }
-                    },
-                    "filter": {
-                        "cardPredicates": [
-                            {
-                                "type": "Not",
-                                "predicate": "IsBasicLand"
-                            }
-                        ]
-                    },
-                    "storeSelected": "selected2",
-                    "prompt": "Choose a card other than a basic land card",
-                    "showAllCards": true,
-                    "alwaysPrompt": true
-                },
-                {
-                    "type": "StoreCardName",
-                    "from": "selected2",
-                    "storeAs": "cardName3"
-                },
-                {
-                    "type": "GatherCards",
-                    "source": {
-                        "type": "FromMultipleZones",
-                        "zones": [
-                            "Graveyard",
-                            "Hand",
-                            "Library"
-                        ],
-                        "player": {
-                            "type": "BoundVariable",
-                            "name": "t0"
-                        },
-                        "filter": {
-                            "cardPredicates": [
-                                {
-                                    "type": "NameEqualsChosen",
-                                    "variableName": "cardName3"
-                                }
-                            ]
-                        }
-                    },
-                    "storeAs": "gathered4",
-                    "search": true
-                },
-                {
-                    "type": "MoveCollection",
-                    "from": "gathered4",
-                    "destination": {
-                        "type": "ToZone",
-                        "zone": "Exile",
-                        "player": {
-                            "type": "BoundVariable",
-                            "name": "t0"
-                        }
-                    }
-                },
-                {
-                    "type": "ShuffleLibrary",
-                    "target": {
-                        "type": "BoundVariable",
-                        "name": "t0"
-                    }
-                }
-            ]
-        },
-        "targetRequirements": [
-            {
-                "type": "TargetPlayer",
-                "id": "t0"
-            }
-        ]
-    },
-    "metadata": {
-        "collectorNumber": "255",
-        "rarity": "UNCOMMON",
-        "artist": "D. Alexander Gregory",
-        "imageUri": "https://cards.scryfall.io/normal/front/f/f/ff307dbb-4ab6-457b-be56-47106864bf61.jpg?1562946537"
-    },
-    "colorIdentityOverride": [
-        "BLUE",
-        "BLACK"
     ]
 }
 
@@ -9533,7 +9354,7 @@
                 "condition": "WasKicked"
             },
             {
-                "type": "EntersWithKeywords",
+                "type": "EntersWithAbilities",
                 "keywords": [
                     "HASTE"
                 ],
@@ -10230,56 +10051,6 @@
     "colorIdentityOverride": [
         "BLACK",
         "RED"
-    ]
-}
-
-// Quirion Elves
-{
-    "name": "Quirion Elves",
-    "manaCost": "{1}{G}",
-    "typeLine": "Creature — Elf Druid",
-    "oracleText": "As this creature enters, choose a color.\n{T}: Add {G}.\n{T}: Add one mana of the chosen color.",
-    "creatureStats": {
-        "power": 1,
-        "toughness": 1
-    },
-    "script": {
-        "activatedAbilities": [
-            {
-                "id": "Quirion Elves:1",
-                "cost": "CostTap",
-                "effect": {
-                    "type": "AddMana",
-                    "color": "GREEN"
-                },
-                "timing": "ManaAbility",
-                "isManaAbility": true
-            },
-            {
-                "id": "Quirion Elves:2",
-                "cost": "CostTap",
-                "effect": {
-                    "type": "AddManaOfChoice",
-                    "colorSet": "ManaColorSet.SourceChosenColor"
-                },
-                "timing": "ManaAbility",
-                "isManaAbility": true
-            }
-        ],
-        "replacementEffects": [
-            {
-                "type": "EntersWithChoice",
-                "choiceType": "COLOR"
-            }
-        ]
-    },
-    "metadata": {
-        "collectorNumber": "203",
-        "artist": "Douglas Shuler",
-        "imageUri": "https://cards.scryfall.io/normal/front/c/6/c660a748-82a9-4d6a-8023-56aeafe1bdce.jpg?1562934752"
-    },
-    "colorIdentityOverride": [
-        "GREEN"
     ]
 }
 
@@ -12991,54 +12762,6 @@
     ]
 }
 
-// Soul Burn
-{
-    "name": "Soul Burn",
-    "manaCost": "{X}{2}{B}",
-    "typeLine": "Sorcery",
-    "oracleText": "Spend only black and/or red mana on X.\nSoul Burn deals X damage to any target. You gain life equal to the amount of black mana spent this way.",
-    "script": {
-        "spellEffect": {
-            "type": "Composite",
-            "effects": [
-                {
-                    "type": "DealDamage",
-                    "amount": "XValue",
-                    "target": {
-                        "type": "BoundVariable",
-                        "name": "t0"
-                    }
-                },
-                {
-                    "type": "GainLife",
-                    "amount": {
-                        "type": "ManaSpentOnX",
-                        "color": "BLACK"
-                    }
-                }
-            ]
-        },
-        "targetRequirements": [
-            {
-                "type": "AnyTarget",
-                "id": "t0"
-            }
-        ],
-        "xManaRestriction": [
-            "BLACK",
-            "RED"
-        ]
-    },
-    "metadata": {
-        "collectorNumber": "124",
-        "artist": "Andrew Goldhawk",
-        "imageUri": "https://cards.scryfall.io/normal/front/7/0/70515cd2-97d5-4491-a758-bc7188fdc6dc.jpg?1562917470"
-    },
-    "colorIdentityOverride": [
-        "BLACK"
-    ]
-}
-
 // Sparring Golem
 {
     "name": "Sparring Golem",
@@ -13142,7 +12865,15 @@
             {
                 "type": "TargetObject",
                 "filter": {
-                    "baseFilter": "creature ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t0"
             }
@@ -14652,7 +14383,15 @@
                                 }
                             }
                         ],
-                        "controllerPredicate": "ControlledByOpponent"
+                        "controllerPredicate": "ControlledByOpponent",
+                        "anyOf": [
+                            {},
+                            {
+                                "cardPredicates": [
+                                    "IsActivatedOrTriggeredAbility"
+                                ]
+                            }
+                        ]
                     },
                     "zone": "Stack"
                 },

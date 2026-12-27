@@ -4257,11 +4257,21 @@
                                         "type": "ToZone",
                                         "zone": "Battlefield"
                                     }
+                                },
+                                {
+                                    "type": "FilterCollection",
+                                    "from": "selected2",
+                                    "filter": {
+                                        "statePredicates": [
+                                            "IsOnBattlefield"
+                                        ]
+                                    },
+                                    "storeMatching": "matching4"
                                 }
                             ]
                         },
                         "collectCollections": {
-                            "selected2": "collected4"
+                            "matching4": "collected5"
                         }
                     }
                 ]
@@ -4270,7 +4280,7 @@
                 "type": "WhileCondition",
                 "condition": {
                     "type": "CollectionContainsMatch",
-                    "collection": "collected4"
+                    "collection": "collected5"
                 }
             }
         }
@@ -4938,8 +4948,8 @@
         ],
         "replacementEffects": [
             {
-                "type": "CapDamage",
-                "maxAmount": 2,
+                "type": "SetDamageAmount",
+                "amount": 2,
                 "appliesTo": {
                     "type": "DamageEvent",
                     "recipient": {
@@ -4956,6 +4966,10 @@
                                 ]
                             }
                         ]
+                    },
+                    "amount": {
+                        "type": "AmountAtLeast",
+                        "value": 3
                     }
                 }
             }
@@ -5399,7 +5413,8 @@
                                 "effect": {
                                     "type": "GrantKeyword",
                                     "keyword": "PLAINSWALK",
-                                    "target": "Self"
+                                    "target": "Self",
+                                    "fixedWord": true
                                 }
                             },
                             {
@@ -5407,7 +5422,8 @@
                                 "effect": {
                                     "type": "GrantKeyword",
                                     "keyword": "ISLANDWALK",
-                                    "target": "Self"
+                                    "target": "Self",
+                                    "fixedWord": true
                                 }
                             },
                             {
@@ -5415,7 +5431,8 @@
                                 "effect": {
                                     "type": "GrantKeyword",
                                     "keyword": "SWAMPWALK",
-                                    "target": "Self"
+                                    "target": "Self",
+                                    "fixedWord": true
                                 }
                             },
                             {
@@ -5423,7 +5440,8 @@
                                 "effect": {
                                     "type": "GrantKeyword",
                                     "keyword": "MOUNTAINWALK",
-                                    "target": "Self"
+                                    "target": "Self",
+                                    "fixedWord": true
                                 }
                             },
                             {
@@ -5431,7 +5449,8 @@
                                 "effect": {
                                     "type": "GrantKeyword",
                                     "keyword": "FORESTWALK",
-                                    "target": "Self"
+                                    "target": "Self",
+                                    "fixedWord": true
                                 }
                             }
                         ]
@@ -6335,7 +6354,8 @@
                                     "amount": 1
                                 }
                             },
-                            "storeSelected": "discarded"
+                            "storeSelected": "discarded",
+                            "randomDiscard": true
                         },
                         {
                             "type": "MoveCollection",
@@ -6473,7 +6493,8 @@
                             "target": {
                                 "type": "BoundVariable",
                                 "name": "t0"
-                            }
+                            },
+                            "fixedWord": true
                         },
                         {
                             "type": "RemoveKeyword",
@@ -6481,7 +6502,8 @@
                             "target": {
                                 "type": "BoundVariable",
                                 "name": "t0"
-                            }
+                            },
+                            "fixedWord": true
                         },
                         {
                             "type": "RemoveKeyword",
@@ -6489,7 +6511,8 @@
                             "target": {
                                 "type": "BoundVariable",
                                 "name": "t0"
-                            }
+                            },
+                            "fixedWord": true
                         },
                         {
                             "type": "RemoveKeyword",
@@ -6497,7 +6520,8 @@
                             "target": {
                                 "type": "BoundVariable",
                                 "name": "t0"
-                            }
+                            },
+                            "fixedWord": true
                         },
                         {
                             "type": "RemoveKeyword",
@@ -6505,7 +6529,8 @@
                             "target": {
                                 "type": "BoundVariable",
                                 "name": "t0"
-                            }
+                            },
+                            "fixedWord": true
                         },
                         {
                             "type": "RemoveKeyword",
@@ -6513,7 +6538,8 @@
                             "target": {
                                 "type": "BoundVariable",
                                 "name": "t0"
-                            }
+                            },
+                            "fixedWord": true
                         },
                         {
                             "type": "RemoveKeyword",
@@ -6521,7 +6547,8 @@
                             "target": {
                                 "type": "BoundVariable",
                                 "name": "t0"
-                            }
+                            },
+                            "fixedWord": true
                         },
                         {
                             "type": "RemoveKeyword",
@@ -6529,10 +6556,56 @@
                             "target": {
                                 "type": "BoundVariable",
                                 "name": "t0"
-                            }
+                            },
+                            "fixedWord": true
+                        },
+                        {
+                            "type": "RemoveKeyword",
+                            "keyword": "SNOW_PLAINSWALK",
+                            "target": {
+                                "type": "BoundVariable",
+                                "name": "t0"
+                            },
+                            "fixedWord": true
+                        },
+                        {
+                            "type": "RemoveKeyword",
+                            "keyword": "SNOW_ISLANDWALK",
+                            "target": {
+                                "type": "BoundVariable",
+                                "name": "t0"
+                            },
+                            "fixedWord": true
+                        },
+                        {
+                            "type": "RemoveKeyword",
+                            "keyword": "SNOW_SWAMPWALK",
+                            "target": {
+                                "type": "BoundVariable",
+                                "name": "t0"
+                            },
+                            "fixedWord": true
+                        },
+                        {
+                            "type": "RemoveKeyword",
+                            "keyword": "SNOW_MOUNTAINWALK",
+                            "target": {
+                                "type": "BoundVariable",
+                                "name": "t0"
+                            },
+                            "fixedWord": true
+                        },
+                        {
+                            "type": "RemoveKeyword",
+                            "keyword": "SNOW_FORESTWALK",
+                            "target": {
+                                "type": "BoundVariable",
+                                "name": "t0"
+                            },
+                            "fixedWord": true
                         }
                     ],
-                    "descriptionOverride": "Target creature loses all landwalk abilities until end of turn."
+                    "descriptionOverride": "target creature loses all landwalk abilities until end of turn"
                 },
                 "targetRequirements": [
                     {
@@ -14760,7 +14833,7 @@
                                         "condition": {
                                             "type": "EntityMatches",
                                             "entity": "Self",
-                                            "filter": {}
+                                            "filter": "nontoken"
                                         }
                                     },
                                     "then": {
@@ -17364,40 +17437,68 @@
     "typeLine": "Sorcery",
     "script": {
         "spellEffect": {
-            "type": "ForEach",
-            "space": {
-                "type": "IterationSpace.Players",
-                "players": "Each"
-            },
-            "body": {
-                "type": "Composite",
-                "effects": [
-                    {
-                        "type": "GatherCards",
-                        "source": {
-                            "type": "FromZone",
-                            "zone": "Hand"
-                        },
-                        "storeAs": "wheelHand"
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "ForEach",
+                    "space": {
+                        "type": "IterationSpace.Players",
+                        "players": "ActivePlayerFirst"
                     },
-                    {
-                        "type": "MoveCollection",
-                        "from": "wheelHand",
-                        "destination": {
-                            "type": "ToZone",
-                            "zone": "Library",
-                            "placement": "Shuffled"
-                        }
+                    "body": {
+                        "type": "Composite",
+                        "effects": [
+                            {
+                                "type": "GatherCards",
+                                "source": {
+                                    "type": "FromZone",
+                                    "zone": "Hand"
+                                },
+                                "storeAs": "wheelHand"
+                            },
+                            {
+                                "type": "MoveCollection",
+                                "from": "wheelHand",
+                                "destination": {
+                                    "type": "ToZone",
+                                    "zone": "Library",
+                                    "placement": "Shuffled"
+                                }
+                            },
+                            {
+                                "type": "StorePlayer",
+                                "storeAs": "wheelSize",
+                                "times": {
+                                    "type": "VariableReference",
+                                    "variableName": "wheelHand_count"
+                                }
+                            }
+                        ]
                     },
-                    {
+                    "collectCollections": {
+                        "wheelSize": "collected4"
+                    }
+                },
+                {
+                    "type": "ForEach",
+                    "space": {
+                        "type": "IterationSpace.Players",
+                        "players": "ActivePlayerFirst",
+                        "readsCollections": [
+                            "wheelHand",
+                            "wheelSize",
+                            "collected4"
+                        ]
+                    },
+                    "body": {
                         "type": "DrawCards",
                         "count": {
-                            "type": "VariableReference",
-                            "variableName": "wheelHand_count"
+                            "type": "TallyInCollection",
+                            "collectionName": "collected4"
                         }
                     }
-                ]
-            }
+                }
+            ]
         }
     },
     "metadata": {

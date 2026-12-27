@@ -140,6 +140,9 @@ data class DeflectDamageSourceChoiceContinuation(
     /** When false, the chosen source's damage is not prevented — it still hits, the reaction still fires (Eye for an Eye). */
     val preventDamage: Boolean = true,
     val objectReferences: com.wingedsheep.engine.handlers.ObjectReferenceEnvironment = com.wingedsheep.engine.handlers.ObjectReferenceEnvironment(),
+    /** The sources offered, and the properties they had to have, checked again as the damage would be dealt (CR 609.7). */
+    val choices: List<com.wingedsheep.engine.handlers.effects.combat.ChosenDamageSource> = emptyList(),
+    val eligibleSource: com.wingedsheep.sdk.scripting.GameObjectFilter? = null,
 ) : AnswerContinuation
 
 /**
@@ -176,7 +179,8 @@ data class PreventDamageFromChosenSourceContinuation(
      * anything** for the rest of the turn, rather than shielding a single recipient. This is the
      * `PreventionDirection.FromTarget` reading of a chosen source — "prevent all damage that would
      * be dealt this turn by a source of your choice" with no recipient clause (Mourner's Shield).
-     * [targetId] is unused in that case, since the shield is keyed to the source instead.
+     * [targetId] is unused in that case, since the shield is keyed to the source instead. With
+     * [nextInstanceOnly] only the source's next damage event is prevented (Penance).
      */
     val silenceChosenSource: Boolean = false,
     /**
@@ -206,40 +210,9 @@ data class PreventDamageFromChosenSourceContinuation(
     val onPreventedTargets: List<com.wingedsheep.engine.state.components.stack.ChosenTarget> = emptyList(),
     val onPreventedNamedTargets: Map<String, com.wingedsheep.engine.state.components.stack.ChosenTarget> = emptyMap(),
     val onPreventedBound: List<com.wingedsheep.engine.handlers.CapturedObjectBinding> = emptyList(),
-) : AnswerContinuation
-
-/**
- * Resume the combat damage step after the controller of an optional damage-redirection shield has
- * answered one "you may have that damage dealt to you instead" question (Blood of the Martyr).
- *
- * The answer is recorded under [choiceKey] and the whole step is re-run: it re-proposes the same
- * assignments, finds this instance already answered, and asks about the next one — so a batch that
- * covers several creatures is settled question by question before any of its damage is dealt
- * (CR 510.2).
- *
- * @property choiceKey Identity of the (shield, damage instance) pair being answered — see
- *   [com.wingedsheep.engine.handlers.effects.damage.OptionalDamageRedirect.choiceKey].
- * @property firstStrike Whether this is the first-strike combat damage step.
- */
-@Serializable
-data class CombatOptionalRedirectContinuation(
-    val choiceKey: String,
-    val firstStrike: Boolean = false
-) : AnswerContinuation
-
-/**
- * The non-combat counterpart of [CombatOptionalRedirectContinuation]: record the answer, then re-run
- * the damage [effect] that asked.
- *
- * Re-running is safe because the question is raised *before* the effect deals any damage, so nothing
- * has happened yet that the re-run would repeat. Each pass answers one more instance until the effect
- * runs to completion.
- */
-@Serializable
-data class OptionalRedirectEffectContinuation(
-    val choiceKey: String,
-    val effect: Effect,
-    val effectContext: com.wingedsheep.engine.handlers.EffectContext
+    /** The sources offered, and the properties they had to have, checked again as the damage would be dealt (CR 609.7). */
+    val choices: List<com.wingedsheep.engine.handlers.effects.combat.ChosenDamageSource> = emptyList(),
+    val eligibleSource: com.wingedsheep.sdk.scripting.GameObjectFilter? = null,
 ) : AnswerContinuation
 
 /** Captured recipients and source choices survive the resolution-time source decision. */
@@ -247,9 +220,9 @@ data class OptionalRedirectEffectContinuation(
 data class RedirectDamageSourceContinuation(
     val controllerId: EntityId,
     val sourceId: EntityId?,
-    val protectedId: EntityId,
+    val protectedId: EntityId?,
     val protectedRef: com.wingedsheep.engine.state.ObjectRef?,
-    val redirectToId: EntityId,
+    val redirectToId: EntityId?,
     val redirectToRef: com.wingedsheep.engine.state.ObjectRef?,
     val duration: com.wingedsheep.sdk.scripting.Duration,
     val choices: List<com.wingedsheep.engine.handlers.effects.combat.ChosenDamageSource>,

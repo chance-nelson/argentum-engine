@@ -25,7 +25,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 class MatchSeriesTest : FunSpec({
 
-    val registry = lazy { harnessRegistry(MtgSetCatalog.all) }
+    val registry = fullCatalogRegistry
     val json = Json { ignoreUnknownKeys = true }
 
     /** Two deck files in one shared directory, so two runs log the same deck paths. */

@@ -35,6 +35,11 @@ enum class Keyword(val displayName: String) {
     DESERTWALK("Desertwalk"),
     NONBASIC_LANDWALK("Nonbasic landwalk"),
     LEGENDARY_LANDWALK("Legendary landwalk"),
+    SNOW_PLAINSWALK("Snow plainswalk"),
+    SNOW_ISLANDWALK("Snow islandwalk"),
+    SNOW_SWAMPWALK("Snow swampwalk"),
+    SNOW_MOUNTAINWALK("Snow mountainwalk"),
+    SNOW_FORESTWALK("Snow forestwalk"),
 
     // ── Combat ───────────────────────────────────────────────
     FIRST_STRIKE("First strike"),
@@ -46,6 +51,9 @@ enum class Keyword(val displayName: String) {
     REACH("Reach"),
     PROVOKE("Provoke"),
     FLANKING("Flanking"),
+
+    /** CR 702.26a — phases out as the controller's untap step begins, before untapping. */
+    PHASING("Phasing"),
 
     /**
      * Exalted (CR 702.83) — engine-live: the "attacks alone" pump is derived from the projected
@@ -88,6 +96,7 @@ enum class Keyword(val displayName: String) {
     WARD("Ward"),
     PROTECTION("Protection"),
     PROTECTION_FROM_EACH_OPPONENT("Protection from each opponent"),
+    PROTECTION_FROM_CHOSEN_PLAYER("Protection from the chosen player"),
 
     /**
      * Umbra armor (CR 702.89a; printed as "totem armor" before 2023, CR 702.89b). A static ability
@@ -236,6 +245,7 @@ enum class Keyword(val displayName: String) {
      * sacrificed. See [com.wingedsheep.sdk.scripting.KeywordAbility.Emerge].
      */
     EMERGE("Emerge"),
+    OFFERING("Offering"),
 
     // ── Spell mechanics ─────────────────────────────────────
     STORM("Storm"),
@@ -385,6 +395,14 @@ enum class Keyword(val displayName: String) {
      * (`ninjutsuAbility(cost)`) that carries the behaviour, tagged `keyword = NINJUTSU`.
      */
     NINJUTSU("Ninjutsu"),
+
+    /**
+     * Cycling and typecycling (CR 702.29) as a *kind of activated ability*, for effects about
+     * "cycling abilities" (Fluctuator). A card's own cycling is
+     * [com.wingedsheep.sdk.scripting.KeywordAbility.Cycling]; to find cards that have it, filter with
+     * `GameObjectFilter.withCycling()`, not with this keyword.
+     */
+    CYCLING("Cycling"),
 
     /**
      * Web-slinging [cost] (CR 702.188, Marvel's Spider-Man).
@@ -707,6 +725,7 @@ enum class Keyword(val displayName: String) {
      * [com.wingedsheep.sdk.dsl.CardBuilder]; the keyword itself is display-only.
      */
     ENCORE("Encore"),
+    PARTNER("Partner"),
 
     /**
      * Level up [cost] (CR 702.87, Rise of the Eldrazi). "[Cost]: Put a level counter on this
@@ -941,6 +960,34 @@ enum class Keyword(val displayName: String) {
     SOULSHIFT("Soulshift"),
 
     /**
+     * Forecast — [cost] (CR 702.57). Display-only; the `forecast(cost) { … }` DSL helper composes the
+     * hand-activated ability (reveal this card, only during your upkeep and only once each turn) and
+     * keeps the card revealed until the upkeep is over.
+     */
+    FORECAST("Forecast"),
+
+    /**
+     * Graft N (CR 702.58). Display-only; the `graft(n)` DSL helper composes the N +1/+1 counters the
+     * permanent enters with and the trigger that may move one onto each other creature that enters.
+     */
+    GRAFT("Graft"),
+
+    /**
+     * Recover [cost] (CR 702.59). Display-only; the `recover(cost)` DSL helper composes the graveyard
+     * trigger (when a creature is put into your graveyard from the battlefield, pay the cost to
+     * return this card to hand, or exile it).
+     */
+    RECOVER("Recover"),
+
+    /**
+     * Ripple N (CR 702.60). Display-only when printed; the `ripple(n)` DSL helper composes the "when you
+     * cast this spell" trigger. Granted to your spells by
+     * [com.wingedsheep.sdk.scripting.GrantKeywordToOwnSpells] with `keywordParameter = N` (Thrumming
+     * Stone), it triggers once more for each grant (CR 702.60b).
+     */
+    RIPPLE("Ripple"),
+
+    /**
      * Suspend (CR 702.62). A card with suspend can be exiled with a number of time
      * counters on it. At the beginning of its owner's upkeep a time counter is removed,
      * and when the last is removed its owner plays it without paying its mana cost (with
@@ -1154,7 +1201,8 @@ enum class Keyword(val displayName: String) {
          *  while the defending player controls a land of the named kind. */
         val LANDWALK: Set<Keyword> = setOf(
             SWAMPWALK, FORESTWALK, ISLANDWALK, MOUNTAINWALK, PLAINSWALK, DESERTWALK, NONBASIC_LANDWALK,
-            LEGENDARY_LANDWALK
+            LEGENDARY_LANDWALK,
+            SNOW_PLAINSWALK, SNOW_ISLANDWALK, SNOW_SWAMPWALK, SNOW_MOUNTAINWALK, SNOW_FORESTWALK
         )
 
         fun fromString(value: String): Keyword? =

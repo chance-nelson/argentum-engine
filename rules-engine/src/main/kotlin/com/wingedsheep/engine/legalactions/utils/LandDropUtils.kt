@@ -1,5 +1,8 @@
 package com.wingedsheep.engine.legalactions.utils
 
+import com.wingedsheep.engine.mechanics.GraveyardPlay
+import com.wingedsheep.engine.mechanics.optout.StaticEffectOptOuts
+import com.wingedsheep.engine.state.components.identity.functioningCardDefinition
 import com.wingedsheep.engine.handlers.ConditionEvaluator
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PredicateContext
@@ -18,7 +21,6 @@ import com.wingedsheep.sdk.scripting.MayPlayLandsFromGraveyard
 import com.wingedsheep.sdk.scripting.PlayersCantPlayLands
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.engine.state.components.identity.emblemStaticAbilitiesOf
-import com.wingedsheep.engine.state.components.identity.faceUpCardDefinition
 
 /**
  * Utility for calculating additional land drops from static abilities.
@@ -48,14 +50,15 @@ object LandDropUtils {
         conditionEvaluator: ConditionEvaluator,
         landCardId: EntityId? = null
     ): Boolean {
+        if (landCardId != null && GraveyardPlay.prohibited(state, playerId, landCardId)) return true
         if (state.getEntity(playerId)?.has<CantPlayLandsComponent>() == true) return true
         val projected = state.projectedState
         for (entityId in state.getBattlefield()) {
             val container = state.getEntity(entityId) ?: continue
-            val cardDef = container.faceUpCardDefinition(cardRegistry) ?: continue
+            val cardDef = state.functioningCardDefinition(entityId, cardRegistry) ?: continue
             val sourceController = projected.getController(entityId) ?: continue
             // Class levels and unlocked Room doors carry statics outside `script.staticAbilities`.
-            for (ability in RoomFaceStatics.activeStaticAbilities(container, cardDef)) {
+            for (ability in RoomFaceStatics.activeStaticAbilities(state, entityId, container, cardDef)) {
                 val lock = when (ability) {
                     is PlayersCantPlayLands -> ability
                     is ConditionalStaticAbility -> {
@@ -66,31 +69,18 @@ object LandDropUtils {
                     }
                     else -> continue
                 }
-                val affected = when (lock.affected) {
-                    is Player.Each -> state.activePlayers
-                    is Player.You -> listOf(sourceController)
-                    is Player.EachOpponent -> state.getOpponents(sourceController)
-                    else -> continue
-                }
-                if (playerId !in affected) continue
+                if (StaticEffectOptOuts.ignored(state, playerId, entityId)) continue
+                if (!StaticEffectOptOuts.landLockApplies(state, playerId, entityId, sourceController, lock, conditionEvaluator)) continue
                 // A filtered lock only bites on a named candidate; the blanket probe skips it.
                 if (lock.landFilter != GameObjectFilter.Any) {
                     if (landCardId == null) continue
                     if (!conditionEvaluator.predicates.matches(
                             state, projected, landCardId, lock.landFilter,
-                            PredicateContext(controllerId = playerId)
+                            PredicateContext(controllerId = playerId, sourceId = entityId)
                         )
                     ) continue
                 }
-                // A player-relative gate (Ward of Bones's "each opponent who controls more lands
-                // than you") reads the condition from the restricted player's seat.
-                val context = EffectContext(
-                    sourceId = entityId,
-                    controllerId = if (lock.conditionFromCaster) playerId else sourceController,
-                )
-                if (lock.condition == null || conditionEvaluator.evaluate(state, lock.condition!!, context)) {
-                    return true
-                }
+                return true
             }
         }
         return false
@@ -108,7 +98,7 @@ object LandDropUtils {
             val container = state.getEntity(id) ?: return@any false
             val cardDef = container.get<CardComponent>()
                 ?.let { cardRegistry.getCard(it.cardDefinitionId) } ?: return@any false
-            RoomFaceStatics.activeStaticAbilities(container, cardDef).any { ability ->
+            RoomFaceStatics.activeStaticAbilities(state, id, container, cardDef).any { ability ->
                 val lock = ability as? PlayersCantPlayLands
                     ?: (ability as? ConditionalStaticAbility)?.ability as? PlayersCantPlayLands
                 lock != null && lock.landFilter != GameObjectFilter.Any

@@ -9732,7 +9732,21 @@
             {
                 "type": "TargetObject",
                 "filter": {
-                    "baseFilter": "creature|planeswalker ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            {
+                                "type": "Or",
+                                "predicates": [
+                                    "IsCreature",
+                                    "IsPlaneswalker"
+                                ]
+                            }
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t1"
             }
@@ -16453,7 +16467,8 @@
                                         "amount": 1
                                     }
                                 },
-                                "storeSelected": "discarded"
+                                "storeSelected": "discarded",
+                                "randomDiscard": true
                             },
                             {
                                 "type": "MoveCollection",
@@ -17461,8 +17476,9 @@
                     "gate": {
                         "type": "Gate.WhenCondition",
                         "condition": {
-                            "type": "SacrificedPermanentHadSubtype",
-                            "subtype": "Angel"
+                            "type": "EntityMatches",
+                            "entity": "SacrificedAsCost",
+                            "filter": "Angel"
                         }
                     },
                     "then": {
@@ -17729,7 +17745,15 @@
             {
                 "type": "TargetObject",
                 "filter": {
-                    "baseFilter": "creature ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t1"
             }
@@ -19534,7 +19558,21 @@
             {
                 "type": "TargetObject",
                 "filter": {
-                    "baseFilter": "creature|planeswalker ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            {
+                                "type": "Or",
+                                "predicates": [
+                                    "IsCreature",
+                                    "IsPlaneswalker"
+                                ]
+                            }
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t1"
             }
@@ -22831,7 +22869,7 @@
                 "condition": "WasKicked"
             },
             {
-                "type": "EntersWithKeywords",
+                "type": "EntersWithAbilities",
                 "keywords": [
                     "HASTE"
                 ],

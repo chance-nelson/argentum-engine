@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.replacement
 
+import com.wingedsheep.engine.core.GameLimits
 import com.wingedsheep.engine.core.*
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.state.GameState
@@ -147,7 +148,7 @@ sealed interface PendingGameEvent {
         override fun applyReplacement(effect: ReplacementEffect, state: GameState): ReplacementOutcome =
             when (effect) {
                 is ModifyLifeGain -> ReplacementOutcome.Modified(copy(
-                    amount = (amount * effect.multiplier + effect.modifier).coerceAtLeast(0)))
+                    amount = GameLimits.scaleClamped(amount, effect.multiplier, effect.modifier).coerceAtLeast(0)))
                 is ReplaceLifeGainWith -> ReplacementOutcome.Replaced(
                     com.wingedsheep.sdk.dsl.Effects.StoreNumber(ReplaceLifeGainWith.AMOUNT,
                         com.wingedsheep.sdk.scripting.values.DynamicAmount.Fixed(amount)) then effect.replacementEffect)
@@ -185,6 +186,11 @@ sealed interface PendingGameEvent {
             context: EffectContext?
         ): Boolean {
             val drawEvent = pattern as? EventPattern.DrawEvent ?: return false
+            if (drawEvent.firstOutsideNormalDraw) {
+                val prior = state.getEntity(playerId)
+                    ?.get<com.wingedsheep.engine.state.components.player.CardsDrawnThisTurnComponent>()
+                if ((prior?.outsideNormalDrawCount ?: 0) > 0 || state.nextDrawIsFirstInOwnDrawStep(playerId)) return false
+            }
             if (drawEvent.firstInDrawStep != DrawStepFirstCard.INCLUDED) {
                 val isFirst = state.nextDrawIsFirstInOwnDrawStep(playerId)
                 val wanted = drawEvent.firstInDrawStep == DrawStepFirstCard.ONLY

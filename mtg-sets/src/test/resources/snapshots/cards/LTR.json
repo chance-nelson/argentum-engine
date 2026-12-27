@@ -4148,7 +4148,15 @@
             {
                 "type": "TargetObject",
                 "filter": {
-                    "baseFilter": "creature ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t1"
             }
@@ -5053,7 +5061,7 @@
                             "condition": {
                                 "type": "Not",
                                 "condition": {
-                                    "type": "PlayerAttackedPlayerThisTurn",
+                                    "type": "PlayerAttackedPlayer",
                                     "attacker": "TriggeringPlayer"
                                 }
                             }
@@ -5824,7 +5832,15 @@
             {
                 "type": "TargetObject",
                 "filter": {
-                    "baseFilter": "creature ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t2"
             }
@@ -7189,7 +7205,15 @@
                                         "type": "TargetObject",
                                         "optional": true,
                                         "filter": {
-                                            "baseFilter": "creature ctrl:opponent"
+                                            "baseFilter": {
+                                                "cardPredicates": [
+                                                    "IsCreature"
+                                                ],
+                                                "controllerPredicate": {
+                                                    "type": "ControllerNot",
+                                                    "predicate": "ControlledByYou"
+                                                }
+                                            }
                                         },
                                         "id": "t0"
                                     }
@@ -8419,7 +8443,15 @@
                             "type": "Gated",
                             "gate": {
                                 "type": "Gate.WhenCondition",
-                                "condition": "SacrificedPermanentWasLegendary"
+                                "condition": {
+                                    "type": "EntityMatches",
+                                    "entity": "SacrificedAsCost",
+                                    "filter": {
+                                        "cardPredicates": [
+                                            "IsLegendary"
+                                        ]
+                                    }
+                                }
                             },
                             "then": {
                                 "type": "Amass",
@@ -11899,7 +11931,15 @@
             "type": "Gated",
             "gate": {
                 "type": "Gate.WhenCondition",
-                "condition": "SacrificedPermanentWasLegendary"
+                "condition": {
+                    "type": "EntityMatches",
+                    "entity": "SacrificedAsCost",
+                    "filter": {
+                        "cardPredicates": [
+                            "IsLegendary"
+                        ]
+                    }
+                }
             },
             "then": {
                 "type": "DrawCards",
@@ -16983,7 +17023,15 @@
             {
                 "type": "TargetObject",
                 "filter": {
-                    "baseFilter": "creature ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t1"
             }

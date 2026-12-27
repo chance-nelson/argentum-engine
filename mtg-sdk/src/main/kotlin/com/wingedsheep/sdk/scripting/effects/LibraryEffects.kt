@@ -269,6 +269,11 @@ data class ExileFromTopRepeatingEffect(
             append("Deal $damagePerCard damage to you for each card put into your hand this way.")
         }
     }
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newMatchFilter = matchFilter.applyTextReplacement(replacer)
+        return if (newMatchFilter === matchFilter) this else copy(matchFilter = newMatchFilter)
+    }
 }
 
 /**
@@ -337,6 +342,11 @@ data class ExileLibraryUntilManaValueEffect(
         append(" library until ")
         append(if (players == Player.You) "you have" else "they have")
         append(" exiled cards with total mana value ${threshold.description} or greater this way")
+    }
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newThreshold = threshold.applyTextReplacement(replacer)
+        return if (newThreshold === threshold) this else copy(threshold = newThreshold)
     }
 }
 
@@ -649,6 +659,11 @@ data class PlayFromCollectionWithoutPayingCostEffect(
  * that has left those zones since it was gathered (cast, put onto the battlefield, back into a
  * library) is dropped from the pool.
  *
+ * [fromLibrary] also offers cards sitting in their owner's library, for the wordings that cast
+ * straight from there: ripple's "reveal the top N cards of your library … you may cast any of those
+ * cards". Leave it off when the cards were moved out of the library first, so that one which has gone
+ * back there is no longer castable.
+ *
  * **Where the spells go.** [insteadOfGraveyard] is the cast-this-way rider "If those spells would
  * be put into your graveyard, exile them instead" (Invoke Calamity): each spell cast by this loop
  * goes there instead of its owner's graveyard — on resolution, when countered, or when it fizzles.
@@ -669,6 +684,7 @@ data class PlayFromCollectionWithoutPayingCostEffect(
  * @property insteadOfGraveyard Where each spell cast by this loop goes instead of its owner's
  *   graveyard, or `null` for the normal destination.
  * @property storeCastTo Pipeline collection the loop publishes every cast card to, or `null`.
+ * @property fromLibrary When true, cards still in their owner's library may be cast from there.
  */
 @SerialName("CastAnyNumberFromCollectionWithoutPayingCost")
 @Serializable
@@ -680,6 +696,9 @@ data class CastAnyNumberFromCollectionWithoutPayingCostEffect(
     val playLands: Boolean = false,
     val insteadOfGraveyard: AfterResolveDestination? = null,
     val storeCastTo: String? = null,
+    /** Evaluated once, before the first choice. Each continuation carries the remaining fixed budget. */
+    val dynamicManaValueBudget: DynamicAmount? = null,
+    val fromLibrary: Boolean = false,
 ) : Effect {
     override val description: String = buildString {
         append(if (playLands) "Play lands and cast spells from among " else "Cast ")
@@ -691,6 +710,7 @@ data class CastAnyNumberFromCollectionWithoutPayingCostEffect(
             }
         )
         if (maxTotalManaValue != null) append(" with total mana value $maxTotalManaValue or less")
+        dynamicManaValueBudget?.let { append(" with total mana value ${it.description} or less") }
         if (!payManaCost) append(" without paying their mana costs")
         when (insteadOfGraveyard) {
             AfterResolveDestination.EXILE -> append(". If those spells would be put into a graveyard, exile them instead")
@@ -700,6 +720,11 @@ data class CastAnyNumberFromCollectionWithoutPayingCostEffect(
                 append(". If those spells would be put into a graveyard, put them into their owners' hands instead")
             null -> {}
         }
+    }
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newBudget = dynamicManaValueBudget?.applyTextReplacement(replacer)
+        return if (newBudget === dynamicManaValueBudget) this else copy(dynamicManaValueBudget = newBudget)
     }
 }
 
@@ -746,4 +771,11 @@ data class DiscoverEffect(
     val thenEffect: Effect? = null,
 ) : Effect {
     override val description: String = "Discover ${amount.description}"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newAmount = amount.applyTextReplacement(replacer)
+        val newThenEffect = thenEffect?.applyTextReplacement(replacer)
+        return if (newAmount === amount && newThenEffect === thenEffect) this
+        else copy(amount = newAmount, thenEffect = newThenEffect)
+    }
 }

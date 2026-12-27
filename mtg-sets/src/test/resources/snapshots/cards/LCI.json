@@ -10677,7 +10677,15 @@
             {
                 "type": "TargetObject",
                 "filter": {
-                    "baseFilter": "creature ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t1"
             }
@@ -12705,7 +12713,11 @@
         "replacementEffects": [
             {
                 "type": "MultiplyTokenCreation",
-                "factor": 3
+                "factor": 3,
+                "appliesTo": {
+                    "type": "TokenCreationEvent",
+                    "tokenFilter": "creature"
+                }
             }
         ]
     },
@@ -18773,8 +18785,10 @@
                             "type": "CostCraft",
                             "filter": {
                                 "cardPredicates": [
-                                    "IsNonland",
-                                    "HasActivatedAbility"
+                                    "IsNonland"
+                                ],
+                                "statePredicates": [
+                                    "HasActivatedAbilities"
                                 ]
                             },
                             "minCount": 4
@@ -20704,7 +20718,7 @@
                 {
                     "type": "PlayersCantCastSpells",
                     "condition": {
-                        "type": "PlayerAttackedPlayerThisTurn",
+                        "type": "PlayerAttackedPlayer",
                         "attacker": "AnOpponent"
                     }
                 }

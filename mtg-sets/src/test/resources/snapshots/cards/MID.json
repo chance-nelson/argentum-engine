@@ -5917,7 +5917,15 @@
             {
                 "type": "TargetObject",
                 "filter": {
-                    "baseFilter": "creature ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t1"
             }
@@ -18391,9 +18399,13 @@
                         "condition": {
                             "type": "Compare",
                             "left": {
-                                "type": "AggregateZone",
-                                "player": "EachOpponent",
-                                "zone": "Hand"
+                                "type": "GreatestAmongPlayers",
+                                "players": "EachOpponent",
+                                "inner": {
+                                    "type": "AggregateZone",
+                                    "player": "You",
+                                    "zone": "Hand"
+                                }
                             },
                             "operator": "GT",
                             "right": {
@@ -20969,7 +20981,15 @@
                 "type": "TargetObject",
                 "optional": true,
                 "filter": {
-                    "baseFilter": "creature ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t1"
             }

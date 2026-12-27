@@ -5433,7 +5433,7 @@
                                         "to": "Graveyard"
                                     },
                                     "effect": {
-                                        "type": "MoveAllLastKnownCounters",
+                                        "type": "PutSameCounters",
                                         "target": {
                                             "type": "BoundVariable",
                                             "name": "t1"
@@ -5474,7 +5474,7 @@
                     "to": "Graveyard"
                 },
                 "effect": {
-                    "type": "MoveAllLastKnownCounters",
+                    "type": "PutSameCounters",
                     "target": {
                         "type": "BoundVariable",
                         "name": "t2"
@@ -12419,7 +12419,15 @@
                         "type": "TargetObject",
                         "optional": true,
                         "filter": {
-                            "baseFilter": "creature ctrl:opponent"
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsCreature"
+                                ],
+                                "controllerPredicate": {
+                                    "type": "ControllerNot",
+                                    "predicate": "ControlledByYou"
+                                }
+                            }
                         },
                         "id": "t1"
                     }
@@ -15501,7 +15509,15 @@
                                 {
                                     "type": "TargetObject",
                                     "filter": {
-                                        "baseFilter": "creature ctrl:opponent"
+                                        "baseFilter": {
+                                            "cardPredicates": [
+                                                "IsCreature"
+                                            ],
+                                            "controllerPredicate": {
+                                                "type": "ControllerNot",
+                                                "predicate": "ControlledByYou"
+                                            }
+                                        }
                                     },
                                     "id": "t0"
                                 }
@@ -24002,7 +24018,7 @@
                                 "ability": {
                                     "type": "MayCastFromGraveyard",
                                     "filter": "instant|sorcery",
-                                    "exileCastThisWay": "INSTEAD_OF_GRAVEYARD",
+                                    "exileCastThisWay": "INSTEAD_OF_ANY_GRAVEYARD",
                                     "fromAnyGraveyard": true
                                 },
                                 "target": "Controller"
@@ -24625,7 +24641,15 @@
                                         {
                                             "type": "TargetObject",
                                             "filter": {
-                                                "baseFilter": "creature ctrl:opponent"
+                                                "baseFilter": {
+                                                    "cardPredicates": [
+                                                        "IsCreature"
+                                                    ],
+                                                    "controllerPredicate": {
+                                                        "type": "ControllerNot",
+                                                        "predicate": "ControlledByYou"
+                                                    }
+                                                }
                                             },
                                             "id": "t1"
                                         }

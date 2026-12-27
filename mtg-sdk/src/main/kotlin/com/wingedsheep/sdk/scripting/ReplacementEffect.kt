@@ -3,7 +3,10 @@ package com.wingedsheep.sdk.scripting
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Zone
+import com.wingedsheep.sdk.dsl.Effects
 import com.wingedsheep.sdk.scripting.conditions.Condition
+import com.wingedsheep.sdk.scripting.costs.CostAtom
+import com.wingedsheep.sdk.scripting.costs.PayCost
 import com.wingedsheep.sdk.scripting.effects.Effect
 import com.wingedsheep.sdk.scripting.effects.ZonePlacement
 import com.wingedsheep.sdk.core.CounterType
@@ -14,6 +17,8 @@ import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.text.TextReplaceable
 import com.wingedsheep.sdk.scripting.text.TextReplacer
 import com.wingedsheep.sdk.scripting.text.applyTextReplacement
+import com.wingedsheep.sdk.scripting.text.replaceColorWords
+import com.wingedsheep.sdk.scripting.text.replaceWords
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -184,8 +189,11 @@ private inline fun <reified P : EventPattern> ReplacementEffect.rewriteMatch(
 // =============================================================================
 
 /**
- * Double the number of tokens created.
- * Example: Doubling Season, Parallel Lives, Anointed Procession
+ * "If one or more tokens would be created under your control, twice that many of those tokens are
+ * created instead" (Doubling Season, Parallel Lives, Anointed Procession), or [factor] times as many.
+ *
+ * With a `tokenFilter` in [appliesTo] ("three times that many" *creature* tokens — Ojer Taq) only
+ * the tokens it matches are multiplied, those another replacement makes instead included.
  */
 @SerialName("MultiplyTokenCreation")
 @Serializable
@@ -202,28 +210,6 @@ data class MultiplyTokenCreation(
             }
             return "If ${appliesTo.description}, create $times that many of those tokens instead"
         }
-
-    override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
-        val newAppliesTo = appliesTo.applyTextReplacement(replacer)
-        return if (newAppliesTo !== appliesTo) copy(appliesTo = newAppliesTo) else this
-    }
-}
-
-/**
- * Modify the number of tokens created by a fixed amount.
- */
-@SerialName("ModifyTokenCount")
-@Serializable
-data class ModifyTokenCount(
-    val modifier: Int,
-    override val appliesTo: EventPattern = EventPattern.TokenCreationEvent()
-) : ReplacementEffect {
-    override val description: String = buildString {
-        append("If ${appliesTo.description}, create ")
-        if (modifier > 0) append("$modifier more")
-        else append("${-modifier} fewer")
-        append(" of those tokens instead")
-    }
 
     override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
         val newAppliesTo = appliesTo.applyTextReplacement(replacer)
@@ -338,12 +324,11 @@ data class RedirectEntryController(
 
 /**
  * When a player would create one or more tokens matching [appliesTo], also create
- * [additionalTokenCount] predefined token(s) of a *different* type ([additionalTokenType]).
+ * [additionalTokenCount] predefined token(s) of the type [additionalTokenType].
  *
  * Models "If you would create one or more artifact tokens, instead create those tokens
- * plus an additional Map token" (Worldwalker Helm). Unlike [ModifyTokenCount] (which adds
- * more copies of the *same* token), this appends tokens of a named predefined type. The
- * extra tokens are created once per qualifying creation event, regardless of how many
+ * plus an additional Map token" (Worldwalker Helm), and "one or more Treasure tokens … plus an
+ * additional Treasure token" (Jolene, the Plunder Queen; Xorn). The extra tokens are created once per qualifying creation event, regardless of how many
  * tokens the original effect made.
  *
  * The [appliesTo] event's `controller` / `tokenFilter` gate which creations qualify
@@ -420,7 +405,7 @@ enum class AdditionalTokenScale {
  * created instead." Substitutes a *different* token for every token of the creation event the
  * [appliesTo] filter matches — the count carries over ("that many"), the characteristics come from
  * the substitute alone. Unlike [CreateAdditionalToken] nothing of the original batch survives, and
- * unlike [ReplaceTokenCreationWithAttachedCopy] the substitute is a fixed token spec rather than a
+ * unlike [ReplaceTokenCreationWithCopy] the substitute is a fixed token spec rather than a
  * copy.
  *
  * Draconic Visitor: `ReplaceTokenCreationWithToken(tokens = listOf(Effects.CreateToken(5, 5,
@@ -461,8 +446,9 @@ data class ReplaceTokenCreationWithToken(
     init {
         require(tokens.isNotEmpty()) { "ReplaceTokenCreationWithToken needs at least one substitute token" }
         tokens.forEach { token ->
-            require(token is com.wingedsheep.sdk.scripting.effects.CreateTokenEffect) {
-                "ReplaceTokenCreationWithToken.tokens must be CreateTokenEffects (Effects.CreateToken), was ${token::class.simpleName}"
+            require(token is com.wingedsheep.sdk.scripting.effects.CreateTokenEffect ||
+                token is com.wingedsheep.sdk.scripting.effects.CreatePredefinedTokenEffect) {
+                "Expected a creature or predefined token template, was ${token::class.simpleName}"
             }
         }
     }
@@ -474,7 +460,7 @@ data class ReplaceTokenCreationWithToken(
         append("If ${appliesTo.description}, ")
         if (optional) append("you may instead create ")
         append(tokens.joinToString(" or ") {
-            "that many " + tokenNounPhrase(it as com.wingedsheep.sdk.scripting.effects.CreateTokenEffect)
+            "that many " + tokenNounPhrase(it)
         })
         if (!optional) append(" are created instead")
     }
@@ -488,6 +474,12 @@ data class ReplaceTokenCreationWithToken(
     }
 
     companion object {
+        fun tokenNounPhrase(effect: Effect): String = when (effect) {
+            is com.wingedsheep.sdk.scripting.effects.CreatePredefinedTokenEffect -> "${effect.tokenType} tokens"
+            is com.wingedsheep.sdk.scripting.effects.CreateTokenEffect -> tokenNounPhrase(effect)
+            else -> error("Unsupported substitute token")
+        }
+
         /** "5/5 red Dragon creature tokens with flying" — the plural noun phrase of [effect]. */
         fun tokenNounPhrase(effect: com.wingedsheep.sdk.scripting.effects.CreateTokenEffect): String = buildString {
             append("${effect.power}/${effect.toughness} ")
@@ -702,6 +694,10 @@ data class CapCounterPlacementThisTurn(
  * `NotCycled` exempts the cycling-cost discard: Abandoned Sarcophagus's "if a card that has cycling
  * would be put into your graveyard from anywhere and it wasn't cycled, exile it instead".
  *
+ * [counters] are the counters the redirected card enters the battlefield with, for a card's own
+ * ([selfOnly]) replacement onto the battlefield — Dodecapod: "put it onto the battlefield with two
+ * +1/+1 counters on it instead of putting it into your graveyard".
+ *
  * ## "You may … instead"
  *
  * [optional] makes the redirect a choice: "If this permanent would be put into a graveyard, you may
@@ -722,9 +718,17 @@ data class RedirectZoneChange(
     val placement: ZonePlacement = ZonePlacement.Default,
     val reveal: Boolean = false,
     val requiredCause: ZoneChangeCause = ZoneChangeCause.Any,
-    override val optional: Boolean = false
+    override val optional: Boolean = false,
+    val counters: Map<CounterType, Int> = emptyMap(),
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    override val restrictions: List<Condition> = emptyList(),
 ) : ReplacementEffect {
     init {
+        require(counters.isEmpty() || (selfOnly && !optional && newDestination == Zone.BATTLEFIELD)) {
+            "RedirectZoneChange.counters needs a mandatory selfOnly redirect to Zone.BATTLEFIELD"
+        }
+        require(restrictions.isEmpty() || (selfOnly && !optional && (appliesTo as? EventPattern.ZoneChangeEvent)?.to == Zone.BATTLEFIELD))
         require(!optional || (selfOnly && !linkToSource &&
             (appliesTo as? EventPattern.ZoneChangeEvent)?.from == Zone.BATTLEFIELD)) {
             "An optional RedirectZoneChange must be selfOnly, apply to a departure from the battlefield " +
@@ -752,14 +756,20 @@ data class RedirectZoneChange(
         } else if (placement == ZonePlacement.Bottom) {
             append("put it on the bottom of its owner's library instead")
         } else {
-            append("put it into ${newDestination.displayName} instead")
+            append("put it into ${newDestination.displayName} ")
+            if (counters.isNotEmpty()) {
+                append(counters.entries.joinToString(" and ", "with ", " on it ") { (type, count) ->
+                    "$count ${type.name.lowercase().replace('_', ' ')} counter${if (count == 1) "" else "s"}"
+                })
+            }
+            append("instead")
         }
     }
 
-    override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
-        val newAppliesTo = appliesTo.applyTextReplacement(replacer)
-        return if (newAppliesTo !== appliesTo) copy(appliesTo = newAppliesTo) else this
-    }
+    override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect =
+        rewriteMatch(appliesTo, replacer) { event, conditions ->
+            copy(appliesTo = event, restrictions = conditions)
+        }
 }
 
 /** The [ZonePlacement]s a [RedirectZoneChange] into a library reads. */
@@ -802,7 +812,9 @@ data class OnEnterRun(
         to = Zone.BATTLEFIELD
     )
 ) : ReplacementEffect {
-    override val description: String = "As this permanent enters, ${effect.description.lowercase()}"
+    override val description: String = if (appliesTo is EventPattern.BecomesAttachedEvent)
+        "As this permanent becomes attached, ${effect.description.lowercase()}"
+    else "As this permanent enters, ${effect.description.lowercase()}"
 
     override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
         val newEffect = effect.applyTextReplacement(replacer)
@@ -821,13 +833,12 @@ data class OnEnterRun(
  * wherever it was (the stack, a hand, exile, a library) to its owner's graveyard — or stays in the
  * graveyard it was being returned from — so no enters or leaves trigger and no as-enters choice
  * happens. Paid, the cost is paid first and the card then enters normally. With nothing to pay
- * with, nothing is asked and it goes to the graveyard. The payment is always optional ("you may").
+ * with, nothing is asked and it goes to the graveyard. [paymentOptional] distinguishes "you may" from a mandatory sacrifice.
  *
  * Read off the card as it would exist on the battlefield (CR 614.12), so a permanent entering as a
  * copy of Mox Diamond is asked too. Asked on every entry path that can meet it — a resolving spell,
  * an effect putting it onto the battlefield, a duration return ("until this leaves the
- * battlefield") — except a land being *played*, an open gap no printed card with this replacement
- * reaches today.
+ * battlefield"), and a land being played.
  *
  * Not [OnEnterRun]: that runs *after* the permanent is already on the battlefield, so "if you
  * don't" could only make it leave again — firing enters and leaves triggers that never happen.
@@ -841,13 +852,22 @@ data class OnEnterRun(
 @Serializable
 data class EntersOnlyIfPaid(
     val cost: com.wingedsheep.sdk.scripting.costs.PayCost,
+    val paymentOptional: Boolean = true,
     override val appliesTo: EventPattern = EventPattern.ZoneChangeEvent(
         filter = GameObjectFilter.Any,
         to = Zone.BATTLEFIELD
     )
 ) : ReplacementEffect {
-    override val description: String =
-        "If this permanent would enter, you may ${cost.description} instead. If you do, put it onto " +
+    companion object {
+        /** No choice and no failure branch. Sacrificing an empty set still allows entry. */
+        fun sacrificingAll(filter: GameObjectFilter) =
+            EntersOnlyIfPaid(PayCost.Atom(CostAtom.SacrificeAll(filter)), paymentOptional = false)
+    }
+
+    override val description: String = if ((cost as? PayCost.Atom)?.atom is CostAtom.SacrificeAll)
+        "If this permanent would enter, instead ${cost.description}, then put it onto the battlefield"
+    else
+        "If this permanent would enter, ${if (paymentOptional) "you may " else ""}${cost.description} instead. If you do, put it onto " +
             "the battlefield. If you don't, put it into its owner's graveyard"
 
     override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
@@ -944,8 +964,12 @@ data class BecomesCopyAsTransforms(
     override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
         val newFilter = copyFilter.applyTextReplacement(replacer)
         val newExceptions = exceptions.applyTextReplacement(replacer)
-        return if (newFilter !== copyFilter || newExceptions !== exceptions)
-            copy(copyFilter = newFilter, exceptions = newExceptions) else this
+        val newAppliesTo = appliesTo.applyTextReplacement(replacer)
+        val newCounterCount = counterCount?.applyTextReplacement(replacer)
+        return if (newFilter !== copyFilter || newExceptions !== exceptions || newAppliesTo !== appliesTo ||
+            newCounterCount !== counterCount)
+            copy(copyFilter = newFilter, exceptions = newExceptions, appliesTo = newAppliesTo,
+                counterCount = newCounterCount) else this
     }
 }
 
@@ -966,8 +990,10 @@ data class EntersTapped(
     }
 
     override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
+        val newUnlessCondition = unlessCondition?.applyTextReplacement(replacer)
         val newAppliesTo = appliesTo.applyTextReplacement(replacer)
-        return if (newAppliesTo !== appliesTo) copy(appliesTo = newAppliesTo) else this
+        return if (newUnlessCondition === unlessCondition && newAppliesTo === appliesTo) this
+        else copy(unlessCondition = newUnlessCondition, appliesTo = newAppliesTo)
     }
 }
 
@@ -992,13 +1018,16 @@ data class EntersUntapped(
     override val appliesTo: EventPattern = EventPattern.ZoneChangeEvent(
         filter = GameObjectFilter.Any,
         to = Zone.BATTLEFIELD
-    )
+    ),
+    val condition: Condition? = null,
 ) : ReplacementEffect {
     override val description: String = "If ${appliesTo.description}, it enters untapped"
 
     override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
         val newAppliesTo = appliesTo.applyTextReplacement(replacer)
-        return if (newAppliesTo !== appliesTo) copy(appliesTo = newAppliesTo) else this
+        val newCondition = condition?.applyTextReplacement(replacer)
+        return if (newAppliesTo === appliesTo && newCondition === condition) this
+        else copy(appliesTo = newAppliesTo, condition = newCondition)
     }
 }
 
@@ -1042,6 +1071,10 @@ data class PermanentsEnterTapped(
     ),
     val condition: Condition? = null,
     val attackDefender: com.wingedsheep.sdk.scripting.effects.EnteringAttackDefender? = null,
+    /** Only permanents an opponent played: cast as a spell or played as a land (CR 701.18b), whoever they enter under. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val playedByOpponent: Boolean = false,
 ) : ReplacementEffect {
     init {
         require(attackDefender == null ||
@@ -1204,6 +1237,8 @@ data class EntersWithDynamicCounters(
     val counterType: CounterType = CounterType.PLUS_ONE_PLUS_ONE,
     val count: DynamicAmount,
     val otherOnly: Boolean = false,
+    /** When set, roll [count] dice of this size and place counters equal to their total. */
+    val rollSides: Int? = null,
     override val appliesTo: EventPattern = EventPattern.ZoneChangeEvent(
         filter = GameObjectFilter.Creature.youControl(),
         to = Zone.BATTLEFIELD
@@ -1221,45 +1256,90 @@ data class EntersWithDynamicCounters(
 }
 
 /**
- * Permanent enters the battlefield with [keywords] (CR 614.1c) — the keyword counterpart of
+ * As this enters, remove all counters from permanents matching [filter]. It enters with one
+ * [counterType] counter per counter actually removed. This is part of the entry replacement,
+ * before any simultaneous entrant is on the battlefield, including the source itself.
+ */
+@Serializable
+@SerialName("EntersRemovingCounters")
+data class EntersRemovingCounters(
+    val filter: GameObjectFilter,
+    val counterType: CounterType,
+    override val appliesTo: EventPattern = EventPattern.ZoneChangeEvent(
+        filter = GameObjectFilter.Any, to = Zone.BATTLEFIELD
+    ),
+    val chosenOnly: Boolean = false,
+    val multiplier: Int = 1,
+) : ReplacementEffect {
+    init { require(multiplier > 0) }
+
+    override val description: String = buildString {
+        append("As this enters, remove all counters from ")
+        append(if (chosenOnly) "the chosen permanents" else "all ${filter.description}")
+        append(". It enters with $multiplier ${counterType.printed} ")
+        append(if (multiplier == 1) "counter" else "counters")
+        append(" for each counter removed this way.")
+    }
+
+    override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect =
+        copy(filter = filter.applyTextReplacement(replacer), appliesTo = appliesTo.applyTextReplacement(replacer))
+}
+
+/**
+ * Permanent enters the battlefield with keywords or granted abilities (CR 614.1c) — the ability counterpart of
  * [EntersWithCounters]. Example: Kavu Titan "If this creature was kicked, it enters with three
- * +1/+1 counters on it and with trample" — an [EntersWithCounters] plus an [EntersWithKeywords],
+ * +1/+1 counters on it and with trample" — an [EntersWithCounters] plus an [EntersWithAbilities],
  * both gated on the same [condition].
  *
  * The grant happens as the permanent enters: no trigger, no stack, no response window. It is
  * entry-timestamped for Rule 613 layer ordering (a later "loses all abilities" effect removes
  * it) and lasts as long as the permanent remains on the battlefield — it is cleaned up when the
- * permanent leaves (a new object per CR 400.7) and does NOT re-apply if the keyword is removed.
+ * permanent leaves (a new object per CR 400.7) and does NOT re-apply if the ability is removed.
  *
  * @param keywords The keywords the entering permanent has from the moment it enters.
- * @param condition When non-null, the keywords are only granted if this condition evaluates true
+ * @param activatedAbilities Quoted activated abilities it enters with.
+ * @param triggeredAbilities Quoted triggered abilities it enters with, already effective for the entry event.
+ * @param condition When non-null, the abilities are only granted if this condition evaluates true
  *                  at the moment the permanent enters (e.g. [conditions.WasKicked], read from the
  *                  durable cast-choices bag).
  * @param selfOnly When true, only applies to the permanent carrying this effect as it enters,
  *                 never to other permanents matching [appliesTo] (mirrors [EntersWithCounters]).
  */
-@SerialName("EntersWithKeywords")
+@SerialName("EntersWithAbilities")
 @Serializable
-data class EntersWithKeywords(
-    val keywords: List<Keyword>,
+data class EntersWithAbilities(
+    val keywords: List<Keyword> = emptyList(),
     val condition: Condition? = null,
     val selfOnly: Boolean = false,
     override val appliesTo: EventPattern = EventPattern.ZoneChangeEvent(
         filter = GameObjectFilter.Creature.youControl(),
         to = Zone.BATTLEFIELD
-    )
+    ),
+    val activatedAbilities: List<ActivatedAbility> = emptyList(),
+    val triggeredAbilities: List<TriggeredAbility> = emptyList()
 ) : ReplacementEffect {
+    init {
+        require(keywords.isNotEmpty() || activatedAbilities.isNotEmpty() || triggeredAbilities.isNotEmpty())
+    }
+
     override val description: String = buildString {
         append("If ${appliesTo.description}, it enters with ")
-        append(keywords.joinToString(" and ") { it.displayName.lowercase() })
+        val abilities = keywords.map { it.displayName.lowercase() } +
+            activatedAbilities.map { it.description } + triggeredAbilities.map { it.description }
+        append(abilities.joinToString(" and "))
         if (condition != null) append(" if ${condition.description}")
     }
 
     override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
         val newAppliesTo = appliesTo.applyTextReplacement(replacer)
         val newCondition = condition?.applyTextReplacement(replacer)
-        return if (newAppliesTo !== appliesTo || newCondition !== condition)
-            copy(appliesTo = newAppliesTo, condition = newCondition)
+        val newKeywords = keywords.replaceWords(replacer)
+        val activated = activatedAbilities.map { it.applyTextReplacement(replacer) }
+        val triggered = triggeredAbilities.map { it.applyTextReplacement(replacer) }
+        return if (newAppliesTo !== appliesTo || newCondition !== condition || newKeywords != keywords ||
+            activated != activatedAbilities || triggered != triggeredAbilities)
+            copy(keywords = newKeywords, appliesTo = newAppliesTo, condition = newCondition,
+                activatedAbilities = activated, triggeredAbilities = triggered)
         else this
     }
 }
@@ -1274,13 +1354,13 @@ data class EntersWithKeywords(
  * object that is stripped when it leaves (CR 400.7). No trigger, no stack: the permanent is that
  * type from the moment it arrives, so its own "enters" triggers and later entry replacements see it.
  *
- * Closest neighbours: [EntersWithKeywords] (the same entry-time grant, but of abilities in layer 6 —
+ * Closest neighbours: [EntersWithAbilities] (the same entry-time grant, but of abilities in layer 6 —
  * its name and `keywords` field are ability-shaped, so a type axis there would make it lie) and
  * [EntersAsCopy] (copiable values of another object, not additions on top of the card's own).
  *
  * @param characteristics What the entering permanent gains as it enters.
  * @param condition When non-null, applied only if it holds at entry, judged against the entering
- *                  permanent (as on [EntersWithKeywords]).
+ *                  permanent (as on [EntersWithAbilities]).
  * @param selfOnly Only the permanent carrying this effect, as it enters ("this creature enters as …").
  * @param otherOnly Only *other* permanents matching [appliesTo] ("each other creature you control
  *                  enters as …"): the carrier's own entry skips it.
@@ -1299,6 +1379,7 @@ data class EntersAs(
 ) : ReplacementEffect {
     init {
         require(!(selfOnly && otherOnly)) { "EntersAs can't be both selfOnly and otherOnly" }
+        require(characteristics.onlyIf == null) { "gate EntersAs with appliesTo or condition, not characteristics.onlyIf" }
     }
 
     override val description: String = buildString {
@@ -1377,6 +1458,11 @@ data class EntersAs(
  * a player, you may prevent X of that damage". This permanent's controller is asked per damage
  * instance, as the damage would be dealt, whether to apply it; declining leaves the damage untouched
  * (and lets any other replacement apply). A "may" that would prevent nothing isn't asked.
+ *
+ * [pooledPerSource] makes [amount] one total per damage source instead of one per recipient — Cover
+ * of Winter's "If a creature would deal combat damage to you and/or one or more creatures you
+ * control, prevent X of that damage". The affected player divides it among the recipients when it
+ * can't cover them all. It needs an [amount] and takes neither [optional] nor [onPrevented].
  */
 @SerialName("PreventDamage")
 @Serializable
@@ -1388,9 +1474,13 @@ data class PreventDamage(
     val half: Boolean = false,
     val roundUp: Boolean = true,
     val allBut: Int? = null,
-    override val optional: Boolean = false
+    override val optional: Boolean = false,
+    val pooledPerSource: Boolean = false
 ) : ReplacementEffect {
     init {
+        require(!pooledPerSource || (amount != null && !optional && onPrevented == null)) {
+            "PreventDamage: pooledPerSource divides an amount, and is neither optional nor followed by an effect"
+        }
         require(!half || amount == null) { "PreventDamage: half prevents a fraction, not a fixed amount" }
         require(allBut == null || (amount == null && !half && allBut >= 0)) {
             "PreventDamage: allBut leaves a fixed remainder; amount must be null and half false"
@@ -1410,8 +1500,10 @@ data class PreventDamage(
         } else if (amount is DynamicAmount.Fixed) {
             append("${amount.amount} of that damage")
         } else {
-            append("X of that damage, where X is ${amount.description}")
+            append("X of that damage")
         }
+        if (pooledPerSource) append(", divided as the affected player chooses")
+        if (amount != null && amount !is DynamicAmount.Fixed) append(", where X is ${amount.description}")
         onPrevented?.let { append(". ${it.description.replaceFirstChar { c -> c.uppercase() }}") }
     }
 
@@ -1552,7 +1644,9 @@ data class RedirectDamage(
 
     override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
         val newAppliesTo = appliesTo.applyTextReplacement(replacer)
-        return if (newAppliesTo !== appliesTo) copy(appliesTo = newAppliesTo) else this
+        val newCondition = condition?.applyTextReplacement(replacer)
+        return if (newAppliesTo === appliesTo && newCondition === condition) this
+        else copy(appliesTo = newAppliesTo, condition = newCondition)
     }
 }
 
@@ -1578,6 +1672,8 @@ data class DoubleDamage(
     override val restrictions: List<Condition> = emptyList(),
     override val appliesTo: EventPattern,
     val multiplier: Int = 2,
+    /** Only damage between the two players chosen on entry, including their permanents. */
+    val betweenChosenPlayers: Boolean = false,
 ) : ReplacementEffect {
     init {
         require(multiplier >= 2) { "DoubleDamage.multiplier must be at least 2, was $multiplier" }
@@ -1691,23 +1787,33 @@ data class ModifyDamageAmount(
 }
 
 /**
- * Cap damage at a maximum amount. If a matching source would deal more than
- * [maxAmount] damage, it deals exactly [maxAmount] instead (smaller amounts are
- * unchanged). Distinct from [PreventDamage] (which subtracts) and [ModifyDamageAmount]
- * (which adds): capping clamps to an upper bound.
+ * Set damage to an exact amount. Matching damage is dealt as exactly [amount] instead, whether it
+ * would have been more, less or already equal. It is one replacement effect with one opportunity
+ * (CR 614.5), and it applies even when the amount doesn't change, so the affected player can place it
+ * in the order they choose (CR 616.1e).
  *
- * Example: Divine Presence ("If a source would deal 4 or more damage to a permanent
- * or player, that source deals 3 damage to that permanent or player instead.") →
- * `CapDamage(maxAmount = 3, appliesTo = DamageEvent(recipient = AnyPermanentOrPlayer))`.
+ * A threshold belongs in the pattern, as [EventPattern.DamageEvent.amount]. Damage of 0 is no event
+ * (CR 120.8), so it is never raised.
+ *
+ * The closest types: [SetMinimumDamage] only raises, and to a floor that may be dynamic;
+ * [ModifyDamageAmount] adds to the amount.
+ *
+ * Examples:
+ * - Equal Treatment ("If any source would deal 1 or more damage to a permanent or player this turn,
+ *   it deals 2 damage to that permanent or player instead.") →
+ *   `SetDamageAmount(2, DamageEvent())`, granted for the turn.
+ * - Divine Presence ("If a source would deal 4 or more damage to a permanent or player, that source
+ *   deals 3 damage to that permanent or player instead.") →
+ *   `SetDamageAmount(3, DamageEvent(amount = AmountFilter.AtLeast(4)))`.
  */
-@SerialName("CapDamage")
+@SerialName("SetDamageAmount")
 @Serializable
-data class CapDamage(
-    val maxAmount: Int,
+data class SetDamageAmount(
+    val amount: Int,
     override val appliesTo: EventPattern
 ) : ReplacementEffect {
     override val description: String =
-        "If ${appliesTo.description}, it deals $maxAmount damage instead"
+        "If ${appliesTo.description}, it deals $amount damage instead"
 
     override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
         val newAppliesTo = appliesTo.applyTextReplacement(replacer)
@@ -1716,7 +1822,7 @@ data class CapDamage(
 }
 
 /**
- * Raise damage to a minimum amount — the floor mirror of [CapDamage]. If a matching source
+ * Raise damage to a minimum amount. If a matching source
  * would deal **less than** the minimum, it deals exactly the minimum instead (larger amounts
  * are unchanged, and a zero would-be amount is not raised — the source only "deals damage" once
  * it deals a positive amount). Distinct from [ModifyDamageAmount] (which adds unconditionally):
@@ -1764,7 +1870,7 @@ data class SetMinimumDamage(
  *
  * Unlike every other member of this family the *amount* is untouched — this is the one damage
  * replacement whose whole job is a side effect on the recipient's already-marked damage, which is
- * why it can't be expressed as [PreventDamage] (which subtracts), [CapDamage] (which clamps), or
+ * why it can't be expressed as [PreventDamage] (which subtracts), [SetDamageAmount] (which sets the amount), or
  * [ReplaceDamageWith] (which swaps the damage for something else). The observable result is
  * that marked damage never accumulates across separate damage events: the recipient effectively
  * only ever has the most recent event's damage on it.
@@ -2007,7 +2113,8 @@ data class ReplaceDrawWith(
         }
         append(", ")
         if (optional) append("you may ")
-        append("instead ${replacementEffect.description}")
+        if (replacementEffect == Effects.Nothing) append("skip that draw instead")
+        else append("instead ${replacementEffect.description}")
     }
 
     override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
@@ -2480,6 +2587,7 @@ data class ModifyLifeLoss(
 @Serializable
 data class LifeLossFloor(
     val floor: Int = 1,
+    val dynamicFloor: com.wingedsheep.sdk.scripting.values.DynamicAmount? = null,
     override val restrictions: List<Condition> = emptyList(),
     override val appliesTo: EventPattern = EventPattern.LifeLossEvent()
 ) : ReplacementEffect {
@@ -2494,10 +2602,12 @@ data class LifeLossFloor(
         append(" life total to less than $floor reduces it to $floor instead")
     }
 
-    override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect =
-        rewriteMatch(appliesTo, replacer) { event, conditions ->
-            copy(appliesTo = event, restrictions = conditions)
+    override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
+        val newFloor = dynamicFloor?.applyTextReplacement(replacer)
+        return rewriteMatch(appliesTo, replacer, payloadChanged = newFloor !== dynamicFloor) { event, conditions ->
+            copy(dynamicFloor = newFloor, appliesTo = event, restrictions = conditions)
         }
+    }
 }
 
 /**
@@ -2706,6 +2816,9 @@ data class ReplaceLifePaymentWithLibraryExile(
  *                   ("except his name is Superior Spider-Man").
  * @param powerOverride When non-null, the copy's base power is set to this value ("he's a 4/4 ...").
  * @param toughnessOverride When non-null, the copy's base toughness is set to this value.
+ * @param additionalExileCounters Exile two matching graveyard cards together instead of just the
+ *                   copied card. Evaluate the counter count with the other exiled card as source,
+ *                   then apply the counters in addition to the copied card's own entry effects.
  * @param exileCopiedCard When true, the copied card is exiled after the copy is applied
  *                   ("When you do, exile that card"). Only meaningful with [copyFromZone] = graveyard.
  * @param tappedIfCopied When true, the permanent enters **tapped** if (and only if) it enters as a
@@ -2802,12 +2915,21 @@ data class EntersAsCopy(
     val condition: Condition? = null,
     val conditionalExceptions: List<ConditionalCopyExceptions> = emptyList(),
     val alsoAsTurnedFaceUp: Boolean = false,
+    val additionalExileCounters: CopyEntryCounters? = null,
+    /** Reflexive ability when this permanent copies another object. TriggeringEntity is that object. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val whenCopied: Effect? = null,
     override val appliesTo: EventPattern = EventPattern.ZoneChangeEvent(
         filter = GameObjectFilter.Any,
         to = Zone.BATTLEFIELD
     )
 ) : ReplacementEffect {
     init {
+        require(additionalExileCounters == null ||
+            (copyFromZone == Zone.GRAVEYARD && exileCopiedCard && additionalExileCounters.counterType != null)) {
+            "An additional card for counters requires exiling the copied graveyard card and a counter type"
+        }
         require(!alsoAsTurnedFaceUp || (copyOf == null && condition == null && conditionalExceptions.isEmpty() &&
             entersWithCounters.isEmpty() && !tappedIfCopied && !exileCopiedCard && !filterByTotalManaSpent &&
             copyFromZone == Zone.BATTLEFIELD)) {
@@ -2841,7 +2963,12 @@ data class EntersAsCopy(
         val subject = if (copyFilter == GameObjectFilter.Land) "this land" else "this creature"
         val tappedWord = if (tappedIfCopied) "tapped " else ""
         val entrants = (appliesTo as? EventPattern.ZoneChangeEvent)?.filter?.description
-        val lead = if (copyOf != null) {
+        val lead = if (additionalExileCounters != null) {
+            val verb = if (optional) "you may exile" else "exile"
+            "As $subject enters, $verb two $filterDesc cards from graveyards. If you do, it enters " +
+                "${tappedWord}as a copy of one of those cards with additional " +
+                "${additionalExileCounters.counterType?.printed} counters determined by the other card"
+        } else if (copyOf != null) {
             val copied = if (copyOf is EffectTarget.SpecificEntity) "the chosen object" else copyOf.description
             "each ${entrants ?: "permanent"} entering enters ${tappedWord}as a copy of $copied"
         } else if (alsoAsTurnedFaceUp || duration == Duration.UntilTurnedFaceDown) {
@@ -2881,7 +3008,7 @@ data class EntersAsCopy(
             val allExceptions = exceptions + this@EntersAsCopy.exceptions.clauses()
             if (allExceptions.isNotEmpty()) append(", except ${allExceptions.joinToString(" and ")}")
             conditionalExceptions.forEach { append(if (allExceptions.isEmpty()) ", except " else ", and ").append(it.description) }
-            if (exileCopiedCard) append(". When you do, exile that card")
+            if (exileCopiedCard && additionalExileCounters == null) append(". When you do, exile that card")
         }
     }
 
@@ -2889,11 +3016,25 @@ data class EntersAsCopy(
         val newAppliesTo = appliesTo.applyTextReplacement(replacer)
         val newExceptions = exceptions.applyTextReplacement(replacer)
         val newCondition = condition?.applyTextReplacement(replacer)
+        val newCopyFilter = copyFilter.applyTextReplacement(replacer)
+        val newWhenCopied = whenCopied?.applyTextReplacement(replacer)
         val newConditional = conditionalExceptions.applyTextReplacement(replacer)
+        val newAdditionalSubtypes = additionalSubtypes.map(replacer::replaceCreatureType)
+        val newAdditionalKeywords = additionalKeywords.replaceWords(replacer)
+        val newAdditionalColors = additionalColors.replaceColorWords(replacer)
+        val newEntersWithCounters = entersWithCounters.applyTextReplacement(replacer)
+        val newAdditionalExileCounters = additionalExileCounters?.applyTextReplacement(replacer)
         return if (newAppliesTo !== appliesTo || newExceptions !== exceptions || newCondition !== condition ||
-            newConditional !== conditionalExceptions)
+            newConditional !== conditionalExceptions || newCopyFilter !== copyFilter ||
+            newWhenCopied !== whenCopied || newAdditionalSubtypes != additionalSubtypes ||
+            newAdditionalKeywords != additionalKeywords || newAdditionalColors != additionalColors || newEntersWithCounters !== entersWithCounters ||
+            newAdditionalExileCounters !== additionalExileCounters)
             copy(appliesTo = newAppliesTo, exceptions = newExceptions, condition = newCondition,
-                conditionalExceptions = newConditional) else this
+                conditionalExceptions = newConditional, copyFilter = newCopyFilter, whenCopied = newWhenCopied,
+                additionalSubtypes = newAdditionalSubtypes, additionalKeywords = newAdditionalKeywords,
+                additionalColors = newAdditionalColors,
+                entersWithCounters = newEntersWithCounters,
+                additionalExileCounters = newAdditionalExileCounters) else this
     }
 }
 
@@ -2952,7 +3093,18 @@ data class CopyEntryCounters(
     val counterType: CounterType? = CounterType.PLUS_ONE_PLUS_ONE,
     val ifCopiedMatches: GameObjectFilter? = null,
     val ifEntrantMatches: GameObjectFilter? = null,
-) {
+) : TextReplaceable<CopyEntryCounters> {
+
+    override fun applyTextReplacement(replacer: TextReplacer): CopyEntryCounters {
+        val newCount = count.applyTextReplacement(replacer)
+        val newIfCopiedMatches = ifCopiedMatches?.applyTextReplacement(replacer)
+        val newIfEntrantMatches = ifEntrantMatches?.applyTextReplacement(replacer)
+        return if (newCount !== count || newIfCopiedMatches !== ifCopiedMatches ||
+            newIfEntrantMatches !== ifEntrantMatches)
+            copy(count = newCount, ifCopiedMatches = newIfCopiedMatches,
+                ifEntrantMatches = newIfEntrantMatches) else this
+    }
+
     companion object {
         /** "… enters with additional counters on it equal to the same number and kinds of counters
          *  the copied permanent has on it" — one counter of each kind per counter the copied object has. */
@@ -3047,6 +3199,8 @@ enum class ChoiceType {
      * and read by [com.wingedsheep.sdk.scripting.SetEnchantedLandTypeFromChosen].
      */
     BASIC_LAND_TYPE,
+    /** Any land subtype, including nonbasic ones such as Desert and Gate. */
+    LAND_TYPE,
     /**
      * Choose an opponent (e.g., Jihad: "As this enchantment enters, choose a color
      * and an opponent"). Stored on the permanent in a
@@ -3087,7 +3241,17 @@ enum class ChoiceType {
      * [com.wingedsheep.sdk.scripting.effects.ChooseNumberForSourceEffect] (used for a later upkeep
      * re-choice into the same slot). Set [EntersWithChoice.minValue] / [EntersWithChoice.maxValue].
      */
-    NUMBER
+    NUMBER,
+
+    /** A second card name. Its own ordinal lets chained entry choices resume independently. */
+    SECOND_CARD_NAME;
+
+    val isCardName: Boolean get() = this == CARD_NAME || this == SECOND_CARD_NAME
+    val cardNameSlot: ChoiceSlot get() = when (this) {
+        CARD_NAME -> ChoiceSlot.CARD_NAME
+        SECOND_CARD_NAME -> ChoiceSlot.SECOND_CARD_NAME
+        else -> error("$this is not a card name choice")
+    }
 }
 
 /**
@@ -3118,6 +3282,7 @@ enum class CardNamePool {
     LAND,
     NONLAND,
     NONBASIC_LAND,
+    EXCEPT_BASIC_LAND,
     ARTIFACT,
     NONARTIFACT_NONLAND,
     NONCREATURE_NONLAND,
@@ -3130,6 +3295,7 @@ enum class CardNamePool {
             LAND -> "a land card name"
             NONLAND -> "a nonland card name"
             NONBASIC_LAND -> "a nonbasic land card name"
+            EXCEPT_BASIC_LAND -> "a card name other than a basic land card name"
             ARTIFACT -> "an artifact card name"
             NONARTIFACT_NONLAND -> "a nonartifact, nonland card name"
             NONCREATURE_NONLAND -> "a noncreature, nonland card name"
@@ -3185,7 +3351,12 @@ data class ModeOption(
      * its [id].
      */
     val becomes: EntryCharacteristics? = null,
-)
+) : TextReplaceable<ModeOption> {
+    override fun applyTextReplacement(replacer: TextReplacer): ModeOption {
+        val newBecomes = becomes?.applyTextReplacement(replacer)
+        return if (newBecomes !== becomes) copy(becomes = newBecomes) else this
+    }
+}
 
 /**
  * Copiable characteristics an [EntersWithChoice] option sets as the permanent enters (CR 707.2).
@@ -3200,7 +3371,14 @@ data class EntryCharacteristics(
     val toughness: Int,
     val keywords: Set<Keyword> = emptySet(),
     val subtypes: List<String> = emptyList(),
-)
+) : TextReplaceable<EntryCharacteristics> {
+    override fun applyTextReplacement(replacer: TextReplacer): EntryCharacteristics {
+        val newSubtypes = subtypes.map(replacer::replaceCreatureType)
+        val newKeywords = keywords.replaceWords(replacer)
+        return if (newSubtypes != subtypes || newKeywords !== keywords)
+            copy(subtypes = newSubtypes, keywords = newKeywords) else this
+    }
+}
 
 /**
  * As this permanent enters, make a choice. The chosen value is stored on
@@ -3276,6 +3454,12 @@ data class EntersWithChoice(
      */
     val excludedColors: Set<Color> = emptySet(),
     /**
+     * When [choiceType] is [ChoiceType.COLOR], the colors the chooser picks from — "choose black or red"
+     * (Mangara's Equity). `null` means any of the five colors not in [excludedColors]. Name whichever of
+     * the two the card prints: a text change rewrites the named colors (CR 612.2).
+     */
+    val allowedColors: Set<Color>? = null,
+    /**
      * When [choiceType] is [ChoiceType.COLOR], how many **distinct** colors are chosen — "As Tablet
      * of the Guilds enters, choose two colors" is `2`. `1` (the default) records a single color in
      * [ChoiceSlot.COLOR], read by every "the chosen color" reader; more records the whole set there,
@@ -3283,6 +3467,8 @@ data class EntersWithChoice(
      * the chosen colors …"). Ignored for every other choice type.
      */
     val colorCount: Int = 1,
+    /** Choose an unordered pair of distinct players in a single decision. */
+    val playerPair: Boolean = false,
     /**
      * When [choiceType] is [ChoiceType.CREATURE_ON_BATTLEFIELD], which permanents on the battlefield
      * may be chosen, matched from the entering permanent's controller's point of view (so
@@ -3334,6 +3520,8 @@ data class EntersWithChoice(
      * choose it enters under its usual controller. Only [ChoiceType.OPPONENT] honours it.
      */
     val chosenOpponentControls: Boolean = false,
+    /** Select zero or more matching permanents during the entry choice. */
+    val anyNumber: Boolean = false,
     /**
      * When true, the same choice is also made **as the permanent is turned face up** — "As this
      * creature enters or is turned face up, it becomes your choice of 5/1 or 1/5" (Aquamorph Entity).
@@ -3353,11 +3541,15 @@ data class EntersWithChoice(
         require(choiceType == ChoiceType.CREATURE_ON_BATTLEFIELD || (permanentFilter == null && !mayChooseNothing && then == null)) {
             "permanentFilter, mayChooseNothing and then apply only to ChoiceType.CREATURE_ON_BATTLEFIELD"
         }
+        require(!anyNumber || (choiceType == ChoiceType.CREATURE_ON_BATTLEFIELD && mayChooseNothing))
         require(!atRandom || (choiceType == ChoiceType.NUMBER && minValue <= maxValue && chooser == Player.You)) {
             "atRandom applies only to ChoiceType.NUMBER with minValue <= maxValue and no chooser"
         }
         require(!chosenOpponentControls || (choiceType == ChoiceType.OPPONENT && chooser == Player.You)) {
             "chosenOpponentControls applies only to ChoiceType.OPPONENT chosen by you"
+        }
+        require(chooser != Player.Each || (choiceType == ChoiceType.MODE && modeOptions.none { it.becomes != null })) {
+            "Each player can choose a mode, but cannot set the entrant's characteristics"
         }
         require(!alsoAsTurnedFaceUp || (choiceType == ChoiceType.MODE && chooser == Player.You)) {
             "alsoAsTurnedFaceUp applies only to ChoiceType.MODE chosen by you"
@@ -3365,25 +3557,37 @@ data class EntersWithChoice(
         require(cardNameSource == CardNameSource.ANY_CARD || (choiceType == ChoiceType.CARD_NAME && !lookAtOpponentHand)) {
             "cardNameSource applies only to ChoiceType.CARD_NAME, and never with lookAtOpponentHand"
         }
+        require(!playerPair || choiceType == ChoiceType.PLAYER)
+        require(allowedColors == null ||
+            (choiceType == ChoiceType.COLOR && allowedColors.isNotEmpty() && excludedColors.isEmpty() && colorCount == 1)) {
+            "allowedColors names the colors of a single ChoiceType.COLOR choice, without excludedColors"
+        }
         require(colorCount == 1 || (choiceType == ChoiceType.COLOR && colorCount in 2..(5 - excludedColors.size))) {
             "colorCount applies only to ChoiceType.COLOR, between 1 and the number of choosable colors"
         }
     }
 
+    /** The colors a [ChoiceType.COLOR] choice offers. */
+    val choosableColors: Set<Color>
+        get() = allowedColors ?: (Color.entries.toSet() - excludedColors)
+
     override val description: String = choiceDescription() + (then?.let { ". ${it.description}" } ?: "")
+
+    /** What a [ChoiceType.COLOR] choice names: "a color", "two colors", "a color other than red", "black or red". */
+    val colorPhrase: String
+        get() {
+            fun Set<Color>.words() = sortedBy { it.ordinal }.joinToString(" or ") { it.displayName.lowercase() }
+            if (allowedColors != null) return allowedColors.words()
+            val what = if (colorCount == 1) "a color" else "${com.wingedsheep.sdk.scripting.util.numberToWord(colorCount)} colors"
+            return if (excludedColors.isEmpty()) what else "$what other than ${excludedColors.words()}"
+        }
 
     private fun choiceDescription(): String = when (choiceType) {
         ChoiceType.COLOR -> {
-            val otherThan = if (excludedColors.isEmpty()) "" else
-                " other than " + excludedColors.sortedBy { it.ordinal }.joinToString(" or ") { it.displayName.lowercase() }
-            val what = when (colorCount) {
-                1 -> "a color"
-                else -> "${com.wingedsheep.sdk.scripting.util.numberToWord(colorCount)} colors"
-            }
             if (chooser == Player.AnOpponent) {
-                "As this permanent enters, an opponent chooses $what$otherThan"
+                "As this permanent enters, an opponent chooses $colorPhrase"
             } else {
-                "As this permanent enters, choose $what$otherThan"
+                "As this permanent enters, choose $colorPhrase"
             }
         }
         ChoiceType.CREATURE_TYPE -> if (chooser == Player.AnOpponent) {
@@ -3398,6 +3602,8 @@ data class EntersWithChoice(
         }
         ChoiceType.CREATURE_ON_BATTLEFIELD -> if (permanentFilter == null && !mayChooseNothing) {
             "As this creature enters, choose another creature you control"
+        } else if (anyNumber) {
+            "As this permanent enters, choose any number of matching permanents"
         } else {
             val verb = if (mayChooseNothing) "you may choose" else "choose"
             val what = permanentFilter?.let { "${it.indefiniteArticle} ${it.description}" }
@@ -3406,7 +3612,9 @@ data class EntersWithChoice(
         }
         ChoiceType.MODE -> {
             val labels = modeOptions.joinToString(" or ") { it.label }
-            if (chooser == Player.AnOpponent) {
+            if (chooser == Player.Each) {
+                "As this permanent enters, each player chooses $labels"
+            } else if (chooser == Player.AnOpponent) {
                 "As this permanent enters, an opponent chooses $labels"
             } else if (alsoAsTurnedFaceUp) {
                 "As this permanent enters or is turned face up, choose $labels"
@@ -3414,6 +3622,7 @@ data class EntersWithChoice(
                 "As this permanent enters, choose $labels"
             }
         }
+        ChoiceType.LAND_TYPE -> "As this permanent enters, choose a land type"
         ChoiceType.BASIC_LAND_TYPE -> if (chooser == Player.AnOpponent) {
             "As this permanent enters, an opponent chooses a basic land type"
         } else {
@@ -3426,12 +3635,14 @@ data class EntersWithChoice(
         } else {
             "As this permanent enters, choose an opponent"
         }
-        ChoiceType.PLAYER -> if (chooser == Player.AnOpponent) {
+        ChoiceType.PLAYER -> if (playerPair) {
+            "As this permanent enters, choose two players"
+        } else if (chooser == Player.AnOpponent) {
             "As this permanent enters, an opponent chooses a player"
         } else {
             "As this permanent enters, choose a player"
         }
-        ChoiceType.CARD_NAME -> if (cardNameSource == CardNameSource.OPPONENTS_REVEALED_HANDS) {
+        ChoiceType.CARD_NAME, ChoiceType.SECOND_CARD_NAME -> if (cardNameSource == CardNameSource.OPPONENTS_REVEALED_HANDS) {
             val chooses = if (chooser == Player.AnOpponent) "An opponent chooses" else "You choose"
             val kind = cardNamePool.nounPhrase.removeSuffix(" name") // "a nonland card name" -> "a nonland card"
             "As this permanent enters, each opponent reveals their hand. $chooses the name of $kind revealed this way"
@@ -3454,8 +3665,16 @@ data class EntersWithChoice(
         val newAppliesTo = appliesTo.applyTextReplacement(replacer)
         val newFilter = permanentFilter?.applyTextReplacement(replacer)
         val newThen = then?.applyTextReplacement(replacer)
-        return if (newAppliesTo !== appliesTo || newFilter !== permanentFilter || newThen !== then)
-            copy(appliesTo = newAppliesTo, permanentFilter = newFilter, then = newThen) else this
+        val newAllowedCreatureTypes = allowedCreatureTypes?.map(replacer::replaceCreatureType)
+        val newModeOptions = modeOptions.applyTextReplacement(replacer)
+        val newExcludedColors = excludedColors.replaceColorWords(replacer)
+        val newAllowedColors = allowedColors?.replaceColorWords(replacer)
+        return if (newAppliesTo !== appliesTo || newFilter !== permanentFilter || newThen !== then ||
+            newAllowedCreatureTypes != allowedCreatureTypes || newModeOptions !== modeOptions ||
+            newExcludedColors != excludedColors || newAllowedColors != allowedColors)
+            copy(appliesTo = newAppliesTo, permanentFilter = newFilter, then = newThen,
+                allowedCreatureTypes = newAllowedCreatureTypes, modeOptions = newModeOptions,
+                excludedColors = newExcludedColors, allowedColors = newAllowedColors) else this
     }
 }
 
@@ -3564,9 +3783,9 @@ data class EntersWithExileCounters(
     override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
         val newFilter = filter.applyTextReplacement(replacer)
         val newAppliesTo = appliesTo.applyTextReplacement(replacer)
-        return if (newFilter !== filter || newAppliesTo !== appliesTo) {
-            copy(filter = newFilter, appliesTo = newAppliesTo)
-        } else this
+        val newMaxCards = maxCards.applyTextReplacement(replacer)
+        return if (newFilter !== filter || newAppliesTo !== appliesTo || newMaxCards !== maxCards)
+            copy(filter = newFilter, appliesTo = newAppliesTo, maxCards = newMaxCards) else this
     }
 }
 
@@ -3731,7 +3950,9 @@ data class ExileCounteredSpellInstead(
 
     override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
         val newThen = then?.applyTextReplacement(replacer)
-        return if (newThen !== then) copy(then = newThen) else this
+        val newAppliesTo = appliesTo.applyTextReplacement(replacer)
+        return if (newThen !== then || newAppliesTo !== appliesTo)
+            copy(then = newThen, appliesTo = newAppliesTo) else this
     }
 
     companion object {
@@ -3903,7 +4124,9 @@ data class ReplaceGameLossWith(
 
     override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
         val newEffect = replacementEffect.applyTextReplacement(replacer)
-        return if (newEffect !== replacementEffect) copy(replacementEffect = newEffect) else this
+        val newAppliesTo = appliesTo.applyTextReplacement(replacer)
+        return if (newEffect !== replacementEffect || newAppliesTo !== appliesTo)
+            copy(replacementEffect = newEffect, appliesTo = newAppliesTo) else this
     }
 }
 
@@ -3973,11 +4196,11 @@ enum class ReplacementRiderTiming {
  * - Mirrormind Crown — "As long as this Equipment is attached to a creature, the first time
  *   you would create one or more tokens each turn, you may instead create that many tokens
  *   that are copies of equipped creature."
- *     `ReplaceTokenCreationWithAttachedCopy(attachmentVerb = "equipped")`
+ *     `ReplaceTokenCreationWithCopy(attachmentVerb = "equipped")`
  * - Moonlit Meditation — "Enchant artifact or creature you control. The first time you would
  *   create one or more tokens each turn, you may instead create that many tokens that are
  *   copies of enchanted permanent."
- *     `ReplaceTokenCreationWithAttachedCopy(attachmentVerb = "enchanted")`
+ *     `ReplaceTokenCreationWithCopy(attachmentVerb = "enchanted")`
  *
  * @param optional If true, the player may choose whether to apply the replacement ("you may")
  * @param oncePerTurn If true, only applies to the first token creation each turn
@@ -3986,13 +4209,16 @@ enum class ReplacementRiderTiming {
  *        entirely by the source's [com.wingedsheep.engine.state.components.battlefield.AttachedToComponent]
  *        and validated at cast / attach time by auraTarget / equipmentTarget.
  */
-@SerialName("ReplaceTokenCreationWithAttachedCopy")
+@SerialName("ReplaceTokenCreationWithCopy")
 @Serializable
-data class ReplaceTokenCreationWithAttachedCopy(
+data class ReplaceTokenCreationWithCopy(
     override val optional: Boolean = true,
     val oncePerTurn: Boolean = true,
     val attachmentVerb: String = "attached",
-    override val appliesTo: EventPattern = EventPattern.TokenCreationEvent()
+    override val appliesTo: EventPattern = EventPattern.TokenCreationEvent(),
+    /** With a filter, choose the permanent to copy as the event is replaced, without targeting. */
+    val chooseCopy: GameObjectFilter? = null,
+    override val restrictions: List<Condition> = emptyList(),
 ) : ReplacementEffect {
     override val description: String = buildString {
         if (oncePerTurn) append("The first time ")
@@ -4003,13 +4229,16 @@ data class ReplaceTokenCreationWithAttachedCopy(
         if (optional) append("you may instead ")
         else append("instead ")
         append("create that many tokens that are copies of ")
-        append(attachmentVerb)
-        append(" permanent")
+        if (chooseCopy != null) append("a chosen ${chooseCopy.description}")
+        else append("$attachmentVerb permanent")
     }
 
     override fun applyTextReplacement(replacer: TextReplacer): ReplacementEffect {
         val newAppliesTo = appliesTo.applyTextReplacement(replacer)
-        return if (newAppliesTo !== appliesTo) copy(appliesTo = newAppliesTo) else this
+        val newFilter = chooseCopy?.applyTextReplacement(replacer)
+        val newRestrictions = restrictions.map { it.applyTextReplacement(replacer) }
+        return if (newAppliesTo !== appliesTo || newFilter != chooseCopy || newRestrictions != restrictions)
+            copy(appliesTo = newAppliesTo, chooseCopy = newFilter, restrictions = newRestrictions) else this
     }
 }
 

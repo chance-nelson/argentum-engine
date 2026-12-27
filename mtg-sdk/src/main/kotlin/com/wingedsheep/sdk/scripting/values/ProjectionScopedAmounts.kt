@@ -33,7 +33,7 @@ import kotlinx.serialization.json.encodeToJsonElement
  *    copy of.
  * And four that look unsafe but are not, so they are deliberately absent: `DistinctColorsManaSpent`,
  * `ManaOfColorSpent`, `ManaSpentFromSubtype` and `SnowManaSpent` read components stamped on the source entity, not the
- * context, as do the `CraftedMaterials*` amounts.
+ * context (except under [CONTEXT_SCOPED_PAYMENTS], which the scan catches by value), as do the `CraftedMaterials*` amounts.
  */
 private val CONTEXT_SCOPED_SERIAL_NAMES: Set<String> = setOf(
     // DynamicAmount
@@ -45,11 +45,14 @@ private val CONTEXT_SCOPED_SERIAL_NAMES: Set<String> = setOf(
     "LastKnownSourceCounters", "LastKnownDamageDealtToSource",
     // EffectTarget
     "ContextTarget", "BoundVariable", "TriggeringEntity", "AttachedToTriggeringPermanent", "AttackedBy", "SourceOfAbility",
-    "SacrificedAsCost", "TappedAsCost", "ExiledAsCost", "DiscardedAsCost", "RevealedAsCost", "PipelineTarget", "AmassedArmy",
+    "SacrificedAsCost", "TappedAsCost", "ExiledAsCost", "DiscardedAsCost", "RevealedAsCost", "PutIntoGraveyardAsCost", "PipelineTarget", "AmassedArmy",
     "IterationEntity", "GrantingSource",
     // Player
     "TargetPlayer", "TargetOpponent", "ContextPlayer", "TriggeringPlayer", "ControllerOf", "OwnerOf",
 )
+
+/** The payments only the resolving ability knows; the others are recorded on the object. */
+private val CONTEXT_SCOPED_PAYMENTS = setOf(ManaPayment.ACTIVATION.name, ManaPayment.KEYWORD_COST.name)
 
 private val CONTEXT_SCAN_JSON = Json
 
@@ -69,8 +72,28 @@ private fun findContextScoped(element: JsonElement): String? = when (element) {
     is JsonObject -> element.entries.firstNotNullOfOrNull { (key, value) ->
         val discriminator = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
         if (key == "type" && discriminator in CONTEXT_SCOPED_SERIAL_NAMES) discriminator
+        else if (key == "payment" && discriminator in CONTEXT_SCOPED_PAYMENTS) discriminator
         else findContextScoped(value)
     }
     is JsonArray -> element.firstNotNullOfOrNull { findContextScoped(it) }
     else -> null
 }
+
+/**
+ * Whether [amount] anywhere reads the power or toughness of the entity a continuous effect is being
+ * applied to (Snowblind: "enchanted creature's toughness minus 1").
+ */
+fun readsAffectedEntityStats(amount: DynamicAmount): Boolean =
+    readsAffectedEntityStats(CONTEXT_SCAN_JSON.encodeToJsonElement<DynamicAmount>(amount))
+
+private fun readsAffectedEntityStats(element: JsonElement): Boolean = when (element) {
+    is JsonObject -> serialName(element) == "EntityProperty" &&
+        serialName(element["entity"]) == "AffectedEntity" &&
+        serialName(element["numericProperty"]) in setOf("Power", "Toughness") ||
+        element.values.any(::readsAffectedEntityStats)
+    is JsonArray -> element.any(::readsAffectedEntityStats)
+    else -> false
+}
+
+private fun serialName(element: JsonElement?): String? =
+    ((element as? JsonObject)?.get("type") as? JsonPrimitive)?.takeIf { it.isString }?.content

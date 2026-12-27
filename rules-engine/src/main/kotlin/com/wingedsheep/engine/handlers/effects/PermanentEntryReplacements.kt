@@ -1,6 +1,10 @@
 package com.wingedsheep.engine.handlers.effects
 
+import com.wingedsheep.engine.state.components.identity.entryReplacements
+import com.wingedsheep.engine.core.playerChoice
+import com.wingedsheep.engine.core.playerPairs
 import com.wingedsheep.engine.mechanics.stack.colorChoicePrompt
+import com.wingedsheep.engine.core.CopyExilePair
 import com.wingedsheep.engine.core.suspendForDecision
 import com.wingedsheep.engine.core.AnswerContinuation
 import com.wingedsheep.engine.core.ChooseColorDecision
@@ -19,6 +23,7 @@ import com.wingedsheep.engine.core.DecisionContext
 import com.wingedsheep.engine.core.DecisionPhase
 import com.wingedsheep.engine.core.CloneEntersOnBattlefieldContinuation
 import com.wingedsheep.engine.core.EffectResult
+import com.wingedsheep.engine.core.EntryModeChoices
 import com.wingedsheep.engine.core.EntersWithChoiceOnBattlefieldContinuation
 import com.wingedsheep.engine.core.ExecutionResult
 import com.wingedsheep.engine.core.GameEvent
@@ -35,7 +40,6 @@ import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.PlayerComponent
 import com.wingedsheep.engine.state.components.identity.RevealedToComponent
-import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.CardDefinition
@@ -65,11 +69,17 @@ import com.wingedsheep.sdk.scripting.references.Player
  *  - [com.wingedsheep.engine.handlers.effects.token.TokenFromDefinition] — a token minted from a
  *    card definition (e.g. the Momir Basic avatar's random-creature token).
  *    [pauseForEntersWithChoice] and [devourSacrificeCandidates].
+ *  - [com.wingedsheep.engine.handlers.effects.token.TokenEntryGroups] — every token an instruction
+ *    creates, minted or a copy. [OnEnterRun], queued and run like an effect-moved permanent's below.
  *  - [com.wingedsheep.engine.handlers.effects.zones.MoveToZoneEffectExecutor] — a card put onto
  *    the battlefield by an effect (reanimation, a blink or earthbend return from exile).
- *    [runOnEnterRunEffect], and [EntersWithChoice] through [EffectEntryChoices], which asks
- *    *before* the move (so it shares only [entersChoicePrompt] / [decodeEntersChoice]).
+ *    [EntersWithChoice] through [EffectEntryChoices], which asks *before* the move (so it shares
+ *    only [entersChoicePrompt] / [decodeEntersChoice]).
  *    [com.wingedsheep.engine.handlers.effects.library.MoveCollectionExecutor] asks the same way.
+ *  - [com.wingedsheep.engine.handlers.effects.ZoneTransitionService] — every permanent an effect
+ *    moves onto the battlefield, alone or in a batch, Auras included. [OnEnterRun], queued by
+ *    [EntryRiderReplacements.queueOnEnterRun] and run in [onEnterRunContext] once the whole batch
+ *    has entered.
  *  - [com.wingedsheep.engine.mechanics.stack.StackResolver] — a permanent *cast as a spell*, run
  *    just after `enterPermanentOnBattlefield`. [runOnEnterRunEffect] only. Added for Nameless
  *    Race; until then [OnEnterRun] was silently inert on every cast permanent, which went
@@ -81,9 +91,6 @@ import com.wingedsheep.sdk.scripting.references.Player
  *    replacements (Grifter's Blade) otherwise made its choice and then lost the effect that reads
  *    it. `enterPermanentOnBattlefield` can't own the call — it returns a `(GameState, events)`
  *    pair, and this replacement may pause.
- *
- * Those omissions are real gaps, not deliberate exclusions — e.g. `MoveCollectionExecutor` still
- * doesn't run [OnEnterRun].
  *
  * The spell-resolution path keeps its own pre-battlefield variant
  * ([com.wingedsheep.engine.mechanics.stack.StackResolver.pauseForEntersWithChoice]) because there
@@ -264,11 +271,9 @@ object PermanentEntryReplacements {
         events.add(com.wingedsheep.engine.core.PermanentsSacrificedEvent(controllerId, sacrificed, names))
         var newState = com.wingedsheep.engine.handlers.effects.ZoneTransitionService
             .trackPermanentSacrifice(state, sacrificed, controllerId)
-        for (permanentId in sacrificed) {
-            val result = zones.moveToZone(newState, permanentId, Zone.GRAVEYARD)
-            newState = result.state
-            events.addAll(result.events)
-        }
+        val result = zones.moveToZoneBatch(newState, sacrificed, Zone.GRAVEYARD)
+        newState = result.state
+        events.addAll(result.events)
         return DevourSacrifice(newState, events, devoured)
     }
 
@@ -279,33 +284,27 @@ object PermanentEntryReplacements {
         val devoured: List<com.wingedsheep.engine.state.components.stack.EntitySnapshot>,
     )
 
-    fun onEnterRunEffectFor(cardDef: CardDefinition?): OnEnterRun? =
-        cardDef?.script?.replacementEffects
-            ?.filterIsInstance<OnEnterRun>()
-            ?.firstOrNull()
+    /** [cardDef]'s "as this enters, …", in the words of [entrantId] entering as it. */
+    fun onEnterRunEffectFor(cardDef: CardDefinition?, state: GameState, entrantId: EntityId): OnEnterRun? =
+        cardDef.entryReplacements(state, entrantId)
+            .filterIsInstance<OnEnterRun>()
+            .firstOrNull { it.appliesTo is com.wingedsheep.sdk.scripting.EventPattern.ZoneChangeEvent }
 
     /**
      * Run a permanent's own [OnEnterRun] — the generic "as ~ enters, run [effect]"
      * self-replacement — on an entity that has *already* been placed on the battlefield.
      *
      * [com.wingedsheep.engine.handlers.actions.land.PlayLandHandler] runs this inline for a land
-     * being played; this is the counterpart for every *other* direct battlefield entry (a return
-     * from exile or the graveyard, a reanimation). Without it, a permanent whose entry choice
-     * lives in this replacement — Multiversal Passage's "as this land enters, choose a basic land
-     * type" — comes back with the choice never made and no way to make it later.
-     *
-     * Not a library search that puts a card onto the battlefield: `SearchDestination.BATTLEFIELD`
-     * routes through `MoveCollectionExecutor` even for a single card, and that executor does not
-     * run this replacement yet.
+     * being played; this is the counterpart for a permanent cast as a spell. A permanent an effect
+     * moves onto the battlefield runs it from the rider queue instead
+     * ([EntryRiderReplacements.queueOnEnterRun]).
      *
      * The effect runs with a fresh [EffectContext] rooted at the entering permanent, so
      * `EffectTarget.Self` resolves to it rather than to whatever moved it. It may pause for player
      * input like any other effect; the caller forwards the pause (with the entry events it has
      * already collected) and the normal continuation machinery finishes the rest.
      *
-     * @param resolutionDepth the calling effect's depth, carried into the fresh context so the
-     *   registry's runaway-recursion backstop still counts a self-perpetuating entry loop.
-     * @return the [EffectResult] of running the replacement, or `null` if the card has no
+     * @return the [EffectResult] of running the replacement, or `null` if the permanent has no
      *   [OnEnterRun] — the caller then completes entry normally.
      */
     fun runOnEnterRunEffect(
@@ -314,7 +313,6 @@ object PermanentEntryReplacements {
         controllerId: EntityId,
         cardRegistry: CardRegistry,
         effectExecutor: (GameState, Effect, EffectContext) -> EffectResult,
-        resolutionDepth: Int = 0,
         /**
          * The X chosen for the spell that is entering, when there was one. An as-enters clause on
          * an {X} permanent reads it (Frankenstein's Monster: "exile X creature cards"), and without
@@ -327,26 +325,47 @@ object PermanentEntryReplacements {
         parentOrigin: com.wingedsheep.engine.core.ProgramOrigin? = null,
     ): EffectResult? {
         val cardDefinitionId = state.getEntity(entityId)?.get<CardComponent>()?.cardDefinitionId ?: return null
-        val onEnter = onEnterRunEffectFor(cardRegistry.getCard(cardDefinitionId)) ?: return null
+        val onEnter = onEnterRunEffectFor(cardRegistry.getCard(cardDefinitionId), state, entityId) ?: return null
+        // A permanent with no abilities on the battlefield (Humility) has no such clause (CR 614.12).
+        if (state.projectedState.hasLostAllAbilities(entityId)) return null
+        return effectExecutor(state, onEnter.effect, onEnterRunContext(state, entityId, controllerId, xValue, parentOrigin))
+    }
+
+    /**
+     * The fresh [EffectContext] an [OnEnterRun] runs in, rooted at the permanent that just entered
+     * and blind to whatever entered with it ([EffectContext.simultaneousEntrants]): Ixidron returning
+     * alongside other creatures leaves those face up, and Shimatsu can't sacrifice them.
+     */
+    fun onEnterRunContext(
+        state: GameState,
+        entityId: EntityId,
+        controllerId: EntityId,
+        xValue: Int? = null,
+        parentOrigin: com.wingedsheep.engine.core.ProgramOrigin? = null,
+    ): EffectContext {
         val enteredRef = state.objectRef(entityId)
-        return effectExecutor(
-            state,
-            onEnter.effect,
-            EffectContext(
-                sourceId = entityId,
-                controllerId = controllerId,
-                objectReferences = com.wingedsheep.engine.handlers.ObjectReferenceEnvironment(
-                    captured = true, origin = enteredRef, source = enteredRef,
-                    resolutionKey = "entry:$entityId:${enteredRef?.generation}"
-                ),
-                resolutionDepth = resolutionDepth,
-                withinReplacedEvent = true,
-                xValue = xValue,
-                // A permanent's entry is a step of its own, not the resolving object's effect.
-                programOrigin = com.wingedsheep.engine.core.ProgramOrigin.BuiltBy(
-                    com.wingedsheep.engine.handlers.effects.composite.EffectProgramInterpreter.stepName(OnEnterRun::class), parentOrigin),
+        return EffectContext(
+            sourceId = entityId,
+            controllerId = controllerId,
+            objectReferences = com.wingedsheep.engine.handlers.ObjectReferenceEnvironment(
+                captured = true, origin = enteredRef, source = enteredRef,
+                resolutionKey = "entry:$entityId:${enteredRef?.generation}"
             ),
+            withinReplacedEvent = true,
+            simultaneousEntrants = enteredTogether(state, entityId) - entityId,
+            xValue = xValue,
+            // A permanent's entry is a step of its own, not the resolving object's effect.
+            programOrigin = com.wingedsheep.engine.core.ProgramOrigin.BuiltBy(
+                com.wingedsheep.engine.handlers.effects.composite.EffectProgramInterpreter.stepName(OnEnterRun::class), parentOrigin),
         )
+    }
+
+    /** [entityId] and every permanent still on the battlefield that entered in the same event. */
+    fun enteredTogether(state: GameState, entityId: EntityId): Set<EntityId> {
+        fun groupOf(id: EntityId) = state.getEntity(id)
+            ?.get<com.wingedsheep.engine.state.components.battlefield.BattlefieldEntryTimestampComponent>()?.simultaneousEntryGroup
+        val group = groupOf(entityId) ?: return setOf(entityId)
+        return state.getBattlefield().filterTo(mutableSetOf(entityId)) { groupOf(it) == group }
     }
 
     /**
@@ -449,14 +468,15 @@ object PermanentEntryReplacements {
         val effect = withConditionalExceptions(state, entityId, controllerId, effect, predicateEvaluator)
         val copyFromGraveyard = effect.copyFromZone == Zone.GRAVEYARD
         val candidates = entersAsCopyCandidates(state, entityId, controllerId, effect, predicateEvaluator = predicateEvaluator)
-        if (candidates.isEmpty()) return null
+        if (candidates.size < (if (effect.additionalExileCounters != null) 2 else 1)) return null
 
         val filterDesc = effect.copyFilter.description
         val whereDesc = if (copyFromGraveyard) "$filterDesc card in a graveyard" else filterDesc
         val question = { decisionId: String -> SelectCardsDecision(
             id = decisionId,
             playerId = controllerId,
-            prompt = if (effect.optional) "You may choose a $whereDesc to copy" else "Choose a $whereDesc to copy",
+            prompt = if (effect.additionalExileCounters != null) CopyExilePair.prompt(effect)
+                else if (effect.optional) "You may choose a $whereDesc to copy" else "Choose a $whereDesc to copy",
             context = DecisionContext(
                 sourceId = entityId,
                 sourceName = cardComponent.name,
@@ -481,13 +501,16 @@ object PermanentEntryReplacements {
             powerOverride = effect.powerOverride,
             toughnessOverride = effect.toughnessOverride,
             exileCopiedCard = effect.exileCopiedCard,
+            whenCopied = effect.whenCopied,
             tappedIfCopied = effect.tappedIfCopied,
             entersWithCounters = effect.entersWithCounters,
             duration = effect.duration,
             entryOldObject = entryOldObject,
             entryNewObject = entryNewObject,
         )
-        return state.suspendForDecision(question, continuation, carryEvents)
+        return state.suspendForDecision(question, {
+            continuation.copy(exilePair = CopyExilePair.start(effect, it))
+        }, carryEvents)
     }
 
     /**
@@ -501,6 +524,8 @@ object PermanentEntryReplacements {
      *   [ZoneChangeEvent] in the resumer; `null` for a freshly-minted token (no prior zone).
      * @param carryEvents events already produced by the caller to forward with the pause (e.g.
      *   counters added). Must NOT include the entry battlefield [ZoneChangeEvent] (see class docs).
+     * @param entryGroup the token-creation event it enters in, whose other tokens it can't choose
+     *   (CR 614.12a).
      * @return a paused [ExecutionResult], or `null` if the choice cannot be presented (e.g.
      *   `CREATURE_ON_BATTLEFIELD` with no other creatures, an empty `MODE`/`OPPONENT` set) — the
      *   caller then completes entry normally.
@@ -520,10 +545,12 @@ object PermanentEntryReplacements {
         entryNewObject: com.wingedsheep.engine.state.ObjectRef? = state.objectRef(entityId),
         copyOfOriginalName: String? = null,
         simultaneousEntryGroup: String? = null,
+        entryGroup: String? = simultaneousEntryGroup,
     ): ExecutionResult? {
         val prompt = entersChoicePrompt(
             state, entityId, controllerId, cardComponent, choice, fromZone,
-            cardNameOptions, syntheticRiot, syntheticRiotRemaining
+            cardNameOptions, syntheticRiot, syntheticRiotRemaining,
+            choosable = com.wingedsheep.engine.handlers.effects.token.TokenEntryGroups.withoutEntrants(state, entryGroup, except = entityId),
         ) ?: return null
         // The entry's object identities are captured on the answer, not read when it resumes:
         // by then the permanent has finished entering and the old object is gone.
@@ -537,6 +564,14 @@ object PermanentEntryReplacements {
             carryEvents + prompt.events,
         )
     }
+
+    /** Preserve the existing single-object representation when exactly one permanent was chosen. */
+    internal fun permanentChoice(state: GameState, selected: List<EntityId>): ChoiceValue =
+        if (selected.size == 1) {
+            ChoiceValue.EntityChoice(selected.single(), state.objectRef(selected.single())?.generation)
+        } else {
+            ChoiceValue.EntitiesChoice(selected.associateWith { state.objectRef(it)?.generation ?: 0L })
+        }
 
     /**
      * Read the player's answer to an [entersChoicePrompt] question into the [ChoiceSlot] it fills
@@ -557,18 +592,21 @@ object PermanentEntryReplacements {
                 ?.let { ChoiceSlot.CREATURE_TYPE to ChoiceValue.TextChoice(it) }
             ChoiceType.PLANESWALKER_TYPE -> option(question.planeswalkerTypes)
                 ?.let { ChoiceSlot.PLANESWALKER_TYPE to ChoiceValue.TextChoice(it) }
-            ChoiceType.CREATURE_ON_BATTLEFIELD -> (response as? CardsSelectedResponse)?.selectedCards?.firstOrNull()
-                ?.let { ChoiceSlot.CREATURE to ChoiceValue.EntityChoice(it, state.objectRef(it)?.generation) }
+            ChoiceType.CREATURE_ON_BATTLEFIELD -> (response as? CardsSelectedResponse)?.selectedCards
+                ?.takeIf { it.isNotEmpty() }?.let { ChoiceSlot.CREATURE to permanentChoice(state, it) }
             ChoiceType.MODE -> option(question.modeOptionIds)
-                ?.let { ChoiceSlot.MODE to ChoiceValue.TextChoice(it) }
-            ChoiceType.BASIC_LAND_TYPE -> option(question.landTypes)
+                ?.let { ChoiceSlot.MODE to (question.playerModes?.finish(it) ?: ChoiceValue.TextChoice(it)) }
+            ChoiceType.BASIC_LAND_TYPE, ChoiceType.LAND_TYPE -> option(question.landTypes)
                 ?.let { ChoiceSlot.LAND_TYPE to ChoiceValue.TextChoice(it) }
             ChoiceType.OPPONENT -> option(question.playerIds)
                 ?.let { ChoiceSlot.OPPONENT to ChoiceValue.EntityChoice(it) }
-            ChoiceType.PLAYER -> option(question.playerIds)
-                ?.let { ChoiceSlot.PLAYER to ChoiceValue.EntityChoice(it) }
-            ChoiceType.CARD_NAME -> option(question.cardNames)
-                ?.let { ChoiceSlot.CARD_NAME to ChoiceValue.TextChoice(it) }
+            ChoiceType.PLAYER -> if (question.playerPairs.isEmpty()) {
+                option(question.playerIds)?.let { ChoiceSlot.PLAYER to ChoiceValue.EntityChoice(it) }
+            } else {
+                option(question.playerPairs)?.let { ChoiceSlot.PLAYER to it.playerChoice() }
+            }
+            ChoiceType.CARD_NAME, ChoiceType.SECOND_CARD_NAME -> option(question.cardNames)
+                ?.let { question.choiceType.cardNameSlot to ChoiceValue.TextChoice(it) }
             ChoiceType.NUMBER -> (response as? NumberChosenResponse)
                 ?.let { ChoiceSlot.CHOSEN_NUMBER to ChoiceValue.NumberChoice(it.number) }
         }
@@ -584,7 +622,7 @@ object PermanentEntryReplacements {
         when (question.choiceType) {
             ChoiceType.CREATURE_ON_BATTLEFIELD -> (response as? CardsSelectedResponse)?.selectedCards?.isEmpty() == true
             // A revealed-hands name choice with nothing to name only asked to acknowledge.
-            ChoiceType.CARD_NAME -> question.cardNames.isEmpty() && (response as? OptionChosenResponse)?.optionIndex == 0
+            ChoiceType.CARD_NAME, ChoiceType.SECOND_CARD_NAME -> question.cardNames.isEmpty() && (response as? OptionChosenResponse)?.optionIndex == 0
             else -> false
         }
 
@@ -634,6 +672,7 @@ object PermanentEntryReplacements {
     fun chosenPermanentPrompt(cardComponent: CardComponent, choice: EntersWithChoice): String {
         // A choice with a rider says what the pick is for (Deadpool: "… — exchange the text boxes
         // of this creature and the chosen creature").
+        if (choice.anyNumber) return "Choose any number of ${choice.permanentFilter?.description ?: "permanents"}"
         val purpose = choice.then?.description?.replaceFirstChar { it.lowercase() }?.let { " — $it" } ?: ""
         return choosePermanentPhrase(cardComponent, choice) + purpose
     }
@@ -703,6 +742,7 @@ object PermanentEntryReplacements {
      * @param recordedOpponent the opponent already picked to make an [Player.AnOpponent] choice
      *   (see [entersChoiceChooser]); read off the permanent by default, supplied by an effect-driven
      *   entry whose answers ride its context until it arrives.
+     * @param choosable the board a [ChoiceType.CREATURE_ON_BATTLEFIELD] choice picks from.
      * @return `null` if the choice cannot be presented (see [pauseForEntersWithChoice]).
      */
     fun entersChoicePrompt(
@@ -716,6 +756,7 @@ object PermanentEntryReplacements {
         syntheticRiot: Boolean = false,
         syntheticRiotRemaining: Int = 0,
         recordedOpponent: EntityId? = state.getEntity(entityId)?.chosenOpponent(),
+        choosable: GameState = state,
     ): EntersChoicePrompt? {
         // Drawn on entry, not asked (see EntersWithReplacements.applyFromDefinition).
         if (choice.atRandom) return null
@@ -754,7 +795,7 @@ object PermanentEntryReplacements {
                 pause(
                     { id -> ChooseColorDecision(
                         id, chooserId, colorChoicePrompt(choice), context(),
-                        availableColors = Color.entries.toSet() - choice.excludedColors,
+                        availableColors = choice.choosableColors,
                         maxColors = choice.colorCount,
                         minColors = choice.colorCount
                     ) },
@@ -810,7 +851,7 @@ object PermanentEntryReplacements {
             }
 
             ChoiceType.CREATURE_ON_BATTLEFIELD -> {
-                val creatures = chosenPermanentCandidates(state, entityId, controllerId, choice)
+                val creatures = chosenPermanentCandidates(choosable, entityId, controllerId, choice)
                 if (creatures.isEmpty()) return null
                 pause(
                     { id -> SelectCardsDecision(
@@ -820,7 +861,7 @@ object PermanentEntryReplacements {
                         context = context(),
                         options = creatures,
                         minSelections = if (choice.mayChooseNothing) 0 else 1,
-                        maxSelections = 1,
+                        maxSelections = if (choice.anyNumber) creatures.size else 1,
                         useTargetingUI = true
                     ) },
                     EntersWithChoiceOnBattlefieldContinuation(
@@ -834,8 +875,9 @@ object PermanentEntryReplacements {
 
             ChoiceType.MODE -> {
                 if (choice.modeOptions.isEmpty()) return null
+                val playerModes = EntryModeChoices.start(state, choice, context())
                 pause(
-                    { id -> ChooseOptionDecision(
+                    { id -> playerModes?.question(state, id) ?: ChooseOptionDecision(
                         id = id,
                         playerId = chooserId,
                         prompt = "Choose for $name",
@@ -849,6 +891,7 @@ object PermanentEntryReplacements {
                         entityId = entityId,
                         controllerId = controllerId,
                         choiceType = ChoiceType.MODE,
+                        playerModes = playerModes,
                         modeOptionIds = choice.modeOptions.map { it.id },
                         fromZone = fromZone,
                         syntheticRiot = syntheticRiot,
@@ -857,13 +900,14 @@ object PermanentEntryReplacements {
                 )
             }
 
-            ChoiceType.BASIC_LAND_TYPE -> {
-                val options = Subtype.ALL_BASIC_LAND_TYPES.toList()
+            ChoiceType.BASIC_LAND_TYPE, ChoiceType.LAND_TYPE -> {
+                val basic = choice.choiceType == ChoiceType.BASIC_LAND_TYPE
+                val options = if (basic) Subtype.ALL_BASIC_LAND_TYPES.toList() else Subtype.ALL_LAND_TYPES.sorted()
                 pause(
                     { id -> ChooseOptionDecision(
                         id = id,
                         playerId = chooserId,
-                        prompt = "Choose a basic land type",
+                        prompt = if (basic) "Choose a basic land type" else "Choose a land type",
                         context = context(),
                         options = options,
                         defaultSearch = ""
@@ -871,7 +915,7 @@ object PermanentEntryReplacements {
                     EntersWithChoiceOnBattlefieldContinuation(
                         entityId = entityId,
                         controllerId = controllerId,
-                        choiceType = ChoiceType.BASIC_LAND_TYPE,
+                        choiceType = choice.choiceType,
                         landTypes = options,
                         fromZone = fromZone
                     )
@@ -902,25 +946,28 @@ object PermanentEntryReplacements {
 
             ChoiceType.PLAYER -> {
                 val playerIds = state.activePlayers
+                val pairs = if (choice.playerPair) playerPairs(playerIds) else emptyList()
                 pause(
                     { id -> ChooseOptionDecision(
                         id = id,
                         playerId = chooserId,
-                        prompt = "Choose a player",
+                        prompt = if (choice.playerPair) "Choose two players" else "Choose a player",
                         context = context(),
-                        options = playerNames(state, playerIds)
+                        options = if (pairs.isEmpty()) playerNames(state, playerIds)
+                            else pairs.map { playerNames(state, it).joinToString(" and ") }
                     ) },
                     EntersWithChoiceOnBattlefieldContinuation(
                         entityId = entityId,
                         controllerId = controllerId,
                         choiceType = ChoiceType.PLAYER,
+                        playerPairs = pairs,
                         playerIds = playerIds,
                         fromZone = fromZone
                     )
                 )
             }
 
-            ChoiceType.CARD_NAME -> {
+            ChoiceType.CARD_NAME, ChoiceType.SECOND_CARD_NAME -> {
                 // The option list (land names, or every card name for a CardNamePool.ANY choice) is
                 // supplied by the caller, which has the registry in scope. If empty, there is nothing
                 // to name — complete entry normally.
@@ -941,7 +988,7 @@ object PermanentEntryReplacements {
                 val continuation = EntersWithChoiceOnBattlefieldContinuation(
                     entityId = entityId,
                     controllerId = controllerId,
-                    choiceType = ChoiceType.CARD_NAME,
+                    choiceType = choice.choiceType,
                     cardNames = options,
                     fromZone = fromZone
                 )

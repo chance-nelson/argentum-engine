@@ -55,10 +55,14 @@ import com.wingedsheep.sdk.model.EntityId
  * ```
  */
 class GameTestDriver {
-    val cardRegistry: CardRegistry = CardRegistry()
+    // The registry, and the services built on it, are created on first use so that [registerCards]
+    // can put the shared corpus index underneath first.
+    private var registryParent: CardRegistry? = null
+    private val lazyRegistry = lazy { CardRegistry(registryParent) }
+    val cardRegistry: CardRegistry by lazyRegistry
     /** This driver's engine graph — reach for its services instead of constructing new ones. */
-    val services = com.wingedsheep.engine.core.EngineServices(cardRegistry)
-    private val processor: ActionProcessor = ActionProcessor(services)
+    val services by lazy { com.wingedsheep.engine.core.EngineServices(cardRegistry) }
+    private val processor: ActionProcessor by lazy { ActionProcessor(services) }
 
     /** The engine's zone service — for tests that move a card the way an effect would. */
     val zones get() = services.zones
@@ -110,10 +114,16 @@ class GameTestDriver {
     }
 
     /**
-     * Register multiple card definitions.
+     * Register multiple card definitions. Starting from [TestCards.all] (alone or `+` a test's own
+     * cards) is cheap: the corpus comes from the shared index and only the extras are registered.
      */
     fun registerCards(cards: Iterable<CardDefinition>) {
-        cardRegistry.register(cards)
+        if (cards is TestCardPool && !lazyRegistry.isInitialized()) {
+            registryParent = TestCards.corpusRegistry
+            cardRegistry.register(cards.extras)
+        } else {
+            cardRegistry.register(cards)
+        }
     }
 
     /**
@@ -256,7 +266,10 @@ class GameTestDriver {
      * offered, distinct from [submitSuccess] which drives the handler directly.
      */
     fun legalActions(playerId: EntityId): List<com.wingedsheep.engine.legalactions.LegalAction> =
-        legalActionEnumerator.enumerate(_state, playerId)
+        // While asked for mana a player may only activate mana abilities (CR 605.3a).
+        com.wingedsheep.engine.mechanics.mana.ManaPaymentWindow.openFor(_state, playerId)
+            ?.let { legalActionEnumerator.enumerateManaAbilities(_state, it.playerId) }
+            ?: legalActionEnumerator.enumerate(_state, playerId)
 
     /**
      * Submit an action and expect it to fail.
@@ -699,6 +712,7 @@ class GameTestDriver {
             oracleText = cardDef.oracleText,
             baseStats = cardDef.creatureStats,
             baseKeywords = cardDef.keywords,
+            hasDoctorsCompanion = com.wingedsheep.sdk.scripting.KeywordAbility.doctorsCompanion() in cardDef.keywordAbilities,
             baseFlags = cardDef.flags,
             colors = cardDef.colors,
             ownerId = playerId,
@@ -761,6 +775,7 @@ class GameTestDriver {
             oracleText = cardDef.oracleText,
             baseStats = cardDef.creatureStats,
             baseKeywords = cardDef.keywords,
+            hasDoctorsCompanion = com.wingedsheep.sdk.scripting.KeywordAbility.doctorsCompanion() in cardDef.keywordAbilities,
             baseFlags = cardDef.flags,
             colors = cardDef.colors,
             ownerId = playerId,
@@ -866,6 +881,7 @@ class GameTestDriver {
             oracleText = cardDef.oracleText,
             baseStats = cardDef.creatureStats,
             baseKeywords = cardDef.keywords,
+            hasDoctorsCompanion = com.wingedsheep.sdk.scripting.KeywordAbility.doctorsCompanion() in cardDef.keywordAbilities,
             baseFlags = cardDef.flags,
             colors = cardDef.colors,
             ownerId = playerId,
@@ -934,6 +950,7 @@ class GameTestDriver {
             oracleText = cardDef.oracleText,
             baseStats = cardDef.creatureStats,
             baseKeywords = cardDef.keywords,
+            hasDoctorsCompanion = com.wingedsheep.sdk.scripting.KeywordAbility.doctorsCompanion() in cardDef.keywordAbilities,
             baseFlags = cardDef.flags,
             colors = cardDef.colors,
             ownerId = playerId,
@@ -1054,6 +1071,7 @@ class GameTestDriver {
             oracleText = cardDef.oracleText,
             baseStats = cardDef.creatureStats,
             baseKeywords = cardDef.keywords,
+            hasDoctorsCompanion = com.wingedsheep.sdk.scripting.KeywordAbility.doctorsCompanion() in cardDef.keywordAbilities,
             baseFlags = cardDef.flags,
             colors = cardDef.colors,
             ownerId = playerId,
@@ -1379,6 +1397,10 @@ class GameTestDriver {
             }
             is ReorderLibraryDecision -> {
                 submitOrderedResponse(decision.playerId, decision.cards)
+            }
+            is OrderObjectsDecision -> {
+                // Auto-resolve: keep the offered order
+                submitDecision(decision.playerId, OrderedResponse(decision.id, decision.objects))
             }
             is DistributeDecision -> {
                 // Auto-resolve: assign all to the first target

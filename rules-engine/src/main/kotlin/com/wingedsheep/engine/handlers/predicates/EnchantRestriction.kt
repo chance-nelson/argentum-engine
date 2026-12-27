@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.handlers.predicates
 
+import com.wingedsheep.engine.mechanics.targeting.ControllerProtection
 import com.wingedsheep.engine.mechanics.targeting.TypeQualityProtection
 import com.wingedsheep.engine.mechanics.targeting.ColorProtection
 import com.wingedsheep.engine.mechanics.targeting.PlayerProtectionRules
@@ -12,6 +13,7 @@ import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.battlefield.GainedEnchantRestrictionComponent
 import com.wingedsheep.engine.state.components.identity.CardComponent
+import com.wingedsheep.engine.state.components.identity.TextChanges
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.EntityId
@@ -32,6 +34,15 @@ import com.wingedsheep.sdk.scripting.targets.TargetRequirement
  * CR 303.4f).
  */
 object EnchantRestriction {
+
+    /**
+     * The printed enchant ability of [auraCard] in the words [auraId] has on the battlefield, or will
+     * have there (CR 612.2, 614.12). Null when it isn't an Aura, or has no enchant ability.
+     */
+    fun requirementOf(state: GameState, auraId: EntityId, auraCard: CardComponent, cardRegistry: CardRegistry?): TargetRequirement? {
+        val printed = cardRegistry?.getCard(auraCard.cardDefinitionId)?.script?.auraTarget ?: return null
+        return TextChanges.forSpell(state, auraId)?.let(printed::applyTextReplacement) ?: printed
+    }
 
     /**
      * The battlefield filter behind an Aura's `auraTarget`, or null when the requirement isn't one
@@ -78,7 +89,7 @@ object EnchantRestriction {
             val requirement = if (state.getEntity(auraId)?.has<com.wingedsheep.engine.mechanics.BestowedComponent>() == true) {
                 if (!projected.hasKeyword(auraId, com.wingedsheep.engine.mechanics.BestowCasts.ENCHANT_CREATURE)) return false
                 com.wingedsheep.engine.mechanics.BestowCasts.enchantCreature
-            } else cardRegistry.getCard(auraCard.cardDefinitionId)?.script?.auraTarget ?: return false
+            } else requirementOf(state, auraId, auraCard, cardRegistry) ?: return false
             if (hostSatisfies(state, projected, predicateEvaluator, requirement, hostId, controllerId, auraId, hostZone) != true) {
                 return false
             }
@@ -104,7 +115,7 @@ object EnchantRestriction {
         controllerId: EntityId
     ): Boolean {
         if (playerId !in state.activePlayers) return false
-        val restriction = when (val requirement = cardRegistry.getCard(auraCard.cardDefinitionId)?.script?.auraTarget) {
+        val restriction = when (val requirement = requirementOf(state, auraId, auraCard, cardRegistry)) {
             is TargetPlayer -> requirement.restriction
             is TargetOpponent -> if (!state.isOpponentOf(playerId, controllerId)) return false else requirement.restriction
             else -> return false
@@ -192,10 +203,16 @@ object EnchantRestriction {
         hostId: EntityId,
         alreadyAttached: Boolean = false
     ): Boolean {
+        if (projected.hasKeyword(hostId, ColorProtection.PROTECTION_FROM_EVERYTHING)) return true
         val battlefield = attachmentId in state.getBattlefield()
         val types = if (battlefield) projected.getTypes(attachmentId) else attachmentCard.typeLine.cardTypes.map { it.name }.toSet()
-        if (types.any { projected.hasKeyword(hostId, "PROTECTION_FROM_CARDTYPE_$it") }) return true
         val subtypes = if (battlefield) projected.getSubtypes(attachmentId) else attachmentCard.typeLine.subtypes.map { it.value }.toSet()
+        fun removes(keyword: String): Boolean = if (alreadyAttached && battlefield) {
+            projected.protectionRemovesAttachment(hostId, keyword, attachmentId, "Aura" in subtypes)
+        } else {
+            projected.hasKeyword(hostId, keyword)
+        }
+        if (types.any { removes("PROTECTION_FROM_CARDTYPE_$it") }) return true
         val supertypes = if (battlefield) projected.getSupertypes(attachmentId) else attachmentCard.typeLine.supertypes.map { it.name }.toSet()
         if (TypeQualityProtection.matchedQuality(projected, hostId, subtypes, supertypes, types) != null) return true
         // An Aura or Equipment that was cast this turn (CR 702.16c/d) — Emrakul, the World Anew.
@@ -207,25 +224,12 @@ object EnchantRestriction {
                 state, projected, hostId, types, attachmentControllerNow
             ) != null
         ) return true
-        if (projected.hasKeyword(hostId, "PROTECTION_FROM_EACH_OPPONENT")) {
-            val hostController = projected.getController(hostId)
-            val attachmentController = projected.getController(attachmentId)
-                ?: state.getEntity(attachmentId)?.get<com.wingedsheep.engine.state.components.identity.ControllerComponent>()?.playerId
-            if (hostController != null && attachmentController in state.getOpponents(hostController)) return true
-        }
+        if (ControllerProtection.matchedQuality(state, projected, hostId, attachmentControllerNow) != null) return true
         val colors: Set<String> = projected.colorsOf(attachmentId)
-        // A colorless attachment meets protection from colorless (CR 105.2c, 702.16c/d).
-        if (colors.isEmpty()) return projected.hasKeyword(hostId, ColorProtection.PROTECTION_FROM_COLORLESS)
-        // A multicolored attachment meets protection from multicolored (CR 105.2b).
-        if (colors.size >= 2 && projected.hasKeyword(hostId, ColorProtection.PROTECTION_FROM_MULTICOLORED)) return true
-        val isAura = "Aura" in subtypes
+        // Protection from colorless, monocolored or multicolored, whichever the attachment is (CR 105.2a-c).
+        if (projected.hasKeyword(hostId, ColorProtection.countKeyword(colors))) return true
         return Color.entries.any { color ->
-            val keyword = "PROTECTION_FROM_${color.name}"
-            color.name in colors && if (alreadyAttached && battlefield) {
-                projected.protectionRemovesAttachment(hostId, keyword, attachmentId, isAura)
-            } else {
-                projected.hasKeyword(hostId, keyword)
-            }
+            color.name in colors && removes("PROTECTION_FROM_${color.name}")
         }
     }
 

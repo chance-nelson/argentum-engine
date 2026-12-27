@@ -483,7 +483,10 @@ data class ManaCost(val symbols: List<ManaSymbol>) {
         return (1 until n).fold(this) { acc, _ -> acc + this }
     }
 
-    override fun toString(): String = symbols.joinToString("")
+    /** The rendered cost, kept because every view and mana-ability offer prints the same few costs again. */
+    private var text: String? = null
+
+    override fun toString(): String = text ?: symbols.joinToString("").also { text = it }
 
     companion object {
         val ZERO = ManaCost(emptyList())
@@ -506,6 +509,10 @@ data class ManaCost(val symbols: List<ManaSymbol>) {
                     content == "X" -> ManaSymbol.X
                     content == "S" -> ManaSymbol.S
                     content.toIntOrNull() != null -> ManaSymbol.generic(content.toInt())
+                    content.length == 3 && content.startsWith("C/") -> {
+                        val color = requireNotNull(Color.fromSymbol(content.last())) { "Unknown hybrid mana symbol: {$content}" }
+                        ManaSymbol.MonocolorHybrid(1, color, colorlessAlternative = true)
+                    }
                     // Monocolored hybrid ("twobrid") mana: {2/B}, {2/G}, etc. — pay generic OR
                     // one mana of the color. Must precede the two-color hybrid branch below, which
                     // would otherwise try to read a color from the leading digit and fail.

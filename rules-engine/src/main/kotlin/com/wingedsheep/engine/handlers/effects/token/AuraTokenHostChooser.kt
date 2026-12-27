@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.handlers.effects.token
 
+import com.wingedsheep.engine.handlers.predicates.EnchantRestriction
 import com.wingedsheep.engine.core.suspendForDecision
 import com.wingedsheep.engine.core.ChooseTargetsDecision
 import com.wingedsheep.engine.core.CreateTokenCopyAuraHostContinuation
@@ -51,7 +52,7 @@ internal object AuraTokenHostChooser {
         if (remaining <= 0) return EffectResult.success(state)
         val auraName = prospective.name
 
-        val hosts = legalHosts(state, prospective, controllerId, cardRegistry, targetFinder)
+        val hosts = legalHosts(TokenEntryGroups.choosable(state, context), prospective, controllerId, cardRegistry, targetFinder)
         if (hosts.isEmpty()) {
             // Nothing legal to enchant — the Aura token can't enter (CR 303.4g), and neither can
             // any of the ones still owed, since they would all copy the same Aura.
@@ -89,7 +90,7 @@ internal object AuraTokenHostChooser {
     }
 
     /**
-     * Objects the copied Aura could legally enchant. Derived from the Aura card definition's
+     * Objects the copied Aura could legally enchant, in [state] without what is created alongside it. Derived from the Aura card definition's
      * `auraTarget` — the token copies the printed enchant restriction along with everything else.
      * An Aura whose definition declares no enchant restriction has no legal host.
      *
@@ -105,8 +106,6 @@ internal object AuraTokenHostChooser {
         cardRegistry: CardRegistry?,
         targetFinder: TargetFinder
     ): List<EntityId> {
-        val auraTarget = cardRegistry?.getCard(prospective.cardDefinitionId)?.script?.auraTarget
-            ?: return emptyList()
         // An Aura that's also a creature can't enchant anything (CR 303.4d), so a copy whose
         // exceptions make it a creature ("except they're 3/3 Dragon creatures" — Astral Dragon)
         // has no legal host and isn't created at all (CR 303.4g).
@@ -114,6 +113,7 @@ internal object AuraTokenHostChooser {
         // A copy is a different object: it never inherits the original Aura's source exception.
         val (previewId, allocated) = state.newEntity()
         val preview = allocated.withEntity(previewId, ComponentContainer.of(prospective, ControllerComponent(controllerId)))
+        val auraTarget = EnchantRestriction.requirementOf(preview, previewId, prospective, cardRegistry) ?: return emptyList()
         return targetFinder.findLegalTargets(
             state = preview,
             requirement = auraTarget,

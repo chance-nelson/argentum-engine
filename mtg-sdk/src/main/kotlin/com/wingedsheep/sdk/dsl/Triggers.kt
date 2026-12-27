@@ -60,6 +60,8 @@ import com.wingedsheep.sdk.scripting.references.Player
  * rejects a filtered subject instead of dropping the filter.
  */
 object Triggers {
+    fun votingFinished(): TriggerSpec = TriggerSpec(VotingFinished, TriggerBinding.ANY)
+
 
     /** "this creature / this permanent / this card" — [TriggerBinding.SELF]. */
     val self: ObjectTriggerSubject = ObjectTriggerSubject(null, TriggerBinding.SELF)
@@ -110,18 +112,21 @@ object Triggers {
     val dayBecomesNightOrNightBecomesDay: TriggerSpec =
         TriggerSpec(event = DayNightChangedEvent, binding = TriggerBinding.ANY)
 
-    /** Combines trigger atoms that use the same binding into one disjunctive trigger. */
+    /** A single trigger, sharing limits and modes even when the atoms watch different subjects. */
     fun or(first: TriggerSpec, second: TriggerSpec, vararg others: TriggerSpec): TriggerSpec {
-        val triggers = listOf(first, second) + others
-        require(triggers.all { it.binding == first.binding }) {
-            "Triggers.or requires every trigger to use the same binding"
+        val atoms = (listOf(first, second) + others).flatMap { spec ->
+            val event = spec.event
+            if (event is AnyOf) event.events.mapIndexed { index, atom -> atom to event.bindingAt(index, spec.binding) }
+            else listOf(event to spec.binding)
+        }
+        val bindings = atoms.map { it.second }
+        val common = bindings.distinct().singleOrNull()
+        require(common != null || TriggerBinding.ATTACHED !in bindings) {
+            "Attachment triggers must share the same binding"
         }
         return TriggerSpec(
-            event = AnyOf(triggers.flatMap {
-                val event = it.event
-                if (event is AnyOf) event.events else listOf(event)
-            }),
-            binding = first.binding
+            event = AnyOf(atoms.map { it.first }, if (common == null) bindings else emptyList()),
+            binding = common ?: TriggerBinding.ANY
         )
     }
 }
@@ -196,6 +201,7 @@ class ObjectTriggerSubject internal constructor(
         excludeSacrifice: Boolean = false,
         asCraftMaterial: Boolean = false,
         asEmergeSacrifice: Boolean = false,
+        destroyedByOpponent: Boolean = false,
     ): TriggerSpec {
         require(to != Zone.GRAVEYARD || excludeTo != null || excludeSacrifice || asCraftMaterial || asEmergeSacrifice) {
             "leaves(to = Zone.GRAVEYARD) is dies()"
@@ -209,6 +215,7 @@ class ObjectTriggerSubject internal constructor(
                 excludeSacrifice = excludeSacrifice,
                 requireCraftMaterial = asCraftMaterial,
                 requireEmergeSacrifice = asEmergeSacrifice,
+                destroyedByOpponent = destroyedByOpponent,
             )
         )
     }
@@ -217,20 +224,29 @@ class ObjectTriggerSubject internal constructor(
      * "dies" — put into a graveyard from the battlefield (CR 700.4). Also the wording for a
      * noncreature permanent "put into a graveyard from the battlefield": same event.
      */
-    fun dies(): TriggerSpec =
-        spec(ZoneChangeEvent(filter = filterOrAny, from = Zone.BATTLEFIELD, to = Zone.GRAVEYARD))
+    fun dies(recordedAs: String? = null, movedByOpponentEffect: Boolean = false): TriggerSpec =
+        spec(ZoneChangeEvent(
+            filter = filterOrAny, from = Zone.BATTLEFIELD, to = Zone.GRAVEYARD,
+            recordedAs = recordedAs, movedByOpponentEffect = movedByOpponentEffect
+        ))
 
     /**
      * A zone change that doesn't touch the battlefield — "is put into a graveyard from anywhere"
      * (`changesZone(to = Zone.GRAVEYARD)`), "is put into your hand from your library". Battlefield
      * moves are [enters] / [leaves] / [dies].
      */
-    fun changesZone(from: Zone? = null, to: Zone? = null, excludeTo: Zone? = null): TriggerSpec {
+    fun changesZone(
+        from: Zone? = null,
+        to: Zone? = null,
+        excludeTo: Zone? = null,
+        excludeFrom: Zone? = null,
+    ): TriggerSpec {
+        require(excludeFrom == null || from == null) { "use either from or excludeFrom" }
         require(from != Zone.BATTLEFIELD && to != Zone.BATTLEFIELD) {
             "a battlefield zone change is enters()/leaves()/dies()"
         }
         require(from != null || to != null) { "changesZone() needs a from or a to zone" }
-        return spec(ZoneChangeEvent(filter = filterOrAny, from = from, to = to, excludeTo = excludeTo))
+        return spec(ZoneChangeEvent(filter = filterOrAny, from = from, to = to, excludeTo = excludeTo, excludeFrom = excludeFrom))
     }
 
     // ---- Combat ------------------------------------------------------------------------------
@@ -253,11 +269,12 @@ class ObjectTriggerSubject internal constructor(
      * blocked attacker**, with that attacker as the triggering entity ("that creature") — under
      * [Triggers.self] (Skystinger) or [Triggers.attached] ("whenever equipped creature blocks a
      * creature, that creature doesn't untap…", Shield of the Righteous; pass
-     * `GameObjectFilter.Creature` for "a creature").
+     * `GameObjectFilter.Creature` for "a creature"). Under [Triggers.a] the triggering entity is
+     * the blocker, once for each matching attacker it blocks.
      */
     fun blocks(attackerFilter: GameObjectFilter? = null, minBlockedAttackers: Int = 1): TriggerSpec {
-        require(attackerFilter == null || binding == TriggerBinding.SELF || binding == TriggerBinding.ATTACHED) {
-            "attackerFilter is only supported with TriggerBinding.SELF or TriggerBinding.ATTACHED"
+        require(attackerFilter == null || binding != TriggerBinding.OTHER) {
+            "attackerFilter is supported with SELF, ATTACHED or ANY binding"
         }
         require(minBlockedAttackers >= 1) { "minBlockedAttackers must be at least 1" }
         require(minBlockedAttackers == 1 || binding == TriggerBinding.SELF) {
@@ -290,6 +307,13 @@ class ObjectTriggerSubject internal constructor(
         return spec(BecomesBlockedEvent(filter = filter))
     }
 
+    /** “Whenever one or more [filter] creatures become blocked” (Hezrou). Group the matching
+     * attackers, independently of the number or characteristics of their blockers. */
+    fun oneOrMoreBecomeBlocked(): TriggerSpec {
+        require(binding == TriggerBinding.ANY) { "oneOrMoreBecomeBlocked requires Triggers.a" }
+        return spec(BecomesBlockedEvent(filter = filter, oncePerCombat = true))
+    }
+
     /**
      * "blocks or becomes blocked [by a creature matching [by]]" — the combat partner is the
      * triggering entity. The partner-less wording (Spitting Slug) and "by **one or more** Orcs"
@@ -297,6 +321,10 @@ class ObjectTriggerSubject internal constructor(
      * once per matching partner, which is why [oncePerCombat] defaults on only without [by].
      */
     fun blocksOrBecomesBlocked(by: GameObjectFilter? = null, oncePerCombat: Boolean = by == null): TriggerSpec {
+        if (binding == TriggerBinding.ANY && filter != null) {
+            require(by != null && !oncePerCombat) { "A global pair trigger requires a partner and fires per pair" }
+            return spec(BlocksOrBecomesBlockedByEvent(partnerFilter = by, subjectFilter = filter))
+        }
         unfiltered("blocksOrBecomesBlocked")
         return spec(BlocksOrBecomesBlockedByEvent(partnerFilter = by, oncePerCombat = oncePerCombat))
     }
@@ -320,9 +348,7 @@ class ObjectTriggerSubject internal constructor(
      * "deals damage [to [to]]". [batch] is the "one or more" template (CR 603.2c): on an observer
      * ([TriggerBinding.ANY]) "one or more … are dealt damage", on [self] "this deals damage to one
      * or more creatures" (Briarbridge Patrol) — once per batch, not per recipient; [requireExcess]
-     * is "excess damage"; [perInstruction] fires once per damage instruction ("whenever an
-     * instant or sorcery spell you control deals damage", Blaze Commando). Combat damage is
-     * [dealsCombatDamage].
+     * is "excess damage". Combat damage is [dealsCombatDamage].
      */
     fun dealsDamage(
         to: Recipient = Recipient.Any,
@@ -330,16 +356,18 @@ class ObjectTriggerSubject internal constructor(
         requireExcess: Boolean = false,
         batch: Boolean = false,
         requires: Set<DamagePredicate> = emptySet(),
-        perInstruction: Boolean = false,
+        exactly: Int? = null,
+        perSource: Boolean = false,
     ): TriggerSpec = spec(
         DealsDamageEvent(
+            perSource = perSource,
+            exactAmount = exactly,
             damageType = damageType,
             recipient = to,
             sourceFilter = filter,
             requires = requires,
             requireExcess = requireExcess,
-            batch = batch,
-            perInstruction = perInstruction,
+            batch = batch || perSource,
         )
     )
 
@@ -421,6 +449,10 @@ class ObjectTriggerSubject internal constructor(
      * `GameObjectFilter.sharingColorWithTriggeringMana()`.
      */
     fun tappedForMana(): TriggerSpec {
+        // The subject supplies the permanent filter for "whenever a land is tapped for mana".
+        if (binding == TriggerBinding.ANY) {
+            return spec(PermanentTappedForMana(player = Player.Each, permanentFilter = filter))
+        }
         only("tappedForMana", TriggerBinding.SELF, TriggerBinding.ATTACHED)
         unfiltered("tappedForMana")
         // ATTACHED is "enchanted / fortified land"; SELF is this permanent, land or not.
@@ -476,6 +508,12 @@ class ObjectTriggerSubject internal constructor(
     /** "phases in" (CR 702.26). */
     fun phasesIn(): TriggerSpec = spec(PhasesInEvent(filter = filter))
 
+    /** "Whenever this permanent phases out" (Teferi's Imp). */
+    fun phasesOut(): TriggerSpec {
+        require(binding == TriggerBinding.SELF)
+        return spec(PhasesOutEvent)
+    }
+
     // ---- Targeting ---------------------------------------------------------------------------
 
     /**
@@ -498,6 +536,7 @@ class ObjectTriggerSubject internal constructor(
         byOpponent: Boolean = false,
         spellsOnly: Boolean = false,
         abilitiesOnly: Boolean = false,
+        activatedOnly: Boolean = false,
         firstTimeEachTurn: Boolean = false,
         includeSpellTargets: Boolean = false,
         players: Player? = null,
@@ -513,7 +552,8 @@ class ObjectTriggerSubject internal constructor(
             includeSpellTargets = includeSpellTargets,
             spellsOnly = spellsOnly,
             playerTargets = players,
-            abilitiesOnly = abilitiesOnly,
+            abilitiesOnly = abilitiesOnly || activatedOnly,
+            activatedOnly = activatedOnly,
             sourceFilter = of,
             backupAbilitiesOnly = ofBackupAbility,
             targetsOnlyIt = targetsOnlyIt,
@@ -643,10 +683,12 @@ class ObjectTriggerSubject internal constructor(
 
     /**
      * "'s [keyword] cost is paid" — `Triggers.self.keywordCostPaid(Keyword.ECHO)` is "when this
-     * creature's echo cost is paid" (Shah of Naar Isle).
+     * creature's echo cost is paid" (Shah of Naar Isle). [by] is the player who must have paid:
+     * `Triggers.self.keywordCostPaid(Keyword.CUMULATIVE_UPKEEP, by = Player.You)` is "whenever you
+     * pay this enchantment's cumulative upkeep" (Hibernation's End).
      */
-    fun keywordCostPaid(keyword: Keyword): TriggerSpec =
-        spec(KeywordCostPaidEvent(keyword = keyword, filter = filterOrAny))
+    fun keywordCostPaid(keyword: Keyword, by: Player? = null): TriggerSpec =
+        spec(KeywordCostPaidEvent(keyword = keyword, filter = filterOrAny, paidBy = by))
 
     /** "becomes monstrous" (CR 701.37b). */
     fun becomesMonstrous(): TriggerSpec = spec(BecameMonstrousEvent(filter = filterOrAny))
@@ -791,12 +833,20 @@ class BatchTriggerSubject internal constructor(
 ) {
     private fun spec(event: EventPattern) = TriggerSpec(event = event, binding = TriggerBinding.ANY)
 
+    /** One trigger for a group of permanents phasing out simultaneously. */
+    fun phaseOut(): TriggerSpec {
+        require(filter == GameObjectFilter.Permanent)
+        return TriggerSpec(PhasesOutEvent, if (excludeSource) TriggerBinding.OTHER else TriggerBinding.ANY)
+    }
+
     private fun noOther(verb: String) {
         require(!excludeSource) { "Triggers.oneOrMoreOther(…).$verb() isn't supported — its event has no source exclusion" }
     }
 
     /** "enter" (the battlefield). The matching members are the payoff's captured collection. */
-    fun enter(): TriggerSpec = spec(PermanentsEnteredEvent(filter = filter, excludeSource = excludeSource))
+    fun enter(excludePlayedLands: Boolean = false): TriggerSpec = spec(PermanentsEnteredEvent(
+        filter = filter, excludeSource = excludeSource, excludePlayedLands = excludePlayedLands
+    ))
 
     /**
      * "die" — once per death batch, so a board wipe fires it once. The filter picks the types:
@@ -804,6 +854,10 @@ class BatchTriggerSubject internal constructor(
      * (`oneOrMore(GameObjectFilter.CreatureOrArtifact.youControl()).die()`, Seer of Stolen Sight).
      */
     fun die(): TriggerSpec = spec(CreaturesYouControlDiedEvent(filter = filter, excludeSelf = excludeSource))
+
+    /** One departure trigger per batch, including cards destroyed or sacrificed together. */
+    fun leave(): TriggerSpec =
+        spec(LeaveBattlefieldWithoutDyingEvent(filter = filter, excludeSelf = excludeSource, includeDeaths = true))
 
     /** "leave the battlefield without dying" — to any zone but a graveyard. */
     fun leaveWithoutDying(): TriggerSpec =
@@ -842,9 +896,11 @@ class BatchTriggerSubject internal constructor(
      * "deal combat damage to an opponent" — [dealCombatDamageToAPlayer] counting only your
      * opponents; once per opponent hit, bound as `Player.TriggeringPlayer` (Parapet Thrasher).
      */
-    fun dealCombatDamageToAnOpponent(): TriggerSpec {
+    fun dealCombatDamageToAnOpponent(anyController: Boolean = false): TriggerSpec {
         noOther("dealCombatDamageToAnOpponent")
-        return spec(OneOrMoreDealCombatDamageToPlayerEvent(sourceFilter = filter, toOpponents = true))
+        return spec(OneOrMoreDealCombatDamageToPlayerEvent(
+            sourceFilter = filter, toOpponents = true, anyController = anyController
+        ))
     }
 
     /**
@@ -863,10 +919,10 @@ class BatchTriggerSubject internal constructor(
      * counting only your opponents (Hordewing Skaab: draw "equal to the number of opponents dealt
      * damage this way" = `DynamicAmounts.playersDealtDamageThisWay()`).
      */
-    fun dealCombatDamageToOneOrMoreOpponents(): TriggerSpec {
+    fun dealCombatDamageToOneOrMoreOpponents(anyController: Boolean = false): TriggerSpec {
         noOther("dealCombatDamageToOneOrMoreOpponents")
         return spec(
-            OneOrMoreDealCombatDamageToPlayerEvent(sourceFilter = filter, toOneOrMorePlayers = true, toOpponents = true)
+            OneOrMoreDealCombatDamageToPlayerEvent(sourceFilter = filter, toOneOrMorePlayers = true, toOpponents = true, anyController = anyController)
         )
     }
 
@@ -955,9 +1011,14 @@ class BatchTriggerSubject internal constructor(
     fun putIntoExile(
         from: Set<Zone> = setOf(Zone.GRAVEYARD, Zone.BATTLEFIELD),
         includeTokens: Boolean = false,
+        fromYourZones: Set<Zone> = emptySet(),
+        exiledByYourEffectFrom: Set<Zone> = emptySet(),
     ): TriggerSpec {
         noOther("putIntoExile")
-        return spec(CardsPutIntoExileEvent(fromZones = from, filter = filter, includeTokens = includeTokens))
+        return spec(CardsPutIntoExileEvent(
+            fromZones = from, filter = filter, includeTokens = includeTokens,
+            fromYourZones = fromYourZones, exiledByYourEffectFrom = exiledByYourEffectFrom,
+        ))
     }
 }
 
@@ -967,14 +1028,20 @@ class BatchTriggerSubject internal constructor(
  * `Player.TriggeringPlayer`.
  */
 class PlayerTriggerSubject internal constructor(private val player: Player) {
+    fun makesRandomChoice(): TriggerSpec = spec(EventPattern.RandomChoiceEvent(player))
+
+    /** A coin flip, optionally only one won or lost. A heads-or-tails flip is neither, so it matches only `won = null`. */
+    fun flipsCoin(won: Boolean? = null): TriggerSpec =
+        spec(EventPattern.CoinFlippedEvent(player, won))
+
     /**
      * Each die is a separate trigger, optionally restricted to an inclusive result interval and/or
      * to the face the die displays before modifiers — `naturalResult = 20` is "whenever you roll a
      * natural 20" (Critical Hit).
      */
-    fun rollsDie(minimumResult: Int? = null, maximumResult: Int? = null, naturalResult: Int? = null): TriggerSpec {
+    fun rollsDie(minimumResult: Int? = null, maximumResult: Int? = null, naturalResult: Int? = null, highestNatural: Boolean = false): TriggerSpec {
         only("rollsDie", Player.You, Player.EachOpponent, Player.Each, Player.Any)
-        return spec(EventPattern.DieRolledEvent(player, minimumResult, maximumResult, naturalResult = naturalResult))
+        return spec(EventPattern.DieRolledEvent(player, minimumResult, maximumResult, naturalResult = naturalResult, highestNatural = highestNatural))
     }
 
     /**
@@ -1001,6 +1068,9 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
      * beginning of combat", [Step.END_COMBAT] "end of combat" (CR 511.1).
      */
     fun beginningOf(step: Step): TriggerSpec = spec(StepEvent(step, player))
+
+    /** "At the beginning of your first upkeep" (The Noble Serpent). */
+    fun beginningOfFirstUpkeep(): TriggerSpec = spec(StepEvent(Step.UPKEEP, player, firstUpkeepOfGame = true))
 
     // ---- Spells and abilities ----------------------------------------------------------------
 
@@ -1056,6 +1126,7 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
         byOpponent: Boolean = false,
         spellsOnly: Boolean = false,
         abilitiesOnly: Boolean = false,
+        activatedOnly: Boolean = false,
     ): TriggerSpec {
         only("becomesTarget", Player.You, Player.EachOpponent, Player.Each)
         return spec(
@@ -1064,7 +1135,8 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
                 byOpponent = byOpponent,
                 spellsOnly = spellsOnly,
                 playerTargets = player,
-                abilitiesOnly = abilitiesOnly,
+                abilitiesOnly = abilitiesOnly || activatedOnly,
+                activatedOnly = activatedOnly,
                 sourceFilter = of,
                 includeObjectTargets = false,
             )
@@ -1105,6 +1177,10 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
         excludeManaAbilities: Boolean = false,
         tapInCost: TapSymbolInCost? = null,
         keywords: Set<com.wingedsheep.sdk.core.Keyword> = emptySet(),
+        paidWithManaFrom: com.wingedsheep.sdk.core.Subtype? = null,
+        requireXInCost: Boolean = false,
+        requireSacrificeInCost: Boolean = false,
+        minimumManaSpent: Int = 0,
     ): TriggerSpec = spec(
         AbilityActivatedEvent(
             player = player,
@@ -1117,6 +1193,10 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
             requireLoyalty = loyalty || minLoyaltyRemoved > 0,
             minLoyaltyRemoved = minLoyaltyRemoved,
             keywords = keywords,
+            paidWithManaFrom = paidWithManaFrom,
+            requireXInCost = requireXInCost,
+            requireSacrificeInCost = requireSacrificeInCost,
+            minimumManaSpent = minimumManaSpent,
         )
     )
 
@@ -1129,11 +1209,15 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
 
     /**
      * "a permanent entering causes a triggered ability [player] controls to trigger" —
-     * [Triggers.anyPlayer] for Strict Proctor's unscoped form. The triggering ability is
+     * [Triggers.anyPlayer] for Strict Proctor's unscoped form. [ofEntering] keeps only abilities *of
+     * the entering permanent*, which must match it ("a triggered ability of that creature", Aboleth Spawn). The triggering ability is
      * `EffectTarget.TriggeringEntity`.
      */
-    fun permanentEnteringTriggersAbility(): TriggerSpec =
-        spec(AbilityTriggeredEvent(player = player, cause = AbilityTriggerCause.PERMANENT_ENTERING))
+    fun permanentEnteringTriggersAbility(ofEntering: GameObjectFilter? = null): TriggerSpec =
+        spec(AbilityTriggeredEvent(
+            player = player, cause = AbilityTriggerCause.PERMANENT_ENTERING,
+            sourceFilter = ofEntering, ofEntering = ofEntering != null
+        ))
 
     /**
      * "the final chapter ability of a Saga [player] controls triggers" (Historian's Boon) — fires as
@@ -1171,14 +1255,18 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
     fun attacksAPlayer(
         with: GameObjectFilter? = null,
         minAttackers: Int = 1,
-        attacked: Player = Player.Each
+        attacked: Player = Player.Each,
+        includePlaneswalkers: Boolean = false
     ): TriggerSpec {
         only("attacksAPlayer", Player.You, Player.Each)
         require(attacked in setOf(Player.Each, Player.EachOpponent, Player.EachOtherPlayer)) {
             "Triggers.<player>.attacksAPlayer(attacked) supports Each, EachOpponent, EachOtherPlayer, not $attacked"
         }
         return spec(
-            YouAttackEvent(minAttackers = minAttackers, attackerFilter = with, player = player, attackedPlayer = attacked)
+            YouAttackEvent(
+                minAttackers = minAttackers, attackerFilter = with, player = player,
+                attackedPlayer = attacked, includePlaneswalkers = includePlaneswalkers,
+            )
         )
     }
 
@@ -1217,10 +1305,15 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
         else -> throw IllegalArgumentException("Triggers.<player>.isAttacked() supports you, anOpponent and player(EnchantedPlayer), not $player")
     }
 
+    /** Whenever damage that would be dealt to this player is prevented. */
+    fun damagePrevented(): TriggerSpec = spec(DamagePreventedEvent(player))
+
     /**
      * "is dealt damage [by a [by] source]" — [Triggers.you] only: any source, creature, burn spell
-     * or artifact (Sun Droplet); the damage source is the triggering entity and the amount is
-     * `TRIGGER_DAMAGE_AMOUNT`.
+     * or artifact (Sun Droplet). `TRIGGER_DAMAGE_AMOUNT` is the damage dealt.
+     *
+     * Without [by], damage dealt simultaneously triggers once, for the total. With [by] it triggers
+     * once per source, which is the triggering entity.
      */
     fun isDealtDamage(by: GameObjectFilter? = null, damageType: DamageType = DamageType.Any): TriggerSpec {
         only("isDealtDamage", Player.You)
@@ -1253,6 +1346,12 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
     /** "draws their [n]th card each turn" — once, even when one multi-card draw crosses it (CR 121.5: no "draw", no count). */
     fun drawsNth(n: Int): TriggerSpec = spec(NthCardDrawnEvent(nthCard = n, player = player))
 
+    /** "draws a [card] card" for a player who reveals each card they draw — with `RevealChosenOpponentDraws` (Booby Trap). */
+    fun revealsDraw(card: GameObjectFilter? = null): TriggerSpec {
+        only("revealsDraw", Player.ChosenOpponent)
+        return spec(CardRevealedFromDrawEvent(cardFilter = card, player = player))
+    }
+
     /** "reveals a [card] card from the first draw of a turn" — with `RevealFirstDrawEachTurn` (Primitive Etchings). */
     fun revealsFirstDraw(card: GameObjectFilter? = null): TriggerSpec {
         only("revealsFirstDraw", Player.You)
@@ -1268,9 +1367,10 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
     fun discards(
         card: GameObjectFilter? = null,
         batch: Boolean = false,
-        firstTimeEachTurn: Boolean = false
+        firstTimeEachTurn: Boolean = false,
+        cause: ZoneChangeCause = ZoneChangeCause.Any,
     ): TriggerSpec =
-        spec(DiscardEvent(player = player, cardFilter = card, batch = batch, firstTimeEachTurn = firstTimeEachTurn))
+        spec(DiscardEvent(player = player, cardFilter = card, batch = batch, firstTimeEachTurn = firstTimeEachTurn, cause = cause))
 
     /**
      * "mills a [card] card" — once per milled card; [batch] is "one or more [card] cards are
@@ -1291,8 +1391,8 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
      * "plays a land [from anywhere other than [fromZoneOtherThan]]" (CR 305.1) — the land-play action,
      * not a land an effect puts onto the battlefield.
      */
-    fun playsLand(fromZoneOtherThan: Zone? = null): TriggerSpec =
-        spec(LandPlayedEvent(fromZoneOtherThan = fromZoneOtherThan, player = player))
+    fun playsLand(fromZoneOtherThan: Zone? = null, excludeSelf: Boolean = false): TriggerSpec =
+        spec(LandPlayedEvent(fromZoneOtherThan = fromZoneOtherThan, player = player, excludeSelf = excludeSelf))
 
     /** "plays a land from [zone]" — e.g. `playsLandFrom(Zone.EXILE)` for "plays a land from exile". */
     fun playsLandFrom(zone: Zone): TriggerSpec =
@@ -1335,8 +1435,15 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
      * always batched. [firstTimeEachTurn] is "loses life for the first time each turn" — only the
      * losing player's first life-loss event this turn, per-event only. See [LifeLossEvent].
      */
-    fun losesLife(batch: Boolean = false, exactly: Int? = null, firstTimeEachTurn: Boolean = false): TriggerSpec =
-        spec(LifeLossEvent(player, batch = batch || exactly != null, exactAmount = exactly, firstTimeEachTurn = firstTimeEachTurn))
+    fun losesLife(
+        batch: Boolean = false,
+        exactly: Int? = null,
+        firstTimeEachTurn: Boolean = false,
+        causedByYourEffectOnly: Boolean = false,
+    ): TriggerSpec = spec(LifeLossEvent(
+        player, batch = batch || (exactly != null && !causedByYourEffectOnly), exactAmount = exactly,
+        firstTimeEachTurn = firstTimeEachTurn, causedByYourEffectOnly = causedByYourEffectOnly
+    ))
 
     /**
      * "pays life" (Font of Agonies) — once per life payment, never damage or a "loses N life"
@@ -1344,8 +1451,9 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
      */
     fun paysLife(): TriggerSpec = spec(LifePaymentEvent(player))
 
-    /** "loses the game" (CR 104.3). */
-    fun losesGame(): TriggerSpec = spec(PlayerLostGameEvent(player))
+    /** "loses the game" (CR 104.3). [capture] remembers the matching permanents they controlled. See [PlayerLostGameEvent]. */
+    fun losesGame(requiredCounter: CounterType? = null, capture: GameObjectFilter? = null): TriggerSpec =
+        spec(PlayerLostGameEvent(player, requiredCounter, capture))
 
     // ---- Permanents the player acts on -------------------------------------------------------
 
@@ -1397,9 +1505,17 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
     fun tapsPermanentForMana(permanent: GameObjectFilter? = null): TriggerSpec =
         spec(PermanentTappedForMana(player = player, permanentFilter = permanent))
 
+    /** "You create one or more [token] tokens" excludes copies of permanent spells. */
+    fun createOneOrMoreTokens(token: GameObjectFilter = GameObjectFilter.Any): TriggerSpec {
+        only("createOneOrMoreTokens", Player.You)
+        return spec(PermanentsEnteredEvent(filter = token, createdOnly = true))
+    }
+
     /** "creates a [token] token". */
-    fun createsToken(token: GameObjectFilter? = null): TriggerSpec =
-        spec(TokenCreationEvent(controller = player, tokenFilter = token))
+    fun createsToken(token: GameObjectFilter? = null, firstTimeEachTurn: Boolean = false): TriggerSpec {
+        require(!firstTimeEachTurn || token == null) { "First token creation counts tokens of every kind" }
+        return spec(TokenCreationEvent(controller = player, tokenFilter = token, firstTimeEachTurn = firstTimeEachTurn))
+    }
 
     /** "exploits a creature" — [nontoken] is "exploits a nontoken creature". */
     fun exploits(nontoken: Boolean = false): TriggerSpec =
@@ -1423,6 +1539,12 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
      * ability doesn't count. The countered spell is the triggering entity.
      */
     fun countersASpell(): TriggerSpec = spec(CounterSpellEvent(counterer = player))
+
+    /**
+     * "Whenever a spell you've cast is countered" (Multani's Presence): the player who cast it, whoever
+     * counters or controls it now. A spell copy that was never cast has no caster.
+     */
+    fun hasSpellCountered(): TriggerSpec = spec(CounterSpellEvent(counterer = Player.Each, caster = player))
 
     /** "proliferates" (CR 701.34) — fires even when nothing was chosen. */
     fun proliferates(): TriggerSpec = spec(ProliferatedEvent(player))

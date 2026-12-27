@@ -94,7 +94,8 @@ class ActionProcessor(
 
         // Handlers never detect triggers or check state-based actions themselves. The one settle
         // boundary does that for every action, paused or not (CR 117.5, 603.3).
-        val executed = services.settler.settle(registry.execute(ControlHistory.initialize(start), action)).let {
+        val initialized = ControlHistory.initialize(start)
+        val executed = services.settler.settle(registry.execute(initialized, action), before = initialized).let {
             it.copy(state = com.wingedsheep.engine.handlers.effects.copy.GrantedEntryCopy.settle(it.state))
         }
         val paymentError = forcedManaPaymentSafety.rejection(state, executed, action)
@@ -142,9 +143,10 @@ class ActionProcessor(
             state.getEntity(it)?.get<com.wingedsheep.engine.state.components.player.MulliganStateComponent>()
         }
         if (mulligans.any { it == null || !it.skipped || it.leylinePhaseStarted }) return ExecutionResult.success(state, events)
+        val initialized = ControlHistory.initialize(state)
         return services.settler.settle(services.mulliganHandler.tryAdvancePastMulliganPhase(
-            ControlHistory.initialize(state), events, services.turnManager,
-        ))
+            initialized, events, services.turnManager,
+        ), before = initialized)
     }
 
     /**
@@ -154,7 +156,23 @@ class ActionProcessor(
      */
     fun validate(state: GameState, action: GameAction): String? =
         // Basic validation that applies to all actions, then the handler's own.
-        validateBasics(state, action) ?: registry.validate(state, action)
+        validateBasics(state, action) ?: samePaymentTwice(action) ?: registry.validate(state, action)
+
+    /** One card or permanent pays a cost once: naming it again doesn't make it two (CR 118.3). */
+    private fun samePaymentTwice(action: GameAction): String? {
+        val payment = when (action) {
+            is CastSpell -> action.additionalCostPayment
+            is ActivateAbility -> action.costPayment
+            is CycleCard -> action.costPayment
+            is TypecycleCard -> action.costPayment
+            else -> null
+        } ?: return null
+        val chosen = listOf(
+            payment.sacrificedPermanents, payment.discardedCards, payment.exiledCards, payment.variableCostPermanents.orEmpty(),
+            payment.beheldCards, payment.revealedCards, payment.cardsPutOnLibrary, payment.tappedPermanents, payment.bouncedPermanents,
+        )
+        return "The same object can't pay a cost twice".takeIf { chosen.any { it.size != it.toSet().size } }
+    }
 
     /**
      * Basic validation that applies to all actions.

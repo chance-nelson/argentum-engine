@@ -18,6 +18,11 @@ class DiscardAndDrawContinuationResumer(
             com.wingedsheep.engine.handlers.actions.ability.CycleCardHandler.create(services)
         }
 
+    private val typecycleCardHandler:
+        com.wingedsheep.engine.handlers.actions.ability.TypecycleCardHandler by lazy {
+            com.wingedsheep.engine.handlers.actions.ability.TypecycleCardHandler.create(services)
+        }
+
     private val suspendHandler:
         com.wingedsheep.engine.handlers.actions.ability.SuspendCardFromHandHandler by lazy {
             com.wingedsheep.engine.handlers.actions.ability.SuspendCardFromHandHandler.create(services)
@@ -84,8 +89,12 @@ class DiscardAndDrawContinuationResumer(
         if (chosen.size != continuation.count || chosen.any { it !in continuation.candidates }) {
             return ExecutionResult.error(state, "Invalid sacrifice selection for cycling")
         }
-        val payment = (continuation.action.costPayment ?: AdditionalCostPayment()).copy(sacrificedPermanents = chosen)
-        val result = cycleCardHandler.execute(state, continuation.action.copy(costPayment = payment))
+        fun paid(payment: AdditionalCostPayment?) = (payment ?: AdditionalCostPayment()).copy(sacrificedPermanents = chosen)
+        val result = when (val action = continuation.action) {
+            is CycleCard -> cycleCardHandler.execute(state, action.copy(costPayment = paid(action.costPayment)))
+            is TypecycleCard -> typecycleCardHandler.execute(state, action.copy(costPayment = paid(action.costPayment)))
+            else -> return ExecutionResult.error(state, "A cycling sacrifice can only pay for a cycling action")
+        }
         return if (result.outcome is Outcome.Paused || result.error != null) result
         else checkForMore(result.newState, result.events)
     }
@@ -212,7 +221,7 @@ class DiscardAndDrawContinuationResumer(
 
         // All players have discarded - apply life loss
         val lifeLossResult = EachPlayerDiscardsOrLoseLifeExecutor.applyLifeLoss(
-            newState, newDiscardedCreature, continuation.lifeLoss, services.predicateEvaluator
+            newState, newDiscardedCreature, continuation.lifeLoss, services.predicateEvaluator, continuation.controllerId
         )
 
         return ExecutionResult(
@@ -231,7 +240,7 @@ class DiscardAndDrawContinuationResumer(
         if (continuation.remainingPlayers.isEmpty()) {
             // All done - apply life loss
             val lifeLossResult = EachPlayerDiscardsOrLoseLifeExecutor.applyLifeLoss(
-                state, continuation.discardedCreature, continuation.lifeLoss, services.predicateEvaluator
+                state, continuation.discardedCreature, continuation.lifeLoss, services.predicateEvaluator, continuation.controllerId
             )
             return ExecutionResult(
                 lifeLossResult.state,

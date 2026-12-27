@@ -3044,104 +3044,17 @@
             {
                 "type": "ConditionalStaticAbility",
                 "ability": {
-                    "type": "GrantProtection",
-                    "color": "WHITE",
-                    "filter": {
-                        "baseFilter": "permanent",
-                        "scope": "Self"
-                    }
-                },
-                "condition": {
-                    "type": "Compare",
-                    "left": {
-                        "type": "AggregateBattlefield",
-                        "player": "You",
-                        "filter": "artifact"
+                    "type": "GrantProtectionFromToGroup",
+                    "scope": {
+                        "type": "ProtectionScope.Colors",
+                        "colors": [
+                            "WHITE",
+                            "BLUE",
+                            "BLACK",
+                            "RED",
+                            "GREEN"
+                        ]
                     },
-                    "operator": "GTE",
-                    "right": {
-                        "type": "Fixed",
-                        "amount": 3
-                    }
-                }
-            },
-            {
-                "type": "ConditionalStaticAbility",
-                "ability": {
-                    "type": "GrantProtection",
-                    "color": "BLUE",
-                    "filter": {
-                        "baseFilter": "permanent",
-                        "scope": "Self"
-                    }
-                },
-                "condition": {
-                    "type": "Compare",
-                    "left": {
-                        "type": "AggregateBattlefield",
-                        "player": "You",
-                        "filter": "artifact"
-                    },
-                    "operator": "GTE",
-                    "right": {
-                        "type": "Fixed",
-                        "amount": 3
-                    }
-                }
-            },
-            {
-                "type": "ConditionalStaticAbility",
-                "ability": {
-                    "type": "GrantProtection",
-                    "color": "BLACK",
-                    "filter": {
-                        "baseFilter": "permanent",
-                        "scope": "Self"
-                    }
-                },
-                "condition": {
-                    "type": "Compare",
-                    "left": {
-                        "type": "AggregateBattlefield",
-                        "player": "You",
-                        "filter": "artifact"
-                    },
-                    "operator": "GTE",
-                    "right": {
-                        "type": "Fixed",
-                        "amount": 3
-                    }
-                }
-            },
-            {
-                "type": "ConditionalStaticAbility",
-                "ability": {
-                    "type": "GrantProtection",
-                    "color": "RED",
-                    "filter": {
-                        "baseFilter": "permanent",
-                        "scope": "Self"
-                    }
-                },
-                "condition": {
-                    "type": "Compare",
-                    "left": {
-                        "type": "AggregateBattlefield",
-                        "player": "You",
-                        "filter": "artifact"
-                    },
-                    "operator": "GTE",
-                    "right": {
-                        "type": "Fixed",
-                        "amount": 3
-                    }
-                }
-            },
-            {
-                "type": "ConditionalStaticAbility",
-                "ability": {
-                    "type": "GrantProtection",
-                    "color": "GREEN",
                     "filter": {
                         "baseFilter": "permanent",
                         "scope": "Self"
@@ -7067,7 +6980,7 @@
                     "type": "ForEach",
                     "space": {
                         "type": "IterationSpace.Players",
-                        "players": "Each"
+                        "players": "ActivePlayerFirst"
                     },
                     "body": {
                         "type": "Composite",
@@ -7090,13 +7003,36 @@
                                 }
                             },
                             {
-                                "type": "DrawCards",
-                                "count": {
+                                "type": "StorePlayer",
+                                "storeAs": "wheelSize",
+                                "times": {
                                     "type": "VariableReference",
                                     "variableName": "wheelHand_count"
                                 }
                             }
                         ]
+                    },
+                    "collectCollections": {
+                        "wheelSize": "collected4"
+                    }
+                },
+                {
+                    "type": "ForEach",
+                    "space": {
+                        "type": "IterationSpace.Players",
+                        "players": "ActivePlayerFirst",
+                        "readsCollections": [
+                            "wheelHand",
+                            "wheelSize",
+                            "collected4"
+                        ]
+                    },
+                    "body": {
+                        "type": "DrawCards",
+                        "count": {
+                            "type": "TallyInCollection",
+                            "collectionName": "collected4"
+                        }
                     }
                 },
                 {

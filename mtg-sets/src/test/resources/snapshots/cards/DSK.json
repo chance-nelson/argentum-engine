@@ -12208,7 +12208,8 @@
                                     "type": "BoundVariable",
                                     "name": "t0"
                                 },
-                                "destination": "Battlefield"
+                                "destination": "Battlefield",
+                                "fromZone": "Exile"
                             }
                         },
                         {
@@ -12379,7 +12380,7 @@
             }
         ],
         "staticAbilities": [
-            "SuppressHexproofForGroup",
+            "SuppressTargetingKeywordForGroup",
             "SuppressWardForGroup"
         ]
     },
@@ -14980,7 +14981,7 @@
                 },
                 "binding": "ANY",
                 "effect": {
-                    "type": "MoveAllLastKnownCounters",
+                    "type": "PutSameCounters",
                     "target": {
                         "type": "BoundVariable",
                         "name": "t0"

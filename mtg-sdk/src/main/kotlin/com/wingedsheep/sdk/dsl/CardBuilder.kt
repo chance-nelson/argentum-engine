@@ -254,6 +254,7 @@ abstract class ScriptDeclarations internal constructor() : AbilityDeclarations()
             selfExileOnResolve = spell?.exilesOnResolve ?: false,
             selfLibraryPlacementOnResolve = spell?.libraryPlacementOnResolve,
             paradigm = spell?.isParadigm ?: false,
+            castRestrictions = spell?.restrictions ?: emptyList(),
         )
     }
 }
@@ -295,6 +296,12 @@ class CardBuilder(private val name: String) : ScriptDeclarations() {
      * Toughness (for creatures). Can be set as Int for fixed stats.
      */
     var toughness: Int? = null
+
+    private var outsideCreature: CreatureOutsideBattlefield? = null
+
+    fun outsideBattlefieldCreature(subtype: String, power: Int, toughness: Int) {
+        outsideCreature = CreatureOutsideBattlefield(Subtype(subtype), CreatureStats(power, toughness))
+    }
 
     /**
      * Dynamic power (for creatures with characteristic-defining abilities).
@@ -460,6 +467,12 @@ class CardBuilder(private val name: String) : ScriptDeclarations() {
      * Used for Ferocious-style conditional flash abilities.
      */
     var conditionalFlash: Condition? = null
+    var commanderTaxLife: Int? = null
+    var chooseCommanderColor: Boolean = false
+    var commanderDeckRule: com.wingedsheep.sdk.model.CommanderDeckRule? = null
+
+    /** Cast as though with flash, sacrificing the permanent at this step if cast that way. */
+    var flashSacrificeAtStep: Step? = null
 
     /**
      * An alternative cost the caster may pay instead of the spell's mana cost.
@@ -961,12 +974,15 @@ class CardBuilder(private val name: String) : ScriptDeclarations() {
             spellWaterbend = spellWaterbend,
             auraTarget = auraTarget,
             auraCastTarget = auraCastTarget,
-            castRestrictions = spellBuilder?.restrictions ?: emptyList(),
             castTimeCreatureTypeChoice = castTimeCreatureTypeChoice,
             cantBeCountered = cantBeCountered,
             cantBeCounteredIf = cantBeCounteredIf,
             cantBeCopied = cantBeCopied,
             conditionalFlash = conditionalFlash,
+            commanderTaxLife = commanderTaxLife,
+            chooseCommanderColor = chooseCommanderColor,
+            commanderDeckRule = commanderDeckRule,
+            flashSacrificeAtStep = flashSacrificeAtStep,
             kickerTargetRequirements = spellBuilder?.kickerTargetRequirements ?: emptyList(),
             kickerSpellEffect = spellBuilder?.kickerEffect,
             cleaveTargetRequirements = spellBuilder?.cleaveTargetRequirements ?: emptyList(),
@@ -980,6 +996,7 @@ class CardBuilder(private val name: String) : ScriptDeclarations() {
             castManaSources = castManaSources,
             xManaRestriction = spellBuilder?.xManaRestriction ?: emptySet(),
             xMaximum = spellBuilder?.xMaximum,
+            xDefinedByOpponent = spellBuilder?.xDefinedByOpponent,
             xMinimum = spellBuilder?.xMinimum ?: 0,
             beginOnBattlefield = beginOnBattlefield,
             openingHandReveal = openingHandReveal,
@@ -1039,6 +1056,7 @@ class CardBuilder(private val name: String) : ScriptDeclarations() {
             typeLine = parsedTypeLine,
             oracleText = oracleText,
             creatureStats = creatureStats,
+            creatureOutsideBattlefield = outsideCreature,
             keywords = finalKeywords,
             flags = flagSet.toSet(),
             keywordAbilities = finalKeywordAbilities,
@@ -1088,8 +1106,12 @@ class SpellBuilder(declaredTargets: TargetList = TargetList()) : CardEffectBuild
     var condition: Condition? = null
     /** Colors that may be spent on the `{X}` portion of this spell's cost (empty = any). */
     var xManaRestriction: Set<Color> = emptySet()
-    /** "X can't be greater than [xMaximum]" — checked once, as X is announced (null = no cap). */
+    /** "X can't be greater than [xMaximum]" — checked once, as X is announced (null = no cap).
+     * With no {X} in the mana cost, the caster chooses a number up to it for free (Liquid Fire). */
     var xMaximum: DynamicAmount? = null
+
+    /** The value of X as measured from the chosen opponent's perspective (Spoils of War). */
+    var xDefinedByOpponent: DynamicAmount? = null
     /** "X can't be 0" — the smallest X the spell may be cast with (0 = no floor). */
     var xMinimum: Int = 0
     private var selfExileOnResolve: Boolean = false
@@ -1299,6 +1321,20 @@ class SpellBuilder(declaredTargets: TargetList = TargetList()) : CardEffectBuild
     fun castOnlyIf(condition: Condition) {
         castRestrictions.add(CastRestriction.OnlyIfCondition(condition))
     }
+
+    /** Clauses set here that only [CardBuilder] reads, so a face must refuse them rather than drop them. */
+    internal val wholeCardClauses: List<String>
+        get() = listOfNotNull(
+            "xManaRestriction".takeIf { xManaRestriction.isNotEmpty() },
+            "xMaximum".takeIf { xMaximum != null },
+            "xMinimum".takeIf { xMinimum != 0 },
+            "xDefinedByOpponent".takeIf { xDefinedByOpponent != null },
+            "captureAtCast".takeIf { castTimeCaptures.isNotEmpty() },
+            "kickerEffect".takeIf { kickerEffect != null },
+            "cleaveEffect".takeIf { cleaveEffect != null },
+            "overloadEffect".takeIf { overloadEffect != null },
+            "returnTransformedFromGraveyard".takeIf { returnTransformedFromGraveyardMarker != null },
+        )
 
     internal val restrictions: List<CastRestriction>
         get() = castRestrictions.toList()
@@ -1673,6 +1709,13 @@ class TriggeredAbilityBuilder(declaredTargets: TargetList = TargetList()) : Card
      * effect; the flag lets "becomes the target of a backup ability" see it. See
      * [com.wingedsheep.sdk.scripting.TriggeredAbility.isBackup]. */
     var isBackup: Boolean = false
+    /** "This ability still resolves if its target becomes illegal" (Gilded Drake). See
+     * [com.wingedsheep.sdk.scripting.TriggeredAbility.resolvesWithIllegalTargets]. */
+    var resolvesWithIllegalTargets: Boolean = false
+    /** The player this ability targets is "that player" of the linked ability beside it, which names
+     * them as `Player.TargetedByLinkedAbility`. See
+     * [com.wingedsheep.sdk.scripting.TriggeredAbility.linksTargetedPlayer]. */
+    var linksTargetedPlayer: Boolean = false
     /** Optional human-readable description that overrides the auto-generated one. */
     var description: String? = null
 
@@ -1725,6 +1768,8 @@ class TriggeredAbilityBuilder(declaredTargets: TargetList = TargetList()) : Card
             effectOncePerTurn = effectOncePerTurn,
             triggersOnce = triggersOnce,
             isBackup = isBackup,
+            resolvesWithIllegalTargets = resolvesWithIllegalTargets,
+            linksTargetedPlayer = linksTargetedPlayer,
             descriptionOverride = description
         )
     }
@@ -1784,6 +1829,10 @@ class ActivatedAbilityBuilder(declaredTargets: TargetList = TargetList()) : Card
      * sorcery, and never mid-payment (the spell or ability being paid for is already on the stack).
      */
     var manaAbility: Boolean = false
+
+    /** Explicit instant timing on a mana ability, e.g. Lion's Eye Diamond (CR 602.5e). */
+    var requiresPriority: Boolean = false
+
     /**
      * When true, this is an equip ability (CR 702.6): it attaches an Equipment to a creature and
      * participates in equip-specific rules — sorcery-speed by default, eligible for equip-cost
@@ -1855,12 +1904,16 @@ class ActivatedAbilityBuilder(declaredTargets: TargetList = TargetList()) : Card
     var payOnlyWithManaOf: ManaColorSet? = null
     /** Minimum legal value for `{X}` in this ability's cost (set to 1 for "X can't be 0"). */
     var minimumXValue: Int = 0
+    var rollForX: Int? = null
     /**
      * Defines the `{X}` in this ability's cost from game state instead of asking the controller
      * for a number (CR 107.3c) — Soul Foundry's "X is the mana value of that card."
      * See [ActivatedAbility.xDefinedAs].
      */
     var xDefinedAs: DynamicAmount? = null
+
+    /** Choose a player during announcement to define X. See [ActivatedAbility.xPlayerChoices]. */
+    var xPlayerChoices: Player? = null
     /** When true, this ability can't be copied by copy-ability effects (CR 707.10e). */
     var cantBeCopied: Boolean = false
 
@@ -1899,6 +1952,7 @@ class ActivatedAbilityBuilder(declaredTargets: TargetList = TargetList()) : Card
             restrictions = effectiveRestrictions,
             activateFromZone = activateFromZone,
             trackActivations = trackActivations,
+            requiresPriority = requiresPriority,
             descriptionOverride = description,
             hasConvoke = hasConvoke,
             hasWaterbend = hasWaterbend,
@@ -1911,7 +1965,9 @@ class ActivatedAbilityBuilder(declaredTargets: TargetList = TargetList()) : Card
             xManaRestriction = xManaRestriction,
             payOnlyWithManaOf = payOnlyWithManaOf,
             minimumXValue = minimumXValue,
+            rollForX = rollForX,
             xDefinedAs = xDefinedAs,
+            xPlayerChoices = xPlayerChoices,
             cantBeCopied = cantBeCopied
         )
     }
@@ -2161,6 +2217,7 @@ class CardFaceBuilder(private val name: String) : ScriptDeclarations() {
         require((spellBuilder?.exileTimeCounters ?: 0) == 0) {
             "$name: selfExile(timeCounters) is a whole-card clause (suspend), not supported on a face"
         }
+        spellBuilder?.wholeCardClauses?.let { require(it.isEmpty()) { "$name: $it not supported on a face" } }
         return CardFace(
             name = name,
             manaCost = ManaCost.parse(manaCost),

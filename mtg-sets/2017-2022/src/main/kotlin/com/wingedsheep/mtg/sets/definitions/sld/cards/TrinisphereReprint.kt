@@ -13,7 +13,7 @@ val TrinisphereReprint = Printing(
     collectorNumber = "1485",
     scryfallId = "52ea8286-225b-4990-981a-6b8c49748794",
     artist = "AKQA",
-    imageUri = "https://cards.scryfall.io/normal/front/5/2/52ea8286-225b-4990-981a-6b8c49748794.jpg",
+    imageUri = "https://cards.scryfall.io/normal/front/5/2/52ea8286-225b-4990-981a-6b8c49748794.jpg?1783912033",
     releaseDate = "2024-04-08",
     rarity = Rarity.MYTHIC,
 )

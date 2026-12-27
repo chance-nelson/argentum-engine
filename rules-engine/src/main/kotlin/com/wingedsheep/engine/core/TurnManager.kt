@@ -3,10 +3,7 @@ package com.wingedsheep.engine.core
 import com.wingedsheep.engine.handlers.effects.copy.copyExpiryEvents
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.engine.handlers.ObjectReferenceEnvironment
-import com.wingedsheep.engine.state.components.identity.TextChanges
 import com.wingedsheep.sdk.scripting.OptionalSkipTurnWith
-import com.wingedsheep.sdk.scripting.SkipExtraTurns
-import com.wingedsheep.sdk.scripting.EventPattern
 import com.wingedsheep.sdk.scripting.effects.CompositeEffect
 import com.wingedsheep.engine.state.components.player.PendingExtraTurn
 import com.wingedsheep.engine.replacement.ActiveReplacements
@@ -115,7 +112,7 @@ class TurnManager(
 
     val cleanupPhaseManager = CleanupPhaseManager(cardRegistry, decisionHandler, conditionEvaluator = zones.predicateEvaluator.conditions)
     val drawPhaseManager = DrawPhaseManager(cardRegistry, decisionHandler, effectExecutor, replacementProcessor, predicateEvaluator = zones.predicateEvaluator)
-    val beginningPhaseManager = BeginningPhaseManager(cardRegistry, decisionHandler, cleanupPhaseManager, zones.predicateEvaluator)
+    val beginningPhaseManager = BeginningPhaseManager(cardRegistry, decisionHandler, cleanupPhaseManager, zones.predicateEvaluator, zones)
 
     // ── Delegate methods for external callers ──
 
@@ -147,6 +144,8 @@ class TurnManager(
         var newState = state.copy(
             activePlayerId = playerId,
             turnNumber = newTurnNumber,
+            monarchAtTurnStart = state.monarch,
+            initiativeAtTurnStart = state.initiative,
             roundNumber = nextRoundNumber(state, playerId),
             phase = Phase.BEGINNING,
             step = Step.UNTAP,
@@ -188,8 +187,10 @@ class TurnManager(
             spellCostModifiers = state.spellCostModifiers.filter { it.duration != Duration.EndOfTurn },
             spellWarpedThisTurn = false,
             damageCantBePreventedThisTurn = false,
+            untargetableThroughTurn = state.untargetableThroughTurn.filterValues { it >= newTurnNumber },
             untapStepSkippedThisTurn = false,
             isExtraTurn = false,
+            lastRegularTurnPlayerId = null,
             // Kang the Conqueror's "during that turn, power-up abilities can't be activated" is
             // stamped against a future turn number, so it is *not* cleared at the boundary — only
             // stamps for turns that have already passed are dropped.
@@ -197,6 +198,7 @@ class TurnManager(
             nonlandPermanentLeftBattlefieldThisTurn = false,
             permanentsSacrificedThisTurn = 0,
             playersWhoCommittedCrimeThisTurn = emptySet(),
+            specialActionsThisTurn = emptyMap(),
             playersDealtNoncombatDamageLastTurn = state.playersDealtNoncombatDamageThisTurn,
             playersDealtNoncombatDamageThisTurn = emptySet(),
             playersWithPermanentDealtExcessDamageThisTurn = emptySet(),
@@ -206,6 +208,7 @@ class TurnManager(
                 state.activePlayerId?.let(state::sharedTurnTeam).orEmpty(),
             lastCastSpellColors = null,
             lastCardDrawnThisTurnByPlayer = emptyMap(),
+            regenerationsThisTurn = emptyList(),
             drawStepStartDrawCountByPlayer = emptyMap(),
             departedSpells = emptyMap(),
             departedAbilities = emptyMap(),
@@ -335,6 +338,9 @@ class TurnManager(
             }
         }
 
+        // The first step starts here, bypassing advanceStep. A play window lasting until the
+        // player's next turn (Three Wishes) must close even when that turn skips untapping.
+        newState = cleanupPhaseManager.expireStepKeyedPermissions(newState, Step.UNTAP)
         return ExecutionResult.success(ControlHistory.beginTurn(newState), events)
     }
 
@@ -474,7 +480,9 @@ class TurnManager(
     ): ExecutionResult {
         val skippers = untapStepSkippers(state, activePlayer)
         val pendingSkips = pendingUntapSkipsToConsume(state, activePlayer, skippers)
-        val untapResult = beginningPhaseManager.performUntapStep(state)
+        val untapResult = beginningPhaseManager.performUntapStep(
+            cleanupPhaseManager.expireAffectedControllersNextUntapEffects(state, activePlayer, skippers, beforeUntap = true)
+        )
         if (untapResult.error != null) return untapResult
         fun afterUntap(s: GameState) = consumeUntapStepSkips(
             cleanupPhaseManager.expireAffectedControllersNextUntapEffects(s, activePlayer, skippers),
@@ -570,13 +578,16 @@ class TurnManager(
      * Advance to the next step.
      * Handles automatic step-based actions and turn transitions.
      */
-    fun advanceStep(state: GameState): ExecutionResult =
+    fun advanceStep(state: GameState): ExecutionResult {
         // CR 500.5 / 703.4q: as the ending step or phase closes, each player's unspent mana empties
         // (a turn-based action). This is the general per-step/phase emptying — the same action
         // end-of-turn cleanup performs — applying the Upwelling / Ozai / Last Agni Kai statics.
         // Firebending (END_OF_COMBAT) mana is preserved and handled by CombatManager.endCombat;
         // KEPT_UNTIL_END_OF_TURN mana is preserved until end-of-turn cleanup.
-        advanceStepFromEndedStep(endMainPhase(cleanupPhaseManager.emptyManaPools(state)))
+        val events = mutableListOf<GameEvent>()
+        val advanced = advanceStepFromEndedStep(endMainPhase(cleanupPhaseManager.emptyManaPools(state, events)))
+        return if (events.isEmpty()) advanced else advanced.copy(events = events + advanced.events)
+    }
 
     /**
      * A main phase that actually happened is ending (CR 505.1a — precombat or postcombat, natural or
@@ -640,7 +651,11 @@ class TurnManager(
 
     /** True when a member of [playerId]'s (shared-turn) team has a pending "skip your next combat phase". */
     private fun hasNextCombatSkip(state: GameState, playerId: EntityId): Boolean =
-        state.sharedTurnTeam(playerId).any { state.getEntity(it)?.has<SkipNextCombatPhaseComponent>() == true }
+        state.sharedTurnTeam(playerId).any { member ->
+            val entity = state.getEntity(member)
+            entity?.has<SkipNextCombatPhaseComponent>() == true ||
+                (entity?.get<SkippedTurnPartsComponent>()?.nextCombatPhases ?: 0) > 0
+        }
 
     /**
      * Use up one pending [SkipNextCombatPhaseComponent] from [playerId]'s team. A player's skip is
@@ -650,8 +665,17 @@ class TurnManager(
      * teammates would cost the team two phases rather than one; no card does that today.
      */
     private fun consumeNextCombatSkip(state: GameState, playerId: EntityId): GameState {
-        val member = state.sharedTurnTeam(playerId)
-            .firstOrNull { state.getEntity(it)?.has<SkipNextCombatPhaseComponent>() == true } ?: return state
+        val team = state.sharedTurnTeam(playerId)
+        // Spend a skip that expires this turn before one that can wait for a later turn.
+        for (member in team) {
+            val skips = state.getEntity(member)?.get<SkippedTurnPartsComponent>() ?: continue
+            if (skips.nextCombatPhases == 0) continue
+            return state.updateEntity(member) {
+                if (skips.nextCombatPhases == 1 && skips.parts.isEmpty()) it.without<SkippedTurnPartsComponent>()
+                else it.with(skips.copy(nextCombatPhases = skips.nextCombatPhases - 1))
+            }
+        }
+        val member = team.firstOrNull { state.getEntity(it)?.has<SkipNextCombatPhaseComponent>() == true } ?: return state
         val pending = requireNotNull(state.getEntity(member)?.get<SkipNextCombatPhaseComponent>())
         return state.updateEntity(member) {
             if (pending.phases > 1) it.with(SkipNextCombatPhaseComponent(pending.phases - 1))
@@ -896,6 +920,11 @@ class TurnManager(
                 .updateEntity(activePlayer) { it.with(SkippingCombatPhaseComponent) }
         }
 
+        // A skipped draw step (Fatigue's one-shot, Necropotence's standing skip) is proceeded past
+        // here too. A this-turn skip takes the step by itself, so a pending one keeps waiting.
+        val drawStepSkipped = nextStep == Step.DRAW && !skipsTurnPart(state, Step.DRAW, activePlayer) &&
+            drawPhaseManager.skipDrawStep(state, activePlayer)?.also { state = it } != null
+
         // CR 500.11 / 614.10 — to skip a step or phase is to proceed past it as though it didn't
         // exist. That has to happen *here*, before the StepChangedEvent below is built: that event
         // is what `PassPriorityHandler` feeds to `detectPhaseStepTriggers`, so emitting it for a
@@ -903,7 +932,7 @@ class TurnManager(
         // happened, and the withPriority calls in the `when` would open a priority window in it.
         // The marker is turn-scoped (Fatespinner skips *each* instance this turn), so it is not
         // consumed here — end-of-turn cleanup drops it.
-        if (skipsTurnPart(state, nextStep, activePlayer)) {
+        if (drawStepSkipped || skipsTurnPart(state, nextStep, activePlayer)) {
             var skipped = state.copy(
                 step = nextStep,
                 phase = nextStep.phase,
@@ -951,7 +980,9 @@ class TurnManager(
             Step.UNTAP -> {
                 val skippers = untapStepSkippers(newState, activePlayer)
                 val pendingSkips = pendingUntapSkipsToConsume(newState, activePlayer, skippers)
-                val untapResult = beginningPhaseManager.performUntapStep(newState)
+                val untapResult = beginningPhaseManager.performUntapStep(
+                    cleanupPhaseManager.expireAffectedControllersNextUntapEffects(newState, activePlayer, skippers, beforeUntap = true)
+                )
                 if (untapResult.error != null) return untapResult
                 if (untapResult.outcome is Outcome.Paused) {
                     val consumed = untapResult.copy(state = consumeUntapStepSkips(untapResult.state, pendingSkips))
@@ -1067,10 +1098,10 @@ class TurnManager(
                     return advanceStep(newState.copy(step = Step.DECLARE_BLOCKERS))
                 }
                 // Each defending player declares blockers for the attackers aimed at them,
-                // in APNAP order (CR 509.1 / 101.4). Hand priority to the first defender; as
-                // each declares and passes, the priority round walks to the next defender
-                // (a defending player who hasn't declared can't pass — see PassPriorityHandler),
-                // and the step only advances to combat damage once every defender has declared.
+                // in APNAP order (CR 802.4 / 101.4). Hand the baton to the first defender; each
+                // declaration passes it to the next one, and the last gives the active player
+                // priority (CombatDefenders.handOnAfterBlockDeclaration). A defending player who
+                // hasn't declared can't pass — see PassPriorityHandler.
                 val firstDefender = CombatDefenders
                     .defendingPlayersInApnapOrder(newState).firstOrNull()
                     ?: newState.turnOrder.firstOrNull { it != activePlayer }
@@ -1221,18 +1252,19 @@ class TurnManager(
     fun finishCleanupStepActions(state: GameState): ExecutionResult {
         val activePlayer = state.activePlayerId
             ?: return ExecutionResult.error(state, "No active player")
-        val ended = cleanupPhaseManager.cleanupEndOfTurn(state)
+        val manaEvents = mutableListOf<GameEvent>()
+        val ended = cleanupPhaseManager.cleanupEndOfTurn(state, manaEvents)
             .copy(priorityPlayerId = null, priorityPassedBy = emptySet())
             .updateEntity(activePlayer) { it.with(CleanupCheckPendingComponent) }
-        return ExecutionResult.success(ended, copyExpiryEvents(state, ended) + controlExpiryEvents(state, ended))
+        return ExecutionResult.success(ended, manaEvents + copyExpiryEvents(state, ended) + controlExpiryEvents(state, ended))
     }
 
     /** Start the next player's turn, the current turn's cleanup being over. */
     fun passTurn(state: GameState): ExecutionResult {
-        val currentPlayer = state.activePlayerId
-            ?: return ExecutionResult.error(state, "No active player")
-        val ready = state.copy(priorityPlayerId = null, priorityPassedBy = emptySet())
-        return selectNextTurn(ready, ready.getNextTeam(currentPlayer))
+        if (state.activePlayerId == null) return ExecutionResult.error(state, "No active player")
+        val ready = cleanupPhaseManager.forgetTheTurn(state)
+            .copy(priorityPlayerId = null, priorityPassedBy = emptySet())
+        return selectNextTurn(ready)
     }
 
     /**
@@ -1240,52 +1272,40 @@ class TurnManager(
      * [passTurn], with no CR 514.3a check between them.
      */
     fun endTurn(state: GameState): ExecutionResult {
-        val cleanedState = cleanupPhaseManager.cleanupEndOfTurn(state)
+        val manaEvents = mutableListOf<GameEvent>()
+        val cleanedState = cleanupPhaseManager.cleanupEndOfTurn(state, manaEvents)
         val next = passTurn(cleanedState)
-        return next.copy(events = copyExpiryEvents(state, cleanedState) + next.events)
+        return next.copy(events = manaEvents + copyExpiryEvents(state, cleanedState) + next.events)
     }
 
-    /** Walk skipped occurrences without allocating a recursive call per pending skip. */
-    fun selectNextTurn(
+    /**
+     * Start the next turn: the newest pending extra turn ([ExtraTurnQueue]), or the regular turn of
+     * the seat after [regularSeat]. Walks skipped turns without a recursive call per pending skip.
+     */
+    private fun selectNextTurn(
         state: GameState,
-        nextPlayer: EntityId,
         followUps: List<TurnStartFollowUp> = emptyList(),
-        previousPlayerId: EntityId = requireNotNull(state.activePlayerId),
+        regularSeat: EntityId = ExtraTurnQueue.regularSeat(state),
     ): ExecutionResult {
         var current = state
-        var candidate = nextPlayer
-        var previous = previousPlayerId
-        var bypassedOrdinarySeats = false
+        var previous = regularSeat
         val events = mutableListOf<GameEvent>()
         while (true) {
+            val extraTaker = ExtraTurnQueue.nextTaker(current)
+            val candidate = extraTaker ?: current.getNextTeam(previous)
             val team = current.sharedTurnTeam(candidate)
-            if (team.any { (current.getEntity(it)?.get<SkipNextTurnComponent>()?.extraTurnBypasses ?: 0) > 0 }) {
-                current = team.fold(current) { next, member ->
-                    next.updateEntity(member) { container ->
-                        val skip = container.get<SkipNextTurnComponent>()
-                        if (skip == null || skip.extraTurnBypasses == 0) container
-                        else if (skip.turns == 1) container.without<SkipNextTurnComponent>()
-                        else container.with(skip.copy(turns = skip.turns - 1,
-                            extraTurnBypasses = skip.extraTurnBypasses - 1))
-                    }
-                }
-                bypassedOrdinarySeats = true
-                candidate = current.getNextTeam(candidate)
-                continue
-            }
-            // Synthetic bypasses insert an extra turn ahead of the ordinary seat walk; departed
-            // seats on that walk have not reached their would-be turns yet.
-            if (!bypassedOrdinarySeats) {
+            // An extra turn comes ahead of the regular seat walk: departed seats on that walk have
+            // not reached their would-be turns yet.
+            if (extraTaker == null) {
                 val beforeCopyExpiry = current
                 current = expireEffectsOfDepartedSeatsWhoseTurnWouldBeginNow(current, previous, candidate)
                 events += copyExpiryEvents(beforeCopyExpiry, current)
             }
-            bypassedOrdinarySeats = false
             val choices = turnStartChoices(current, team)
             val skips = team.any { current.getEntity(it)?.has<SkipNextTurnComponent>() == true }
             // "If a player would begin an extra turn, that player skips that turn instead" is
             // mandatory, so it replaces the turn's beginning unless a pending skip already does.
-            val extraSkip = if (skips) null else extraTurnSkip(current, team)
+            val extraSkip = if (skips) null else extraTaker?.let { extraTurnSkip(current, it) }
             if (choices.isNotEmpty()) {
                 // Shared-turn teammates collectively choose the replacement for their side's turn.
                 val alternatives = choices.map { it.second } + listOfNotNull(extraSkip)
@@ -1315,34 +1335,27 @@ class TurnManager(
                 return result.copy(events = events + result.events)
             }
             if (extraSkip != null) {
-                current = spendPendingExtraTurn(current, team, began = false)
+                current = spendPendingExtraTurn(current, candidate, began = false)
                 events.add(TurnSkippedEvent(candidate, extraSkip.context.sourceId))
-                previous = candidate
-                candidate = current.getNextTeam(candidate)
                 continue
             }
             if (!skips) {
                 val result = finishTurnSelection(current, candidate, followUps)
                 return result.copy(events = events + result.events)
             }
-            current = consumePendingTurnSkip(current, team)
+            current = consumePendingTurnSkip(current, candidate)
             events.add(TurnSkippedEvent(candidate))
-            previous = candidate
-            candidate = current.getNextTeam(candidate)
+            if (extraTaker == null) previous = candidate
         }
     }
 
     private fun turnStartChoices(state: GameState, team: List<EntityId>): List<Pair<EntityId, TurnStartFollowUp>> {
         val choices = mutableListOf<Pair<EntityId, TurnStartFollowUp>>()
         for (active in ActiveReplacements.all(state)) {
-            val printed = active.effect as? OptionalSkipTurnWith ?: continue
-            if (!active.granted && Zone.BATTLEFIELD !in printed.activeZones) continue
+            val replacement = active.effect as? OptionalSkipTurnWith ?: continue
+            if (!active.granted && Zone.BATTLEFIELD !in replacement.activeZones) continue
             if (!active.granted && (state.projectedState.hasLostAllAbilities(active.sourceId) ||
                     state.projectedState.isFaceDown(active.sourceId))) continue
-            val text = if (active.granted) null else
-                TextChanges.of(state, active.sourceId)
-            val replacement = text?.let { printed.applyTextReplacement(it) as OptionalSkipTurnWith }
-                ?: printed
             for (member in team) {
                 val context = EffectContext(sourceId = active.sourceId, controllerId = active.controllerId,
                     programOrigin = com.wingedsheep.engine.handlers.effects.composite.EffectProgramInterpreter.startedBy(OptionalSkipTurnWith::class),
@@ -1362,35 +1375,19 @@ class TurnManager(
 
     /**
      * The mandatory replacement that skips this turn because it is an extra turn (Ugin's Nexus,
-     * Trouble in Pairs), or null. It applies when a member of [team] has an extra turn pending —
-     * the turn about to begin is that extra turn — and the replacement's player scope, read from
-     * its controller, names that member. Read as the turn would begin, not when it was created.
+     * Trouble in Pairs), or null. It applies when the replacement's player scope, read from its
+     * controller, names [taker], whose extra turn is about to begin. Read as the turn would begin, not when it was created.
      */
-    private fun extraTurnSkip(state: GameState, team: List<EntityId>): TurnStartFollowUp? {
-        val takers = team.filter { state.getEntity(it)?.get<ExtraTurnsComponent>()?.pending?.isNotEmpty() == true }
-        if (takers.isEmpty()) return null
-        for (active in ActiveReplacements.all(state) { it is SkipExtraTurns }) {
-            if (!active.granted && (state.projectedState.hasLostAllAbilities(active.sourceId) ||
-                    state.projectedState.isFaceDown(active.sourceId))) continue
-            val printed = active.effect as SkipExtraTurns
-            val text = if (active.granted) null else TextChanges.of(state, active.sourceId)
-            val replacement = text?.let { printed.applyTextReplacement(it) as SkipExtraTurns } ?: printed
-            val event = replacement.appliesTo as? EventPattern.ExtraTurnEvent ?: continue
-            val context = EffectContext(sourceId = active.sourceId, controllerId = active.controllerId,
-                objectReferences = ObjectReferenceEnvironment(
-                    captured = true, origin = state.objectRef(active.sourceId), source = state.objectRef(active.sourceId)))
-            val players = context.resolvePlayerTargets(EffectTarget.PlayerRef(event.player), state)
-            if (takers.none { it in players }) continue
-            return TurnStartFollowUp(CompositeEffect(emptyList(), descriptionOverride = "that extra turn is skipped"), context)
-        }
-        return null
+    private fun extraTurnSkip(state: GameState, taker: EntityId): TurnStartFollowUp? {
+        val context = ExtraTurnSkips.skipping(state, listOf(taker)) ?: return null
+        return TurnStartFollowUp(CompositeEffect(emptyList(), descriptionOverride = "that extra turn is skipped"), context)
     }
 
-    private fun consumePendingTurnSkip(state: GameState, team: List<EntityId>): GameState =
-        team.fold(spendPendingExtraTurn(state, team, began = false)) { current, member ->
+    private fun consumePendingTurnSkip(state: GameState, player: EntityId): GameState =
+        state.sharedTurnTeam(player).fold(spendPendingExtraTurn(state, player, began = false)) { current, member ->
             current.updateEntity(member) { container ->
                 val remaining = container.get<SkipNextTurnComponent>()?.turns ?: 0
-                if (remaining > 1) container.with(requireNotNull(container.get<SkipNextTurnComponent>()).copy(turns = remaining - 1))
+                if (remaining > 1) container.with(SkipNextTurnComponent(remaining - 1))
                 else container.without<SkipNextTurnComponent>()
             }
         }
@@ -1404,9 +1401,8 @@ class TurnManager(
         if (response.optionIndex == frame.options.size)
             return finishTurnSelection(state, frame.nextPlayerId, frame.followUps)
         val chosen = frame.options[response.optionIndex]
-        val skipped = spendPendingExtraTurn(state, state.sharedTurnTeam(frame.nextPlayerId), began = false)
-        val result = selectNextTurn(skipped, skipped.getNextTeam(frame.nextPlayerId), frame.followUps + chosen,
-            previousPlayerId = frame.nextPlayerId)
+        val skipped = spendPendingExtraTurn(state, frame.nextPlayerId, began = false)
+        val result = selectNextTurn(skipped, frame.followUps + chosen, seatAfterSkipping(state, frame.nextPlayerId))
         return result.copy(events = listOf(TurnSkippedEvent(frame.nextPlayerId, chosen.context.sourceId)) + result.events)
     }
 
@@ -1414,39 +1410,41 @@ class TurnManager(
         followUps: List<TurnStartFollowUp>): ExecutionResult {
         val nextTeam = state.sharedTurnTeam(nextPlayer)
         if (nextTeam.any { state.getEntity(it)?.has<SkipNextTurnComponent>() == true }) {
-            val skipped = consumePendingTurnSkip(state, nextTeam)
-            val result = selectNextTurn(skipped, skipped.getNextTeam(nextPlayer), followUps,
-                previousPlayerId = nextPlayer)
+            val skipped = consumePendingTurnSkip(state, nextPlayer)
+            val result = selectNextTurn(skipped, followUps, seatAfterSkipping(state, nextPlayer))
             return result.copy(events = listOf(TurnSkippedEvent(nextPlayer)) + result.events)
         }
-        val riders = nextTeam.mapNotNull { member ->
-            state.getEntity(member)?.get<ExtraTurnsComponent>()?.pending?.firstOrNull()?.let { member to it }
+        val extraTurn = ExtraTurnQueue.nextTaker(state)?.let { taker ->
+            state.getEntity(taker)?.get<ExtraTurnsComponent>()?.pending?.firstOrNull()?.let { taker to it }
         }
-        val turnResult = startTurn(spendPendingExtraTurn(state, nextTeam, began = true), nextPlayer)
+        val turnResult = startTurn(spendPendingExtraTurn(state, nextPlayer, began = true), nextPlayer)
         if (turnResult.outcome !is Outcome.Done) return turnResult
-        // A member spending a pending extra turn makes this turn an extra turn (CR 500.7) —
-        // set after the turn boundary has cleared last turn's flag, so it holds for this turn only.
-        val begun = if (riders.isEmpty()) turnResult.state else turnResult.state.copy(isExtraTurn = true)
-        val result = finishTurnStart(applyExtraTurnRiders(begun, riders), nextPlayer, followUps)
+        // Set after the turn boundary has cleared last turn's flag, so it holds for this turn only.
+        val begun = if (extraTurn == null) turnResult.state else applyExtraTurnRiders(
+            turnResult.state.copy(isExtraTurn = true, lastRegularTurnPlayerId = ExtraTurnQueue.regularSeat(state)),
+            extraTurn.first, extraTurn.second,
+        )
+        val result = finishTurnStart(begun, nextPlayer, followUps)
         return result.copy(events = turnResult.events + result.events)
     }
 
+    /** Where the regular seat walk stands once [player]'s turn is skipped: an extra turn leaves it alone. */
+    private fun seatAfterSkipping(state: GameState, player: EntityId): EntityId =
+        if (ExtraTurnQueue.nextTaker(state) != null) ExtraTurnQueue.regularSeat(state) else player
+
     /**
-     * A turn of [team] begins ([began]) or is skipped: each member with an extra turn pending
-     * (`ExtraTurnsComponent.pending`, set as the extra turn is created) spends one, and a begun one
-     * is counted in `begun` — backing `DynamicAmount.ExtraTurnsBegunThisGame` ("if you haven't
-     * begun an extra turn this game"). The extra turn is the taker's *next* turn to begin (CR 500.7
-     * adds it directly after the current one), whichever turn the skip-based bypass model labels.
+     * [player]'s turn begins ([began]) or is skipped. If it was an extra turn it is spent, and a begun
+     * one is counted in `begun` — backing `DynamicAmount.ExtraTurnsBegunThisGame` ("if you haven't
+     * begun an extra turn this game").
      */
-    private fun spendPendingExtraTurn(state: GameState, team: List<EntityId>, began: Boolean): GameState =
-        team.fold(state) { current, member ->
-            val extra = current.getEntity(member)?.get<ExtraTurnsComponent>()
-            if (extra == null || extra.pending.isEmpty()) current
-            else current.updateEntity(member) { container ->
-                container.with(extra.copy(pending = extra.pending.drop(1),
-                    begun = if (began) extra.begun + 1 else extra.begun))
-            }
+    private fun spendPendingExtraTurn(state: GameState, player: EntityId, began: Boolean): GameState {
+        if (ExtraTurnQueue.nextTaker(state) != player) return state
+        return state.updateEntity(player) { container ->
+            val extra = requireNotNull(container.get<ExtraTurnsComponent>())
+            container.with(extra.copy(pending = extra.pending.drop(1),
+                begun = if (began) extra.begun + 1 else extra.begun))
         }
+    }
 
     /**
      * The riders of an extra turn that has just begun ("during that turn" / "at the beginning of
@@ -1454,24 +1452,22 @@ class TurnManager(
      * number is the one the lockout is stamped against. A skipped extra turn never gets here.
      */
     private fun applyExtraTurnRiders(
-        state: GameState, riders: List<Pair<EntityId, PendingExtraTurn>>
+        state: GameState, taker: EntityId, rider: PendingExtraTurn
     ): GameState {
         var current = state
-        for ((member, rider) in riders) {
-            if (rider.loseAtEndStep) {
-                // Already in the extra turn, so its own end step is the very next one: lose there.
-                current = current.updateEntity(member) {
-                    it.with(LoseAtEndStepComponent(turnsUntilLoss = 0, message = "You lose the game (Last Chance)"))
-                }
+        if (rider.loseAtEndStep) {
+            // Already in the extra turn, so its own end step is the very next one: lose there.
+            current = current.updateEntity(taker) {
+                it.with(LoseAtEndStepComponent(turnsUntilLoss = 0, message = "You lose the game (Last Chance)"))
             }
-            if (rider.powerUpAbilitiesCantBeActivated) {
-                current = current.copy(powerUpRestrictedTurns = current.powerUpRestrictedTurns + current.turnNumber)
-            }
-            // Set after the turn boundary has cleared last turn's flag, so it holds for this turn only.
-            if (rider.damageCantBePrevented) current = current.copy(damageCantBePreventedThisTurn = true)
-            // Applied before finishTurnStart performs the untap step, which reads it as a standing skip.
-            if (rider.skipUntapStep) current = current.copy(untapStepSkippedThisTurn = true)
         }
+        if (rider.powerUpAbilitiesCantBeActivated) {
+            current = current.copy(powerUpRestrictedTurns = current.powerUpRestrictedTurns + current.turnNumber)
+        }
+        // Set after the turn boundary has cleared last turn's flag, so it holds for this turn only.
+        if (rider.damageCantBePrevented) current = current.copy(damageCantBePreventedThisTurn = true)
+        // Applied before finishTurnStart performs the untap step, which reads it as a standing skip.
+        if (rider.skipUntapStep) current = current.copy(untapStepSkippedThisTurn = true)
         return current
     }
 
@@ -1492,7 +1488,9 @@ class TurnManager(
         }
         val skippers = untapStepSkippers(current, playerId)
         val pendingSkips = pendingUntapSkipsToConsume(current, playerId, skippers)
-        val untapResult = beginningPhaseManager.performUntapStep(current)
+        val untapResult = beginningPhaseManager.performUntapStep(
+            cleanupPhaseManager.expireAffectedControllersNextUntapEffects(current, playerId, skippers, beforeUntap = true)
+        )
         if (untapResult.error != null) return untapResult
         if (untapResult.outcome is Outcome.Paused) {
             return parkRestOfTurn(untapResult, current, FinishUntapStepContinuation(playerId, skippers, pendingSkips), events + untapResult.events)
@@ -1630,6 +1628,12 @@ class TurnManager(
             )
             // ... and on a phased-out permanent's phase-in lock (Teferi, Timeless Voyager).
             s = cleanupPhaseManager.releasePhaseInLocks(s) { it.controllerId == leaver }
+            // CR 702.26n — what phased out under the leaver's control phases in during the next
+            // untap step after their turn would have begun: the one about to happen.
+            for ((id, entity) in s.entities) {
+                val phased = entity.get<com.wingedsheep.engine.state.components.battlefield.PhasedOutComponent>()?.takeIf { it.phasedOutByController == leaver } ?: continue
+                s = s.updateEntity(id) { it.with(phased.copy(phasedOutByController = to)) }
+            }
             // The same floor-plus-controller window on a player's cast ban (Single Combat).
             for (playerId in s.turnOrder) {
                 val bans = s.getEntity(playerId)?.get<CantCastSpellsComponent>() ?: continue
@@ -1700,8 +1704,9 @@ class TurnManager(
             val result = if (onStack.has<SpellOnStackComponent>()) {
                 spellCounterer.exileSpell(newState, entityId, makePlotted = false)
             } else {
-                // Triggered / activated abilities on the stack simply cease to exist.
-                spellCounterer.counterAbility(newState, entityId)
+                // Exiled abilities cease to exist even under "abilities can't be countered".
+                // No ability was countered, so this emits no AbilityCounteredEvent.
+                ExecutionResult.success(newState.removeEntity(entityId))
             }
             if (result.outcome is Outcome.Done) {
                 newState = result.newState
@@ -1717,6 +1722,16 @@ class TurnManager(
             events.addAll(moveEvents)
         }
 
+        // End combat by leaving its last step without *beginning* that step. The normal phase
+        // transition expires combat-scoped effects and honors any scheduled additional combat.
+        if (request?.scope == com.wingedsheep.sdk.scripting.effects.EndingScope.COMBAT_PHASE) {
+            if (newState.phase != Phase.COMBAT) return ExecutionResult.success(newState, events)
+            val onward = advanceStepFromEndedStep(newState.copy(
+                step = Step.END_COMBAT, priorityPlayerId = null, priorityPassedBy = emptySet(),
+            ))
+            return onward.copy(events = events + onward.events)
+        }
+
         // CR 724.1d: remove all creatures from combat.
         if (newState.phase == Phase.COMBAT) {
             val endCombatResult = combatManager.endCombat(newState)
@@ -1724,6 +1739,11 @@ class TurnManager(
                 newState = endCombatResult.newState
                 events.addAll(endCombatResult.events)
             }
+        }
+
+        // An upkeep cut short is still that player's last upkeep.
+        if (newState.step == Step.UPKEEP) {
+            newState = ControlHistory.endUpkeep(newState, newState.sharedTurnTeam(activePlayer))
         }
 
         // CR 724.1d: skip straight to the cleanup step (bypassing the end step and any queued
@@ -1779,26 +1799,6 @@ class TurnManager(
             newObject = movedState.objectRef(sourceId)
         )
         return movedState to listOf(event)
-    }
-
-    /**
-     * Skip to a specific step (used for testing or special effects).
-     */
-    fun skipToStep(state: GameState, step: Step): ExecutionResult {
-        val activePlayer = state.activePlayerId
-            ?: return ExecutionResult.error(state, "No active player")
-
-        val newState = state.copy(
-            step = step,
-            phase = step.phase,
-            priorityPlayerId = if (step.hasPriority) activePlayer else null,
-            priorityPassedBy = emptySet()
-        )
-
-        return ExecutionResult.success(
-            newState,
-            listOf(PhaseChangedEvent(step.phase), StepChangedEvent(step))
-        )
     }
 
     // ── Combat queries (thin delegates to CombatManager) ──

@@ -1,12 +1,12 @@
 package com.wingedsheep.engine.mechanics.stack
 
+import com.wingedsheep.engine.core.playerPairs
 import com.wingedsheep.engine.core.*
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.battlefield.chosenOpponent
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.stack.*
-import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.ChoiceType
 import com.wingedsheep.sdk.scripting.EntersWithChoice
@@ -56,13 +56,13 @@ internal class EntersWithChoicePrompt(
                     state, spellId, controllerId, ownerId, cardComponent, choice, chooserId,
                     syntheticRiot, syntheticRiotRemaining
                 )
-            ChoiceType.BASIC_LAND_TYPE ->
-                promptBasicLandType(state, spellId, controllerId, ownerId, cardComponent, chooserId)
+            ChoiceType.BASIC_LAND_TYPE, ChoiceType.LAND_TYPE ->
+                promptLandType(state, spellId, controllerId, ownerId, cardComponent, chooserId, choice.choiceType)
             ChoiceType.OPPONENT ->
                 promptOpponent(state, spellId, controllerId, ownerId, cardComponent, chooserId)
             ChoiceType.PLAYER ->
-                promptPlayer(state, spellId, controllerId, ownerId, cardComponent, chooserId)
-            ChoiceType.CARD_NAME ->
+                promptPlayer(state, spellId, controllerId, ownerId, cardComponent, chooserId, choice.playerPair)
+            ChoiceType.CARD_NAME, ChoiceType.SECOND_CARD_NAME ->
                 promptCardName(state, spellId, controllerId, ownerId, cardComponent, choice, chooserId)
             ChoiceType.NUMBER ->
                 promptNumber(state, spellId, controllerId, ownerId, cardComponent, choice, chooserId)
@@ -128,7 +128,7 @@ internal class EntersWithChoicePrompt(
                         sourceName = cardComponent.name,
                         phase = DecisionPhase.RESOLUTION
                     ),
-                    availableColors = Color.entries.toSet() - choice.excludedColors,
+                    availableColors = choice.choosableColors,
                     maxColors = choice.colorCount,
                     minColors = choice.colorCount
                 )
@@ -240,7 +240,7 @@ internal class EntersWithChoicePrompt(
                     ),
                     options = candidates,
                     minSelections = if (choice.mayChooseNothing) 0 else 1,
-                    maxSelections = 1,
+                    maxSelections = if (choice.anyNumber) candidates.size else 1,
                     useTargetingUI = true
                 )
             },
@@ -262,26 +262,25 @@ internal class EntersWithChoicePrompt(
         if (choice.modeOptions.isEmpty()) {
             return null
         }
+        val context = DecisionContext(sourceId = spellId, sourceName = cardComponent.name, phase = DecisionPhase.RESOLUTION)
+        val playerModes = EntryModeChoices.start(state, choice, context)
         val continuation = EntersWithChoiceSpellContinuation(
             spellId = spellId,
             controllerId = controllerId,
             ownerId = ownerId,
             choiceType = ChoiceType.MODE,
+            playerModes = playerModes,
             modeOptionIds = choice.modeOptions.map { it.id },
             syntheticRiot = syntheticRiot,
             syntheticRiotRemaining = syntheticRiotRemaining
         )
         return state.suspendForDecision(
             question = { decisionId ->
-                ChooseOptionDecision(
+                playerModes?.question(state, decisionId) ?: ChooseOptionDecision(
                     id = decisionId,
                     playerId = chooserId,
                     prompt = "Choose for ${cardComponent.name}",
-                    context = DecisionContext(
-                        sourceId = spellId,
-                        sourceName = cardComponent.name,
-                        phase = DecisionPhase.RESOLUTION
-                    ),
+                    context = context,
                     options = choice.modeOptions.map { it.label },
                     optionMetadata = choice.modeOptions.map {
                         OptionMetadata(id = it.id, description = it.description, iconKey = it.iconKey)
@@ -292,20 +291,23 @@ internal class EntersWithChoicePrompt(
         )
     }
 
-    private fun promptBasicLandType(
+    private fun promptLandType(
         state: GameState,
         spellId: EntityId,
         controllerId: EntityId,
         ownerId: EntityId,
         cardComponent: CardComponent,
-        chooserId: EntityId
+        chooserId: EntityId,
+        choiceType: ChoiceType
     ): ExecutionResult? {
-        val landTypeOptions = com.wingedsheep.sdk.core.Subtype.ALL_BASIC_LAND_TYPES.toList()
+        val basic = choiceType == ChoiceType.BASIC_LAND_TYPE
+        val landTypeOptions = if (basic) com.wingedsheep.sdk.core.Subtype.ALL_BASIC_LAND_TYPES.toList()
+            else com.wingedsheep.sdk.core.Subtype.ALL_LAND_TYPES.sorted()
         val continuation = EntersWithChoiceSpellContinuation(
             spellId = spellId,
             controllerId = controllerId,
             ownerId = ownerId,
-            choiceType = ChoiceType.BASIC_LAND_TYPE,
+            choiceType = choiceType,
             landTypes = landTypeOptions
         )
         return state.suspendForDecision(
@@ -313,7 +315,7 @@ internal class EntersWithChoicePrompt(
                 ChooseOptionDecision(
                     id = decisionId,
                     playerId = chooserId,
-                    prompt = "Choose a basic land type",
+                    prompt = if (basic) "Choose a basic land type" else "Choose a land type",
                     context = DecisionContext(
                         sourceId = spellId,
                         sourceName = cardComponent.name,
@@ -334,9 +336,11 @@ internal class EntersWithChoicePrompt(
         controllerId: EntityId,
         ownerId: EntityId,
         cardComponent: CardComponent,
-        chooserId: EntityId
+        chooserId: EntityId,
+        pair: Boolean
     ): ExecutionResult {
         val playerIds = state.activePlayers
+        val pairs = if (pair) playerPairs(playerIds) else emptyList()
         val playerNames = playerIds.map { pid ->
             state.getEntity(pid)
                 ?.get<com.wingedsheep.engine.state.components.identity.PlayerComponent>()?.name
@@ -347,6 +351,7 @@ internal class EntersWithChoicePrompt(
             controllerId = controllerId,
             ownerId = ownerId,
             choiceType = ChoiceType.PLAYER,
+            playerPairs = pairs,
             playerIds = playerIds
         )
         return state.suspendForDecision(
@@ -354,13 +359,15 @@ internal class EntersWithChoicePrompt(
                 ChooseOptionDecision(
                     id = decisionId,
                     playerId = chooserId,
-                    prompt = "Choose a player",
+                    prompt = if (pair) "Choose two players" else "Choose a player",
                     context = DecisionContext(
                         sourceId = spellId,
                         sourceName = cardComponent.name,
                         phase = DecisionPhase.RESOLUTION
                     ),
-                    options = playerNames
+                    options = if (!pair) playerNames else pairs.map { ids ->
+                        ids.joinToString(" and ") { playerNames[playerIds.indexOf(it)] }
+                    }
                 )
             },
             answer = continuation
@@ -436,7 +443,7 @@ internal class EntersWithChoicePrompt(
             spellId = spellId,
             controllerId = controllerId,
             ownerId = ownerId,
-            choiceType = ChoiceType.CARD_NAME,
+            choiceType = choice.choiceType,
             cardNames = cardNames
         )
         return baseState.suspendForDecision(
@@ -496,17 +503,8 @@ internal class EntersWithChoicePrompt(
 }
 
 /**
- * The prompt for an [EntersWithChoice] of [ChoiceType.COLOR] — "Choose a color", or "Choose a color
- * other than red" when the choice excludes colors (the Thriving lands). The exclusion itself is
- * enforced by the decision's `availableColors`; this only keeps the prompt honest about it.
+ * The prompt for an [EntersWithChoice] of [ChoiceType.COLOR] — "Choose a color", "Choose a color other
+ * than red" (the Thriving lands) or "Choose black or red" (Mangara's Equity). The decision's
+ * `availableColors` enforces the restriction; this only keeps the prompt honest about it.
  */
-internal fun colorChoicePrompt(choice: EntersWithChoice): String {
-    val what = if (choice.colorCount == 1) "a color"
-        else "${com.wingedsheep.sdk.scripting.util.numberToWord(choice.colorCount)} colors"
-    return if (choice.excludedColors.isEmpty()) {
-        "Choose $what"
-    } else {
-        "Choose $what other than " +
-            choice.excludedColors.sortedBy { it.ordinal }.joinToString(" or ") { it.displayName.lowercase() }
-    }
-}
+internal fun colorChoicePrompt(choice: EntersWithChoice): String = "Choose ${choice.colorPhrase}"

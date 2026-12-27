@@ -14,7 +14,7 @@ import { poolCardCommanderView, poolCardToSummary } from './poolCardSummary'
 import {
   canCrown,
   canPairAsCommanders,
-  commanderIdentityOf,
+  deckIdentityOf,
   isWithinIdentity,
   toggleCommanderDesignation,
 } from '../deckbuilder/commanderPairing'
@@ -275,8 +275,9 @@ function DeckBuilder({ state }: { state: DeckBuildingState }) {
   // Null = no commander chosen. Used to decide which deck rows are off-identity.
   const commanderIdentity = useMemo<ReadonlySet<string> | null>(() => {
     if (!isCommanderShape || commanders.length === 0) return null
-    return commanderIdentityOf(commanders.flatMap((name) => state.cardPool.find((c) => c.name === name) ?? []))
-  }, [state.cardPool, commanders, isCommanderShape])
+    const inPool = (name: string) => state.cardPool.find((c) => c.name === name) ?? []
+    return deckIdentityOf(commanders.flatMap(inPool), state.deck.flatMap(inPool))
+  }, [state.cardPool, state.deck, commanders, isCommanderShape])
 
   // Reset the identity filter to ON whenever a new commander is designated, so picking a
   // commander immediately restricts the pool view. Clearing the commander leaves the toggle's
@@ -619,7 +620,7 @@ function DeckBuilder({ state }: { state: DeckBuildingState }) {
           </span>
           {isCommanderShape && !isSubmitted && state.commander == null && (
             <div
-              title="Click the crown next to a legendary creature in your deck to designate it as your commander."
+              title="Click the crown next to a legendary creature, Vehicle or Spacecraft in your deck to designate it as your commander."
               style={{
                 padding: responsive.isMobile ? '4px 10px' : '6px 14px',
                 fontSize: responsive.isMobile ? 11 : 12,
@@ -666,7 +667,7 @@ function DeckBuilder({ state }: { state: DeckBuildingState }) {
                 isValidDeck
                   ? undefined
                   : isCommanderShape && state.commander == null
-                  ? 'Designate a commander first — click the crown ♛ on a legendary creature in your deck'
+                  ? 'Designate a commander first — click the crown ♛ on a legendary creature, Vehicle or Spacecraft in your deck'
                   : `Deck needs at least ${requiredSize} cards`
               }
               className={ls.primary}
@@ -2119,7 +2120,7 @@ function DeckListRow({
           aria-label={isCommander ? `Unset ${card.name} as commander` : `Set ${card.name} as commander`}
           title={
             !canBeCommander
-              ? 'Only a legendary creature (or a card that says so) can be a commander; a Background only beside a "Choose a Background" commander'
+              ? 'Only a legendary creature, Vehicle or Spacecraft with power and toughness (or a card that says so) can be a commander; a Background only beside a "Choose a Background" commander'
               : isCommander
               ? 'Commander — click to unset'
               : 'Set as commander'

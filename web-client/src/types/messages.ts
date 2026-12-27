@@ -304,6 +304,8 @@ export interface StateDelta {
   readonly youAreHijackedBy?: EntityId | null
   /** Hotseat indicator — always overwritten on apply */
   readonly hotseat?: boolean | null
+  /** Turn direction — always overwritten on apply */
+  readonly turnOrderReversed?: boolean | null
   /** The viewer's decklist, present only when a `remaining` count moved (draw, mill, tutor). */
   readonly deck?: readonly ClientDeckCard[] | null
   /** The viewer's persistent yields, present only when they changed. */
@@ -474,6 +476,9 @@ export interface SelectCardsDecision extends PendingDecisionBase {
    * set, the UI tracks the running total and disables creatures whose power would push it over.
    */
   readonly maxTotalPower?: number | null
+  /** A nonempty selection must have at least this much projected power. */
+  readonly minTotalPower?: number | null
+  readonly minDistinctCardTypes?: number | null
   /** Conditional lower minimums for choices like "select two unless one matches this subset". */
   readonly conditionalMinimums?: readonly ConditionalSelectionMinimum[]
   /**
@@ -663,6 +668,8 @@ export interface ChooseNumberDecision extends PendingDecisionBase {
   readonly type: 'ChooseNumberDecision'
   readonly minValue: number
   readonly maxValue: number
+  /** Set when the legal range is unbounded in practice; `maxValue` is then only the engine's ceiling. */
+  readonly practicalMax?: number | null
 }
 
 /**
@@ -857,6 +864,8 @@ export interface ResolutionAttacker {
   readonly attackedDefenderId: EntityId
   readonly blockedByIds: readonly EntityId[]
   readonly markedDamage: number
+  /** Damage without deathtouch that would still be lethal to it, given what is marked. */
+  readonly lethalDamage: number
 }
 
 export interface ResolutionBlocker {
@@ -871,6 +880,8 @@ export interface ResolutionBlocker {
   readonly blockedAttackerIds: readonly EntityId[]
   readonly orderedAttackers: readonly EntityId[]
   readonly markedDamage: number
+  /** Damage without deathtouch that would still be lethal to it, given what is marked. */
+  readonly lethalDamage: number
 }
 
 export type ResolutionTargetKind = 'PLAYER' | 'PLANESWALKER' | 'BATTLE'
@@ -895,6 +906,8 @@ export interface CombatResolutionDecision extends PendingDecisionBase {
   readonly edges: readonly DamageEdge[]
   /** For the two-actor banding case: the other player who owns the inverted edges. */
   readonly coChooserId?: EntityId | null
+  /** Sources a later chooser has yet to divide; their amounts are defaults, not assigned yet. */
+  readonly undecidedSourceIds?: readonly EntityId[]
 }
 
 /**
@@ -1067,6 +1080,8 @@ export type PendingDecision =
  * Includes valid targets so the client knows which entities can be selected.
  */
 export interface LegalActionTargetInfo {
+  /** Include one across all filled slots carrying this requirement. */
+  readonly requiredTargets?: readonly EntityId[] | null
   /** Server-approved pools whose members may be selected together. */
   selectionGroups?: readonly (readonly EntityId[])[] | null
   exclusiveGroups?: readonly (readonly EntityId[])[] | null
@@ -1199,6 +1214,8 @@ export interface LegalActionInfo {
   readonly hasXCost?: boolean
   /** Maximum X value the player can afford (null if not X cost spell) */
   readonly maxAffordableX?: number
+  /** The chosen X is also paid in life (Bond of Agony). `maxAffordableX` is already capped by it. */
+  readonly xAlsoPaidInLife?: boolean
   /**
    * Set when the caster may pay "any amount of mana" as an additional cost (Chorus of the
    * Conclave): the upper bound for the amount picker. Sent back as `additionalManaForCounters`.
@@ -1556,6 +1573,7 @@ export interface AdditionalCostInfo {
    * `RemoveCountersFromYourCreatures` costs (e.g. Dawnhand Dissident's cast cost).
    */
   readonly distributedCounterRemovalTotal?: number
+  readonly counterRemovalSingleObject?: boolean
   /**
    * Combined battlefield + graveyard candidate pool for an `AbilityCost.Craft` sub-cost
    * (CR 702.167a-b). The activator picks `craftMinCount`+ of these to exile alongside the
@@ -1611,6 +1629,7 @@ export interface MulliganDecisionMessage {
   readonly type: 'mulliganDecision'
   readonly hand: readonly EntityId[]
   readonly mulliganCount: number
+  readonly canExileAndRedraw?: boolean
   readonly cardsToPutOnBottom: number
   readonly cards: Record<EntityId, MulliganCardInfo>
   readonly isOnThePlay: boolean
@@ -1621,8 +1640,11 @@ export interface MulliganDecisionMessage {
  */
 export interface ChooseBottomCardsMessage {
   readonly type: 'chooseBottomCards'
+  readonly cards?: Record<EntityId, MulliganCardInfo>
   readonly hand: readonly EntityId[]
   readonly cardsToPutOnBottom: number
+  /** The player hasn't kept yet: a mulligan decision about the smaller hand follows. */
+  readonly beforeKeeping?: boolean
 }
 
 /**
@@ -1762,6 +1784,8 @@ export interface SealedCardInfo {
   readonly keywords?: readonly string[]
   /** Can be a commander on its own (CR 903.3). Absent from older servers. */
   readonly canBeCommander?: boolean
+  /** How this commander loosens the colour identity rule (server-decided); absent when it doesn’t. */
+  readonly commanderIdentityException?: 'CHOOSE_COLOR' | 'RELAXED' | null
   /** Partner abilities by printed name (CR 702.124) — "Partner", "Choose a Background", …. */
   readonly partnerAbilities?: readonly string[]
 }
@@ -2701,7 +2725,7 @@ export interface KeepHandMessage {
  * Mulligan: shuffle hand back and draw a new hand.
  */
 export interface MulliganMessage {
-  readonly type: 'mulligan'
+  readonly type: 'mulligan' | 'exileAndRedraw'
 }
 
 /**
@@ -2913,8 +2937,8 @@ export function createKeepHandMessage(): KeepHandMessage {
   return { type: 'keepHand' }
 }
 
-export function createMulliganMessage(): MulliganMessage {
-  return { type: 'mulligan' }
+export function createMulliganMessage(exileAndRedraw = false): MulliganMessage {
+  return { type: exileAndRedraw ? 'exileAndRedraw' : 'mulligan' }
 }
 
 export function createChooseBottomCardsMessage(cardIds: readonly EntityId[]): ClientChooseBottomCardsMessage {

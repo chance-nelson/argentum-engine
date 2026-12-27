@@ -316,7 +316,7 @@ export function hasMultipleCastingOptions(cardLegalActions: LegalActionInfo[]): 
   )
   const hasMorphCast = cardLegalActions.some((a) => a.actionType === 'CastFaceDown')
   const hasKickerCast = cardLegalActions.some((a) => a.actionType === 'CastWithKicker')
-  const hasFlashbackCast = cardLegalActions.some((a) => a.actionType === 'CastWithFlashback')
+  const flashbackCastCount = cardLegalActions.filter((a) => a.actionType === 'CastWithFlashback').length
   const escapeCastCount = cardLegalActions.filter((a) => a.actionType === 'CastWithEscape').length
   const hasWarpCast = cardLegalActions.some((a) => a.actionType === 'CastWithWarp')
   const hasDashCast = cardLegalActions.some((a) => a.actionType === 'CastWithDash')
@@ -338,7 +338,7 @@ export function hasMultipleCastingOptions(cardLegalActions: LegalActionInfo[]): 
   if (hasNormalCast) options++
   if (hasMorphCast) options++
   if (hasKickerCast) options++
-  if (hasFlashbackCast) options++
+  options += flashbackCastCount
   options += escapeCastCount
   if (hasWarpCast) options++
   if (hasDashCast) options++
@@ -683,6 +683,14 @@ export function getTimeCounters(card: ClientCard): number {
 }
 
 /**
+ * Get the number of fade counters on a card. One is removed each upkeep; when none is left to
+ * remove, the permanent is sacrificed.
+ */
+export function getFadeCounters(card: ClientCard): number {
+  return card.counters[CounterType.FADE] ?? 0
+}
+
+/**
  * Get the number of feather counters on a card. Feather counters appear on
  * Soulcatchers' Aerie and accrue when Birds die, boosting Bird creatures.
  */
@@ -785,6 +793,8 @@ export const PASSIVE_COUNTER_TYPES: readonly CounterType[] = [
   CounterType.WIND,
   CounterType.NEST,
   CounterType.PAGE,
+  CounterType.PETAL,
+  CounterType.SOOT,
   CounterType.HOOFPRINT,
   CounterType.MANNEQUIN,
   CounterType.AWAKENING,
@@ -793,6 +803,7 @@ export const PASSIVE_COUNTER_TYPES: readonly CounterType[] = [
   CounterType.BLOODSTAIN,
   CounterType.BLOOD,
   CounterType.SOUL,
+  CounterType.FETCH,
   CounterType.DIVINITY,
   CounterType.POSSESSION,
   CounterType.LANDMARK,
@@ -806,6 +817,7 @@ export const PASSIVE_COUNTER_TYPES: readonly CounterType[] = [
   CounterType.WISH,
   CounterType.REVIVAL,
   CounterType.FUSE,
+  CounterType.MINE,
   CounterType.FORESHADOW,
   CounterType.LUCK,
   CounterType.INGENUITY,
@@ -846,6 +858,11 @@ export const PASSIVE_COUNTER_TYPES: readonly CounterType[] = [
   CounterType.FATE,
   CounterType.AIM,
   CounterType.SPORE,
+  CounterType.STRIFE,
+  CounterType.FURY,
+  CounterType.SPITE,
+  CounterType.SLUMBER,
+  CounterType.CAGE,
   CounterType.PLUS_ONE_PLUS_ZERO,
   CounterType.PLUS_ZERO_PLUS_ONE,
   CounterType.PLUS_TWO_PLUS_ZERO,
@@ -876,6 +893,8 @@ export const PASSIVE_COUNTER_TYPES: readonly CounterType[] = [
   // Night Dealings' theft tally is spent as X to tutor a card.
   CounterType.THEFT,
   CounterType.ACORN,
+  CounterType.CONTRACT,
+  CounterType.ODOR,
   CounterType.INGREDIENT,
   // Sensei Golden-Tail's training marker records which creatures it trained.
   CounterType.TRAINING,
@@ -895,6 +914,8 @@ export const PASSIVE_COUNTER_TYPES: readonly CounterType[] = [
   CounterType.PHYRESIS,
   // Assemble the Legion's muster tally sets how many Soldiers it makes each upkeep.
   CounterType.MUSTER,
+  // Cephalid Vandal's shred tally sets how many cards its controller mills each upkeep.
+  CounterType.SHRED,
   // Divine Intervention's countdown: the game is a draw when the last one comes off.
   CounterType.INTERVENTION,
   // Tolarian Contempt's mark: its end-step trigger may only target creatures carrying one.
@@ -935,6 +956,29 @@ export const PASSIVE_COUNTER_TYPES: readonly CounterType[] = [
   CounterType.PROMOTION,
   // Tetzimoc's mark: each opponent's creature with one is destroyed when Tetzimoc enters.
   CounterType.PREY,
+  CounterType.DEATH,
+  CounterType.RUST,
+  CounterType.ELIXIR,
+  CounterType.PAIN,
+  CounterType.TREASURE,
+  CounterType.MAGNET,
+  CounterType.DELAY,
+  CounterType.HEALING,
+  CounterType.PARALYZATION,
+  CounterType.SLEIGHT,
+  CounterType.MUSIC,
+  CounterType.SHELL,
+  CounterType.MINING,
+  CounterType.ECHO,
+  CounterType.VORTEX,
+  CounterType.FUNGUS,
+  CounterType.CURRENCY,
+  CounterType.POLYP,
+  CounterType.ORE,
+  CounterType.ARROW,
+  CounterType.ARROWHEAD,
+  // Palliation Accord: one per opposing creature that becomes tapped; remove one to prevent 1 damage to you.
+  CounterType.PALLIATION,
   // Call for Unity's anthem: creatures you control get +1/+1 for each one on it.
   CounterType.UNITY,
   // Daredevil Dragster's tally: at two it is sacrificed and its controller draws two cards.
@@ -949,16 +993,35 @@ export const PASSIVE_COUNTER_TYPES: readonly CounterType[] = [
   CounterType.MANIFESTATION,
   // Five-Alarm Fire: one per creature that deals combat damage; remove five to deal 5 damage.
   CounterType.BLAZE,
+  CounterType.RALLY,
+  CounterType.STORY,
+  CounterType.COMPONENT,
+  CounterType.DUTY,
+  CounterType.TAKEOVER,
+  CounterType.DESCENT,
+  CounterType.ROPE,
+  CounterType.CELL,
+  CounterType.SAURIAN,
+  CounterType.BLESSING,
+  CounterType.EVERYTHING,
+  CounterType.RIBBON,
+  CounterType.AEGIS,
+  CounterType.CONTESTED,
+  CounterType.NECRODERMIS,
   // Magosi, the Waterveil: banked by skipping a turn; remove one to take an extra turn.
   CounterType.EON,
   // Azor's Elocutors: one each upkeep, five wins the game; damage to its controller removes one.
   CounterType.FILIBUSTER,
+  // Diseased Vermin's and Rogue Skycaptain's upkeep tallies.
+  CounterType.INFECTION,
+  CounterType.WAGE,
   // Jar of Eyeballs: two per creature you control that dies; remove all to look at that many cards.
   CounterType.EYEBALL,
   // Gwafa Hazid's bribe: a creature with one can't attack or block while Gwafa is in play.
   CounterType.BRIBERY,
   CounterType.PLUS_ONE_PLUS_TWO,
   CounterType.PLUS_TWO_PLUS_TWO,
+  CounterType.MINUS_TWO_MINUS_ONE,
   CounterType.MINUS_TWO_MINUS_TWO,
 ]
 

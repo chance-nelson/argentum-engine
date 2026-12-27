@@ -10,7 +10,6 @@ import com.wingedsheep.engine.state.components.identity.ControllerComponent
 import com.wingedsheep.engine.state.components.identity.OwnerComponent
 import com.wingedsheep.engine.state.components.identity.SelfZoneRedirectComponent
 import com.wingedsheep.engine.state.components.identity.TextChanges
-import com.wingedsheep.engine.state.components.identity.TextReplacementComponent
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.Duration
 import com.wingedsheep.sdk.scripting.ReplacementEffect
@@ -251,6 +250,7 @@ class ReplacementEffectProcessor(
             else -> EffectContext(
                 controllerId = if (event is PendingGameEvent.LifeGainPending && gathered.effect is com.wingedsheep.sdk.scripting.ReplaceLifeGainWith)
                     gathered.sourceControllerId else event.affectedPlayerId,
+                effectControllerId = gathered.sourceControllerId,
                 triggeringPlayerId = event.affectedPlayerId,
                 triggeringEntityId = event.referencedEntityId,
                 sourceId = gathered.sourceEntityId(state),
@@ -416,7 +416,7 @@ class ReplacementEffectProcessor(
      * Gather all active replacement effects that match the given event.
      *
      * Scans four sources:
-     * 1. Battlefield permanents with [ReplacementEffectSourceComponent]
+     * 1. Battlefield permanents and emblems with [ReplacementEffectSourceComponent]
      * 2. Floating effects that carry replacement-effect modifications (Words cycle shields and any future floating replacement effects)
      * 3. [state.grantedReplacementEffects] — temporary grants like Malicious Eclipse
      * 4. Entities with [SelfZoneRedirectComponent] — "from anywhere" self-redirects
@@ -431,12 +431,10 @@ class ReplacementEffectProcessor(
     ): List<GatheredReplacement> {
         val results = mutableListOf<GatheredReplacement>()
         val battlefieldSet = state.getBattlefield().toSet()
+        val holders = state.emblemReplacementHolders.let { if (it.isEmpty()) battlefieldSet else battlefieldSet + it }
 
-        // Scan once, and only if a battlefield source needs its text read.
-        val globalText by lazy(LazyThreadSafetyMode.NONE) { TextChanges.global(state) }
-
-        // 1. Battlefield permanents with ReplacementEffectSourceComponent
-        for (entityId in battlefieldSet) {
+        // 1. Battlefield permanents and emblems with ReplacementEffectSourceComponent
+        for (entityId in holders) {
             val container = state.getEntity(entityId) ?: continue
             val replacementSource = state.activeReplacementSource(entityId) ?: continue
             // Projected, not base: control change is a layer-2 effect (see EffectApplicator's
@@ -446,9 +444,7 @@ class ReplacementEffectProcessor(
                 ?: container.get<ControllerComponent>()?.playerId
                 ?: continue
 
-            val text = TextChanges.merge(globalText, container.get<TextReplacementComponent>())
-            for ((index, printedEffect) in replacementSource.replacementEffects.withIndex()) {
-                val effect = if (text == null) printedEffect else printedEffect.applyTextReplacement(text)
+            for ((index, effect) in replacementSource.replacementEffects.withIndex()) {
                 val evalContext = if (event is PendingGameEvent.LifeGainPending) EffectContext(controllerId = controllerId, sourceId = entityId) else context ?: EffectContext(
                     controllerId = controllerId,
                     sourceId = entityId
@@ -520,7 +516,9 @@ class ReplacementEffectProcessor(
                 ?: container.get<OwnerComponent>()?.playerId
                 ?: continue
 
-            for ((index, effect) in selfRedirect.redirects.withIndex()) {
+            val text = TextChanges.of(state, entityId)
+            for ((index, printed) in selfRedirect.redirects.withIndex()) {
+                val effect = text?.let(printed::applyTextReplacement) ?: printed
                 if (!matchesEvent(effect, event, controllerId, state, context, entityId)) continue
 
                 results.add(
@@ -626,6 +624,7 @@ class ReplacementEffectProcessor(
                 controllerId = if (event is PendingGameEvent.LifeGainPending &&
                     effect is com.wingedsheep.sdk.scripting.ReplaceLifeGainWith)
                     sourceControllerId else event.affectedPlayerId,
+                effectControllerId = sourceControllerId,
                 triggeringPlayerId = event.affectedPlayerId
             )
             return restrictions.all { condition ->

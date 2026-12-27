@@ -917,7 +917,7 @@
                                             "counterType": "WIND"
                                         }
                                     },
-                                    "color": "GREEN"
+                                    "costPerUnit": "{G}"
                                 }
                             },
                             "then": {
@@ -3366,14 +3366,6 @@
                     },
                     "id": "t0"
                 }
-            },
-            {
-                "id": "Oubliette:2",
-                "trigger": {
-                    "type": "ZoneChangeEvent",
-                    "from": "Battlefield"
-                },
-                "effect": "PhaseInLinkedToSource"
             }
         ]
     },
@@ -3830,8 +3822,9 @@
                             "gate": {
                                 "type": "Gate.WhenCondition",
                                 "condition": {
-                                    "type": "SacrificedPermanentHadSubtype",
-                                    "subtype": "Island"
+                                    "type": "EntityMatches",
+                                    "entity": "SacrificedAsCost",
+                                    "filter": "Island"
                                 }
                             },
                             "then": {

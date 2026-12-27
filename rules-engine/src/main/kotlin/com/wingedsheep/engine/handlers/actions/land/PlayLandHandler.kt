@@ -1,5 +1,10 @@
 package com.wingedsheep.engine.handlers.actions.land
 
+import com.wingedsheep.engine.state.components.identity.entryReplacements
+import com.wingedsheep.engine.mechanics.GraveyardPlay
+import com.wingedsheep.engine.core.LandEntryPaymentContinuation
+import com.wingedsheep.engine.handlers.effects.EntryPayment
+import com.wingedsheep.engine.handlers.effects.EntryCharacteristics
 import com.wingedsheep.engine.state.components.battlefield.liveStaticAbilities
 import com.wingedsheep.engine.legality.LegalityKernel
 import com.wingedsheep.engine.core.ExecutionResult
@@ -39,7 +44,6 @@ import com.wingedsheep.sdk.scripting.EntersTapped
 import com.wingedsheep.sdk.scripting.ChoiceType
 import com.wingedsheep.sdk.scripting.EntersWithChoice
 import com.wingedsheep.sdk.scripting.ConditionalStaticAbility
-import com.wingedsheep.sdk.scripting.MayPlayPermanentsFromGraveyard
 import com.wingedsheep.engine.legalactions.utils.LandDropUtils
 import com.wingedsheep.sdk.scripting.PlayFromTopOfLibrary
 import com.wingedsheep.sdk.scripting.PlayLandsAndCastFilteredFromTopOfLibrary
@@ -203,7 +207,10 @@ class PlayLandHandler(
             .askIfUnasked(state, played.state) { com.wingedsheep.engine.core.PlayLandReplay(action) } ?: played
     }
 
-    private fun executePlay(state: GameState, action: PlayLand): ExecutionResult {
+    internal fun afterEntryPayment(state: GameState, action: PlayLand, paid: Boolean): ExecutionResult =
+        executePlay(state, action, paid)
+
+    private fun executePlay(state: GameState, action: PlayLand, paid: Boolean? = null): ExecutionResult {
         val container = state.getEntity(action.cardId)
             ?: return ExecutionResult.error(state, "Card not found")
 
@@ -218,7 +225,7 @@ class PlayLandHandler(
         // Remove from hand, library, exile, or graveyard (whichever zone the card is in)
         val handZone = ZoneKey(action.playerId, Zone.HAND)
         val libraryZone = ZoneKey(action.playerId, Zone.LIBRARY)
-        val graveyardZone = ZoneKey(action.playerId, Zone.GRAVEYARD)
+        val graveyardZone = ZoneKey(printedCardComponent.ownerId ?: action.playerId, Zone.GRAVEYARD)
         val sideboardZone = ZoneKey(action.playerId, Zone.SIDEBOARD)
         // Check all exile zones since cards may be in another player's exile (Villainous Wealth)
         val exileOwner = state.turnOrder.firstOrNull { pid ->
@@ -240,6 +247,8 @@ class PlayLandHandler(
         }
         val sourceZoneKey = if (fromZone == Zone.EXILE && exileOwner != null) {
             ZoneKey(exileOwner, Zone.EXILE)
+        } else if (fromZone == Zone.GRAVEYARD) {
+            graveyardZone
         } else if (fromZone == Zone.LIBRARY && otherLibraryOwner != null) {
             ZoneKey(otherLibraryOwner, Zone.LIBRARY)
         } else if (fromZone == Zone.HAND && otherHandOwner != null) {
@@ -260,19 +269,34 @@ class PlayLandHandler(
         // only when no other graveyard land permission authorizes it, so Crucible of Worlds or a
         // Muldrotha never spends the grant's allowance or attaches its rider. Read off the pre-play
         // `state`, while the card is still in the graveyard.
+        val fromOwnForPlay = fromZone == Zone.GRAVEYARD && GraveyardPlay.contains(state, action.playerId, action.cardId)
         val graveyardLandGrant = if (fromZone == Zone.GRAVEYARD &&
-            !hasOtherGraveyardLandPermission(state, action.playerId, action.cardId)
+            (!fromOwnForPlay || !hasOtherGraveyardLandPermission(state, action.playerId, action.cardId))
         ) zoneResolver.graveyardLandPlayGrant(state, action.playerId, action.cardId) else null
         if (graveyardLandGrant != null && graveyardLandGrant.second.oncePerTurn) {
-            // The same marker the cast path stamps, which is what makes a land play and a cast
-            // share one per-turn allowance.
             newState = newState.updateEntity(graveyardLandGrant.first) { c ->
-                c.with(com.wingedsheep.engine.state.components.battlefield.MayCastFromGraveyardUsedThisTurnComponent)
+                if (graveyardLandGrant.second.separateLandAllowance) {
+                    val used = c.get<GraveyardPlayPermissionUsedComponent>() ?: GraveyardPlayPermissionUsedComponent()
+                    c.with(used.withUsedType(CardType.LAND.name))
+                } else c.with(com.wingedsheep.engine.state.components.battlefield.MayCastFromGraveyardUsedThisTurnComponent)
             }
         }
 
-        // Record Muldrotha graveyard land permission usage
-        if (fromZone == Zone.GRAVEYARD) {
+        if (fromZone == Zone.LIBRARY) {
+            limitedTopOfLibraryLandGranter(state, action.playerId, action.cardId)?.let { granter ->
+                newState = newState.updateEntity(granter) { c ->
+                    c.with(com.wingedsheep.engine.state.components.battlefield.CastFromTopOfLibraryUsesThisTurnComponent(1, lastPlayed = action.cardId))
+                }
+            }
+        }
+
+        // An unlimited land play or the land's own mayhem leaves the per-type allowance intact.
+        if (fromOwnForPlay && !hasIndependentGraveyardLandPlay(state, action.playerId, action.cardId) &&
+            !zoneResolver.freeGraveyardGrantCovers(state, action.playerId, action.cardId, land = true) &&
+            state.activeMayPlayFor(action.cardId, action.playerId, conditionEvaluator, cardRegistry).none {
+                !it.nonLandOnly && !it.oncePerTurn && it.playsRemaining == null && it.castTypeHistory == null && it.entersTapped == null
+            }
+        ) {
             newState = recordGraveyardPlayPermissionUsage(newState, action.playerId, CardType.LAND.name)
         }
         // Mark the zone it entered from for ETB conditions (Oscorp Industries: "when this land
@@ -356,9 +380,39 @@ class PlayLandHandler(
                 )
             }
         )
-        if (entryRedirect.destinationZone != Zone.BATTLEFIELD) {
+        // Resolve the sacrifice on the original state, while the land is still in its old
+        // zone. Replay only the play, not its legality checks (sacrificing may remove a grant).
+        var destination = entryRedirect.destinationZone
+        if (destination == Zone.BATTLEFIELD && paid != true) {
+            val clause = EntryPayment.clauseOf(cardRegistry.getCard(printedCardComponent.cardDefinitionId), state, action.cardId)
+            if (clause != null && !EntryCharacteristics.wouldLoseAllAbilities(
+                    state, action.cardId, entryControllerId, cardRegistry, predicateEvaluator
+                )
+            ) {
+                EntryPayment.sacrificeAll(
+                    state, entryControllerId, action.cardId, clause.cost,
+                    com.wingedsheep.engine.handlers.effects.ZoneTransitionService(cardRegistry, predicateEvaluator),
+                )?.let { sacrifice ->
+                    val result = executePlay(sacrifice.state, action, paid = true)
+                    return result.copy(events = sacrifice.events + result.events)
+                }
+                if (paid == null && EntryPayment.canPay(
+                        state, action.playerId, clause.cost, action.cardId, cardRegistry, predicateEvaluator
+                    )
+                ) {
+                    return EntryPayment.ask(
+                        state, action.playerId, action.cardId, printedCardComponent.name, clause.cost,
+                        predicateEvaluator, LandEntryPaymentContinuation(action, clause.cost), optional = clause.paymentOptional,
+                    )
+                }
+                destination = if (fromZone == Zone.GRAVEYARD) fromZone else
+                    com.wingedsheep.engine.handlers.effects.ZoneMovementUtils.checkZoneChangeRedirect(
+                        newState, action.cardId, fromZone, Zone.GRAVEYARD, predicateEvaluator = predicateEvaluator
+                    ).destinationZone
+            }
+        }
+        if (destination != Zone.BATTLEFIELD) {
             val ownerId = printedCardComponent.ownerId ?: action.playerId
-            val destination = entryRedirect.destinationZone
             newState = spendPlayAllowances(state, newState, action, fromZone)
                 .updateEntity(action.cardId) { c ->
                     c.without<ControllerComponent>()
@@ -379,7 +433,7 @@ class PlayLandHandler(
             )
             return ExecutionResult.success(
                 newState.tick(),
-                listOfNotNull(redirectedEvent, riderPlayEventFor(state, action, fromZone), landPlayedEvent)
+                listOfNotNull(redirectedEvent.takeIf { destination != fromZone }, riderPlayEventFor(state, action, fromZone), landPlayedEvent)
             )
         }
 
@@ -484,6 +538,7 @@ class PlayLandHandler(
                     .applyCastFromGraveyardRider(
                         newState, action.cardId, entryControllerId,
                         grant.entersWithCounter, grant.addedSubtypeOnEntry, grant.grantedAbilityOnEntry,
+                        exileOnLeave = grant.exileOnLeave,
                         predicateEvaluator = predicateEvaluator
                     )
                 newState = afterRider
@@ -529,7 +584,7 @@ class PlayLandHandler(
         // via continuations.
         if (ownEntryDef != null) {
             val onEnter = com.wingedsheep.engine.handlers.effects.PermanentEntryReplacements
-                .onEnterRunEffectFor(ownEntryDef)
+                .onEnterRunEffectFor(ownEntryDef, newState, action.cardId)
             if (onEnter != null) {
                 // Use up the land drop and emit the entry event before running the
                 // effect — by this point the land is fully on the battlefield and
@@ -544,6 +599,7 @@ class PlayLandHandler(
                     fromZone,
                     Zone.BATTLEFIELD,
                     cardComponent.ownerId ?: action.playerId,
+                    putOntoBattlefieldBy = action.playerId.takeIf { it != (cardComponent.ownerId ?: action.playerId) },
                     oldObject = state.objectRef(action.cardId),
                     newObject = enteredObject,
                 )
@@ -587,7 +643,7 @@ class PlayLandHandler(
         // fires the entry's ETB triggers. Only engaged when a candidate exists — otherwise the land
         // just enters as its printed self via the normal finish below.
         if (ownEntryDef != null) {
-            val entersAsCopy = ownEntryDef.script.replacementEffects
+            val entersAsCopy = ownEntryDef.entryReplacements(newState, action.cardId)
                 .filterIsInstance<EntersAsCopy>()
                 .firstOrNull { it.copyOf == null }
             if (entersAsCopy != null &&
@@ -628,7 +684,7 @@ class PlayLandHandler(
         // normal untapped finish, so a shock land's "pay life or enter tapped" prompt is elided
         // (paying is moot when the land enters untapped regardless).
         if (ownEntryDef != null && !landEntersUntapped) {
-            val entersTapped = ownEntryDef.script.replacementEffects.filterIsInstance<EntersTapped>().firstOrNull()
+            val entersTapped = ownEntryDef.entryReplacements(newState, action.cardId).filterIsInstance<EntersTapped>().firstOrNull()
             if (entersTapped != null) {
                 // Permission already forced tapped — skip the shock-land "pay life" prompt
                 // and any conditional script logic; the land is already on the battlefield tapped.
@@ -708,7 +764,8 @@ class PlayLandHandler(
         // is a no-op).
         if (!landEntersUntapped &&
             com.wingedsheep.engine.handlers.effects.EnterTappedReplacements
-                .entersTapped(newState, action.cardId, entryControllerId, predicateEvaluator = predicateEvaluator)
+                .entersTapped(newState, action.cardId, entryControllerId, predicateEvaluator = predicateEvaluator,
+                        playedBy = action.playerId)
         ) {
             newState = newState.updateEntity(action.cardId) { c -> c.with(TappedComponent) }
         }
@@ -717,13 +774,13 @@ class PlayLandHandler(
         // Process first choice in priority order: COLOR → CREATURE_TYPE
         // Continuations handle chaining to subsequent choices.
         if (cardDef != null) {
-            val printedChoices = ownEntryDef?.script?.replacementEffects.orEmpty().filterIsInstance<EntersWithChoice>()
+            val printedChoices = ownEntryDef.entryReplacements(newState, action.cardId).filterIsInstance<EntersWithChoice>()
             // Granted Riot (a land that is a Spider with riot granted — vanishingly rare, but wired
             // for consistency with the token/spell entry seams; one choice per grant, CR 702.136b).
             val grantedRiotCount = com.wingedsheep.engine.mechanics.RiotSynthesis
                 .grantedRiotInstanceCount(newState, action.cardId, cardRegistry, predicateEvaluator)
             val syntheticRiotChoice = if (grantedRiotCount > 0) {
-                com.wingedsheep.engine.mechanics.RiotSynthesis.RIOT_CHOICE
+                com.wingedsheep.engine.mechanics.RiotSynthesis.grantedChoice(newState, action.cardId, cardRegistry, predicateEvaluator, grantedRiotCount)
             } else null
             // Granted read ahead on a land Saga (Urza's Saga under Barbara Wright).
             val firstChoice = (printedChoices + listOfNotNull(syntheticRiotChoice, grantedReadAhead))
@@ -756,7 +813,7 @@ class PlayLandHandler(
                         entryOldObject = state.objectRef(action.cardId),
                         entryNewObject = enteredObject,
                         carryEvents = events,
-                        cardNameOptions = if (firstChoice.choiceType == ChoiceType.CARD_NAME) {
+                        cardNameOptions = if (firstChoice.choiceType.isCardName) {
                             com.wingedsheep.engine.handlers.effects.PermanentEntryReplacements.cardNameOptions(newState, cardRegistry, entryControllerId, firstChoice)
                         } else emptyList(),
                         syntheticRiot = firstChoice === syntheticRiotChoice,
@@ -778,6 +835,7 @@ class PlayLandHandler(
             fromZone,
             Zone.BATTLEFIELD,
             cardComponent.ownerId ?: action.playerId,
+            putOntoBattlefieldBy = action.playerId.takeIf { it != (cardComponent.ownerId ?: action.playerId) },
             oldObject = state.objectRef(action.cardId),
             newObject = enteredObject,
         )
@@ -859,8 +917,26 @@ class PlayLandHandler(
         return riders.takeUnless { riderFreeRoute }
     }
 
+    /** The "once each turn" permission this land play uses up; null when an unlimited one covers it. */
+    private fun limitedTopOfLibraryLandGranter(state: GameState, playerId: EntityId, cardId: EntityId): EntityId? {
+        var limited: EntityId? = null
+        for (entityId in state.getBattlefield(playerId)) {
+            val cardDef = state.getEntity(entityId)?.faceUpCardDefinition(cardRegistry) ?: continue
+            for (ability in cardDef.liveStaticAbilities(state, entityId)) {
+                val unwrapped = if (ability is ConditionalStaticAbility) {
+                    if (!evaluateStaticGate(state, ability.condition, entityId, playerId)) continue
+                    ability.ability
+                } else ability
+                if (unwrapped is PlayFromTopOfLibrary) return null
+                if (unwrapped is PlayLandsAndCastFilteredFromTopOfLibrary &&
+                    unwrapped.allowsLand(predicateEvaluator, state, playerId, entityId, cardId)
+                ) if (unwrapped.oncePerTurn) limited = limited ?: entityId else return null
+            }
+        }
+        return limited
+    }
+
     private fun hasPlayFromTopOfLibrary(state: GameState, playerId: EntityId, cardId: EntityId): Boolean {
-        val landCard = state.getEntity(cardId)?.get<CardComponent>() ?: return false
         for (entityId in state.getBattlefield(playerId)) {
             val cardDef = state.getEntity(entityId)?.faceUpCardDefinition(cardRegistry) ?: continue
             for (ability in cardDef.liveStaticAbilities(state, entityId)) {
@@ -872,7 +948,9 @@ class PlayLandHandler(
                 } else ability
                 if (unwrapped is PlayFromTopOfLibrary) return true
                 // Isu the Abominable: only lands matching the permission's land filter (snow lands).
-                if (unwrapped is PlayLandsAndCastFilteredFromTopOfLibrary && unwrapped.allowsLand(landCard)) {
+                if (unwrapped is PlayLandsAndCastFilteredFromTopOfLibrary && 
+                    unwrapped.allowsLand(predicateEvaluator, state, playerId, entityId, cardId)
+                ) {
                     return true
                 }
             }
@@ -890,9 +968,7 @@ class PlayLandHandler(
         playerId: EntityId,
         cardId: EntityId
     ): Boolean {
-        val graveyardZone = ZoneKey(playerId, Zone.GRAVEYARD)
-        if (cardId !in state.getZone(graveyardZone)) return false
-        if (hasOtherGraveyardLandPermission(state, playerId, cardId)) return true
+        if (GraveyardPlay.contains(state, playerId, cardId) && hasOtherGraveyardLandPermission(state, playerId, cardId)) return true
         // Serra Paragon's shared "play a land or cast a permanent spell" grant.
         return zoneResolver.graveyardLandPlayGrant(state, playerId, cardId) != null
     }
@@ -990,6 +1066,11 @@ class PlayLandHandler(
         // stamps, which is what makes the land and the spell share one allowance.
         val linkedGranter = com.wingedsheep.engine.handlers.effects.linkedexile.LinkedExilePlayUtils
             .landGranterFor(state, action.playerId, action.cardId, legality)
+        if (linkedGranter != null) {
+            result = com.wingedsheep.engine.handlers.effects.linkedexile.LinkedExilePlayUtils.afterPlay(
+                result, linkedGranter.sourceId, action.playerId, linkedGranter.ability
+            )
+        }
         if (linkedGranter?.ability?.oncePerTurn == true) {
             result = result.updateEntity(linkedGranter.sourceId) { c ->
                 c.with(
@@ -1025,8 +1106,12 @@ class PlayLandHandler(
         playerId: EntityId,
         cardId: EntityId
     ): Boolean {
+        return hasIndependentGraveyardLandPlay(state, playerId, cardId) ||
+            GraveyardPlay.permissionSource(state, playerId, CardType.LAND.name, cardRegistry) != null
+    }
+
+    private fun hasIndependentGraveyardLandPlay(state: GameState, playerId: EntityId, cardId: EntityId): Boolean {
         if (LandDropUtils.hasGraveyardLandPlayPermission(state, playerId)) return true
-        if (findGraveyardPlayPermissionSource(state, playerId, CardType.LAND.name) != null) return true
         // Mayhem (CR 702.187c): a Mayhem land discarded this turn may be played from the graveyard.
         val discardedThisTurn = state.getEntity(playerId)
             ?.get<com.wingedsheep.engine.state.components.player.CardsDiscardedThisTurnComponent>()
@@ -1060,27 +1145,6 @@ class PlayLandHandler(
     }
 
     /**
-     * Find a battlefield permanent controlled by the player that has MayPlayPermanentsFromGraveyard
-     * and hasn't used its permission for the given type this turn.
-     */
-    private fun findGraveyardPlayPermissionSource(
-        state: GameState,
-        playerId: EntityId,
-        typeName: String
-    ): EntityId? {
-        for (entityId in state.getBattlefield(playerId)) {
-            val cardDef = state.getEntity(entityId)?.faceUpCardDefinition(cardRegistry) ?: continue
-            if (cardDef.liveStaticAbilities(state, entityId).any { it is MayPlayPermanentsFromGraveyard }) {
-                val tracker = state.getEntity(entityId)?.get<GraveyardPlayPermissionUsedComponent>()
-                if (tracker == null || !tracker.hasUsedType(typeName)) {
-                    return entityId
-                }
-            }
-        }
-        return null
-    }
-
-    /**
      * Record that a Muldrotha-like permanent's graveyard play permission was used for a type.
      */
     private fun recordGraveyardPlayPermissionUsage(
@@ -1088,7 +1152,7 @@ class PlayLandHandler(
         playerId: EntityId,
         typeName: String
     ): GameState {
-        val sourceId = findGraveyardPlayPermissionSource(state, playerId, typeName) ?: return state
+        val sourceId = GraveyardPlay.permissionSource(state, playerId, typeName, cardRegistry) ?: return state
         return state.updateEntity(sourceId) { c ->
             val tracker = c.get<GraveyardPlayPermissionUsedComponent>() ?: GraveyardPlayPermissionUsedComponent()
             c.with(tracker.withUsedType(typeName))

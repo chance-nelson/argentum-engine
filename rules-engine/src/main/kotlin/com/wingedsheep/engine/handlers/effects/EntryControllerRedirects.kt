@@ -2,7 +2,6 @@ package com.wingedsheep.engine.handlers.effects
 
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
-import com.wingedsheep.engine.mechanics.layers.StaticAbilityHandler
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.replacement.ActiveReplacement
 import com.wingedsheep.engine.replacement.ActiveReplacements
@@ -52,9 +51,8 @@ object EntryControllerRedirects {
     class Entrant(val state: GameState, val entityId: EntityId)
 
     /** Every active redirect — empty, and cheap, in almost every game. */
-    fun candidates(state: GameState, eligibleSources: Set<EntityId>? = null): List<ActiveReplacement> =
+    fun candidates(state: GameState): List<ActiveReplacement> =
         ActiveReplacements.all(state) { it is RedirectEntryController }
-            .filter { eligibleSources == null || it.sourceId in eligibleSources }
 
     /**
      * A token about to be created with [prospective]'s characteristics under [controllerId]: a
@@ -97,23 +95,17 @@ object EntryControllerRedirects {
         faceDownMode: FaceDownMode? = null,
         entersWith: EntersWithCharacteristics? = null,
     ): Entrant {
-        var scratch = EntryCharacteristics.standingOnBattlefield(state, entityId, controllerId)
         if (faceDown) {
-            scratch = scratch.updateEntity(entityId) { c ->
+            val scratch = EntryCharacteristics.standingOnBattlefield(state, entityId, controllerId).updateEntity(entityId) { c ->
                 val down = c.with(FaceDownComponent).with(ControllerComponent(controllerId))
                 if (faceDownMode != null) down.with(FaceDownModeComponent(faceDownMode, entersWith)) else down
             }
             return Entrant(scratch, entityId)
         }
-        val statics = StaticAbilityHandler(cardRegistry)
-        scratch = scratch.updateEntity(entityId) {
-            statics.addContinuousEffectComponent(it.with(ControllerComponent(controllerId)))
-        }
-        entersWith?.let {
-            scratch = com.wingedsheep.engine.handlers.effects.zones.CharacteristicsEntry.apply(scratch, entityId, controllerId, it)
-        }
-        scratch = EntersWithReplacements.applyEntersAsToScratch(scratch, entityId, controllerId, cardRegistry, predicateEvaluator)
-        return Entrant(scratch, entityId)
+        return Entrant(
+            EntryCharacteristics.asEntering(state, entityId, controllerId, cardRegistry, predicateEvaluator, entersWith),
+            entityId
+        )
     }
 
     /** Whether [active] redirects [entrant], currently about to enter under [currentControllerId]. */

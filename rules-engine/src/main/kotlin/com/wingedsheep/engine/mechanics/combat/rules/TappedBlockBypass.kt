@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.mechanics.combat.rules
 
+import com.wingedsheep.engine.state.components.identity.withTextChangesOf
 import com.wingedsheep.engine.mechanics.matchesStaticGroup
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.registry.CardRegistry
@@ -47,12 +48,13 @@ object TappedBlockBypass {
         predicateEvaluator: PredicateEvaluator
     ): Boolean {
         val projected = state.projectedState
-        for (permanentId in state.getBattlefield()) {
+        for (permanentId in projected.staticAbilityHolders(state, cardRegistry)) {
             val permanent = state.getEntity(permanentId) ?: continue
             if (permanent.has<FaceDownComponent>()) continue
             if (projected.hasLostAllAbilities(permanentId)) continue
             val permCard = permanent.get<CardComponent>() ?: continue
-            val abilities = cardRegistry.getCard(permCard.cardDefinitionId)?.staticAbilities ?: continue
+            val abilities = cardRegistry.getCard(permCard.cardDefinitionId)?.staticAbilities
+                ?.withTextChangesOf(state, permanentId) ?: continue
             val grants = abilities.filterIsInstance<CanBlockAsThoughUntapped>()
             if (grants.isEmpty()) continue
             val permController = projected.getController(permanentId) ?: continue

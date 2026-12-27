@@ -83,7 +83,8 @@ object GrantDurationGate {
 
     /** The ability-removal half of [activatedGrantLive], for a reader that leaves durations to the latch. */
     fun activatedGrantLost(projected: ProjectedState, grant: GrantedActivatedAbility): Boolean =
-        projected.abilityGrantLost(grant.entityId, grant.timestamp, grant.ability.isManaAbility)
+        projected.abilityGrantLost(grant.entityId, grant.timestamp, grant.ability.isManaAbility) ||
+            (grant.restrictedActivatorId != null && projected.getController(grant.entityId) != grant.restrictedActivatorId)
 
     /**
      * Whether a *source-keyed* "for as long as …" gate still holds for the grant/effect made by
@@ -182,13 +183,15 @@ object GrantDurationGate {
     }
 
     /**
-     * "Enchanted" (CR 303.4): at least one Aura is attached to [entityId]. Reads base attachment
-     * and type data, so it is safe mid-projection — the same reading `StatePredicate.IsEnchanted`
-     * makes.
+     * "Enchanted" (CR 303.4): at least one Aura is attached to [entityId]. Reads base data,
+     * so it is safe mid-projection: whatever stays attached without being an Equipment or a
+     * Fortification is an Aura (CR 704.5p), a creature that became one (the Licids) included.
      */
     fun isEnchanted(state: GameState, entityId: EntityId): Boolean {
         val attached = state.getEntity(entityId)?.get<AttachmentsComponent>()?.attachedIds ?: return false
-        return attached.any { state.getEntity(it)?.get<CardComponent>()?.typeLine?.isAura == true }
+        return attached.any { id ->
+            state.getEntity(id)?.get<CardComponent>()?.typeLine?.let { it.isAura || !(it.isEquipment || it.isFortification) } == true
+        }
     }
 
     /**

@@ -11,10 +11,11 @@ import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.costs.CostAtom
 
 /**
- * Which objects may give up counters to a non-self [CostAtom.RemoveCounters], and how many they hold.
+ * Which objects may give up counters to a [CostAtom.RemoveCounters], and how many they hold.
  *
  * The one rule behind affordability, the legal-action payload, the X ceiling and payment validation,
- * so an offer and its payment can't disagree about the pool: permanents the payer controls matching
+ * so an offer and its payment can't disagree about the pool: the source alone when the cost is
+ * [CostAtom.RemoveCounters.self], otherwise permanents the payer controls matching
  * [CostAtom.RemoveCounters.filter], then cards the payer owns in exile matching
  * [CostAtom.RemoveCounters.exileFilter] when the cost has one.
  */
@@ -31,6 +32,7 @@ internal object CounterRemovalPool {
         sourceId: EntityId?,
         predicateEvaluator: PredicateEvaluator,
     ): List<EntityId> {
+        if (atom.self) return listOfNotNull(sourceId)
         val projected = state.projectedState
         val context = PredicateContext(controllerId = payerId, sourceId = sourceId)
         val permanents = projected.getBattlefieldControlledBy(payerId)
@@ -41,10 +43,15 @@ internal object CounterRemovalPool {
             .filter { predicateEvaluator.matches(state, projected, it, exileFilter, context) }
     }
 
-    /** Counters of [counterType] on [entityId], or of every kind when null. */
+    /** The counters [entityId] could give up, by kind; those that can't be removed can't pay. */
+    fun removable(state: GameState, entityId: EntityId): Map<CounterType, Int> =
+        state.getEntity(entityId)?.get<CountersComponent>()?.counters.orEmpty()
+            .filter { (kind, count) -> count > 0 && state.projectedState.canRemoveCounters(entityId, kind) }
+
+    /** Removable counters of [counterType] on [entityId], or of every kind when null. */
     fun countersOn(state: GameState, entityId: EntityId, counterType: CounterType?): Int {
-        val counters = state.getEntity(entityId)?.get<CountersComponent>() ?: return 0
-        return if (counterType != null) counters.getCount(counterType) else counters.counters.values.sum()
+        val counters = removable(state, entityId)
+        return if (counterType != null) counters[counterType] ?: 0 else counters.values.sum()
     }
 
     /** How many counters the whole pool could give up. */
@@ -54,6 +61,12 @@ internal object CounterRemovalPool {
         atom: CostAtom.RemoveCounters,
         sourceId: EntityId?,
         predicateEvaluator: PredicateEvaluator,
-    ): Int = members(state, payerId, atom, sourceId, predicateEvaluator)
-        .sumOf { countersOn(state, it, atom.counterType) }
+    ): Int {
+        val pool = members(state, payerId, atom, sourceId, predicateEvaluator)
+        fun count(id: EntityId): Int =
+            if (atom.allowedTypes.isEmpty()) countersOn(state, id, atom.counterType)
+            else atom.allowedTypes.sumOf { countersOn(state, id, it) }
+
+        return if (atom.singleObject) pool.maxOfOrNull(::count) ?: 0 else pool.sumOf(::count)
+    }
 }

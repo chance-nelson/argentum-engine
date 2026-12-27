@@ -199,7 +199,15 @@
                     "type": "TargetObject",
                     "optional": true,
                     "filter": {
-                        "baseFilter": "creature ctrl:opponent"
+                        "baseFilter": {
+                            "cardPredicates": [
+                                "IsCreature"
+                            ],
+                            "controllerPredicate": {
+                                "type": "ControllerNot",
+                                "predicate": "ControlledByYou"
+                            }
+                        }
                     },
                     "id": "t0"
                 },
@@ -1681,7 +1689,19 @@
                     {
                         "type": "TargetObject",
                         "filter": {
-                            "baseFilter": "creature mv<=3 ctrl:opponent"
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsCreature",
+                                    {
+                                        "type": "ManaValueAtMost",
+                                        "max": 3
+                                    }
+                                ],
+                                "controllerPredicate": {
+                                    "type": "ControllerNot",
+                                    "predicate": "ControlledByYou"
+                                }
+                            }
                         },
                         "id": "t0"
                     }
@@ -3752,7 +3772,15 @@
                             "type": "TargetObject",
                             "optional": true,
                             "filter": {
-                                "baseFilter": "creature ctrl:opponent"
+                                "baseFilter": {
+                                    "cardPredicates": [
+                                        "IsCreature"
+                                    ],
+                                    "controllerPredicate": {
+                                        "type": "ControllerNot",
+                                        "predicate": "ControlledByYou"
+                                    }
+                                }
                             },
                             "id": "t1"
                         }
@@ -5895,7 +5923,15 @@
                     {
                         "type": "TargetObject",
                         "filter": {
-                            "baseFilter": "creature ctrl:opponent"
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsCreature"
+                                ],
+                                "controllerPredicate": {
+                                    "type": "ControllerNot",
+                                    "predicate": "ControlledByYou"
+                                }
+                            }
                         },
                         "id": "t0"
                     }
@@ -6153,7 +6189,15 @@
                             "type": "TargetObject",
                             "optional": true,
                             "filter": {
-                                "baseFilter": "creature ctrl:opponent"
+                                "baseFilter": {
+                                    "cardPredicates": [
+                                        "IsCreature"
+                                    ],
+                                    "controllerPredicate": {
+                                        "type": "ControllerNot",
+                                        "predicate": "ControlledByYou"
+                                    }
+                                }
                             },
                             "id": "t1"
                         }
@@ -7161,38 +7205,45 @@
                             }
                         },
                         {
-                            "type": "GrantActivatedAbility",
+                            "type": "GrantStaticAbility",
                             "ability": {
-                                "id": "Goddric, Cloaked Reveler:1",
-                                "cost": {
-                                    "type": "CostAtomWrapper",
-                                    "atom": {
-                                        "type": "AtomMana",
-                                        "cost": "{R}"
-                                    }
-                                },
-                                "effect": {
-                                    "type": "ForEach",
-                                    "space": {
-                                        "type": "IterationSpace.Group",
-                                        "filter": {
-                                            "baseFilter": "creature Dragon ctrl:you"
+                                "type": "GrantActivatedAbility",
+                                "ability": {
+                                    "id": "Goddric, Cloaked Reveler:1",
+                                    "cost": {
+                                        "type": "CostAtomWrapper",
+                                        "atom": {
+                                            "type": "AtomMana",
+                                            "cost": "{R}"
                                         }
                                     },
-                                    "body": {
-                                        "type": "ModifyStats",
-                                        "powerModifier": {
-                                            "type": "Fixed",
-                                            "amount": 1
+                                    "effect": {
+                                        "type": "ForEach",
+                                        "space": {
+                                            "type": "IterationSpace.Group",
+                                            "filter": {
+                                                "baseFilter": "creature Dragon ctrl:you"
+                                            }
                                         },
-                                        "toughnessModifier": {
-                                            "type": "Fixed",
-                                            "amount": 0
-                                        },
-                                        "target": "IterationEntity"
-                                    }
+                                        "body": {
+                                            "type": "ModifyStats",
+                                            "powerModifier": {
+                                                "type": "Fixed",
+                                                "amount": 1
+                                            },
+                                            "toughnessModifier": {
+                                                "type": "Fixed",
+                                                "amount": 0
+                                            },
+                                            "target": "IterationEntity"
+                                        }
+                                    },
+                                    "descriptionOverride": "{R}: Dragons you control get +1/+0 until end of turn."
                                 },
-                                "descriptionOverride": "{R}: Dragons you control get +1/+0 until end of turn."
+                                "filter": {
+                                    "baseFilter": "permanent",
+                                    "scope": "Self"
+                                }
                             },
                             "filter": {
                                 "baseFilter": "permanent",
@@ -7364,7 +7415,15 @@
             {
                 "type": "TargetObject",
                 "filter": {
-                    "baseFilter": "creature ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t0"
             },
@@ -8525,7 +8584,18 @@
                     {
                         "type": "TargetObject",
                         "filter": {
-                            "baseFilter": "creature attacking ctrl:opponent"
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsCreature"
+                                ],
+                                "statePredicates": [
+                                    "IsAttacking"
+                                ],
+                                "controllerPredicate": {
+                                    "type": "ControllerNot",
+                                    "predicate": "ControlledByYou"
+                                }
+                            }
                         },
                         "id": "t0"
                     }
@@ -14938,7 +15008,10 @@
                                             "cardPredicates": [
                                                 "HasAdventure"
                                             ],
-                                            "controllerPredicate": "OwnedByOpponent"
+                                            "controllerPredicate": {
+                                                "type": "ControllerNot",
+                                                "predicate": "OwnedByYou"
+                                            }
                                         },
                                         "zone": "Exile"
                                     },
@@ -19752,7 +19825,8 @@
                                     "type": "BoundVariable",
                                     "name": "t0"
                                 },
-                                "destination": "Battlefield"
+                                "destination": "Battlefield",
+                                "fromZone": "Exile"
                             }
                         }
                     ]

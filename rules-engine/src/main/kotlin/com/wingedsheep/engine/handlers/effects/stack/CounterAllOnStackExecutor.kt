@@ -40,14 +40,14 @@ class CounterAllOnStackExecutor(
         effect: CounterAllOnStackEffect,
         context: EffectContext
     ): EffectResult {
-        val sourceController = context.controllerId
-        val opponents = state.turnOrder.filter { it != sourceController }.toSet()
+        val opponents = state.turnOrder.filter { state.areOpponents(it, context.controllerId) }.toSet()
         val predicateContext = PredicateContext.fromEffectContext(context)
 
         // Matched once, before anything is countered: "counter all …" picks its objects
-        // simultaneously, so countering one can't change which others match.
-        val targets = state.stack.mapNotNull { entityId ->
-            classifyStackEntity(state, entityId, effect, sourceController, opponents)
+        // simultaneously, so countering one can't change which others match. The spell this resolves from
+        // is still on the stack and never one of them: every such card says "all other" or can't match itself.
+        val targets = state.stack.filter { it != context.sourceId }.mapNotNull { entityId ->
+            classifyStackEntity(state, entityId, effect, opponents)
                 ?.takeIf {
                     val filter = effect.filter
                     filter == null || predicateEvaluator.matches(
@@ -94,7 +94,6 @@ class CounterAllOnStackExecutor(
         state: GameState,
         entityId: EntityId,
         effect: CounterAllOnStackEffect,
-        sourceController: EntityId,
         opponents: Set<EntityId>
     ): StackEntityKind? {
         val entity = state.getEntity(entityId) ?: return null
@@ -103,21 +102,21 @@ class CounterAllOnStackExecutor(
         if (spellComponent != null) {
             if (!effect.spells) return null
             val controller = spellComponent.casterId
-            if (!controllerMatches(effect, controller, sourceController, opponents)) return null
+            if (!controllerMatches(effect, controller, opponents)) return null
             return StackEntityKind.Spell
         }
 
         val triggered = entity.get<TriggeredAbilityOnStackComponent>()
         if (triggered != null) {
             if (!effect.abilities) return null
-            if (!controllerMatches(effect, triggered.controllerId, sourceController, opponents)) return null
+            if (!controllerMatches(effect, triggered.controllerId, opponents)) return null
             return StackEntityKind.Ability
         }
 
         val activated = entity.get<ActivatedAbilityOnStackComponent>()
         if (activated != null) {
             if (!effect.abilities) return null
-            if (!controllerMatches(effect, activated.controllerId, sourceController, opponents)) return null
+            if (!controllerMatches(effect, activated.controllerId, opponents)) return null
             return StackEntityKind.Ability
         }
 
@@ -127,11 +126,10 @@ class CounterAllOnStackExecutor(
     private fun controllerMatches(
         effect: CounterAllOnStackEffect,
         entityController: EntityId,
-        sourceController: EntityId,
         opponents: Set<EntityId>
     ): Boolean {
         if (!effect.opponentsOnly) return true
-        return entityController in opponents && entityController != sourceController
+        return entityController in opponents
     }
 
     private fun maybeStoreCount(

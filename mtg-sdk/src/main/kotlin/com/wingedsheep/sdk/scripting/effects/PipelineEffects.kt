@@ -1,5 +1,6 @@
 package com.wingedsheep.sdk.scripting.effects
 
+import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.core.ManaCost
 import com.wingedsheep.sdk.core.Zone
@@ -14,8 +15,10 @@ import com.wingedsheep.sdk.scripting.filters.unified.Scope
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
+import com.wingedsheep.sdk.scripting.text.TextReplaceable
 import com.wingedsheep.sdk.scripting.text.TextReplacer
 import com.wingedsheep.sdk.scripting.text.applyTextReplacement
+import com.wingedsheep.sdk.scripting.text.replaceTypeWords
 import com.wingedsheep.sdk.scripting.util.numberToWord
 import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlinx.serialization.SerialName
@@ -54,11 +57,13 @@ sealed interface CardSource {
     /**
      * The source with its filter read through a text-changing effect (CR 612) — "destroy all green
      * creatures" under Swirl the Mists naming red destroys the red ones. Sources without a
-     * [GameObjectFilter] have no words to change.
+     * [GameObjectFilter] or a count have no words to change.
      */
     fun applyTextReplacement(replacer: TextReplacer): CardSource {
         fun GameObjectFilter.changed() = applyTextReplacement(replacer).takeIf { it !== this }
         return when (this) {
+            is TopOfLibrary -> count.applyTextReplacement(replacer).takeIf { it !== count }?.let { copy(count = it) }
+            is BottomOfLibrary -> count.applyTextReplacement(replacer).takeIf { it !== count }?.let { copy(count = it) }
             is FromZone -> filter.changed()?.let { copy(filter = it) }
             is FromMultipleZones -> filter.changed()?.let { copy(filter = it) }
             is ControlledPermanents -> filter.changed()?.let { copy(filter = it) }
@@ -156,7 +161,11 @@ sealed interface CardSource {
         val zone: Zone,
         val player: Player = Player.You,
         val filter: GameObjectFilter = GameObjectFilter.Companion.Any,
-        val excludeSacrificedThisWay: Boolean = false
+        val excludeSacrificedThisWay: Boolean = false,
+        /** Restrict a stack gather to spells (true) or activated and triggered abilities (false). */
+        val stackSpells: Boolean? = null,
+        /** For a stack gather, "all **other** …": leaves out the spell or ability that is resolving (Ulalek). */
+        val excludeResolving: Boolean = false
     ) : CardSource {
         override val description: String = buildString {
             // The battlefield is not anyone's zone: its cards are permanents a player controls.
@@ -164,6 +173,7 @@ sealed interface CardSource {
             if (scope != null) append(filter.permanentNounPhrase(plural = true, scope))
             else append("${cardsPhrase(filter)} in ${player.possessive} ${zone.noun}")
             if (excludeSacrificedThisWay) append(" other than one sacrificed this way")
+            if (excludeResolving) append(" other than this")
         }
     }
 
@@ -203,7 +213,11 @@ sealed interface CardSource {
     @Serializable
     data class ControlledPermanents(
         val player: Player = Player.You,
-        val filter: GameObjectFilter = GameObjectFilter.Companion.Any
+        val filter: GameObjectFilter = GameObjectFilter.Companion.Any,
+        /** Omit permanents that can't be sacrificed before asking for a mandatory selection. */
+        @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+        @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+        val forSacrifice: Boolean = false
     ) : CardSource {
         override val description: String = "permanents ${player.possessive} control"
     }
@@ -602,7 +616,7 @@ sealed interface CardDestination {
  * How cards are selected from a collection.
  */
 @Serializable
-sealed interface SelectionMode {
+sealed interface SelectionMode : TextReplaceable<SelectionMode> {
     val description: String
 
     /**
@@ -640,6 +654,11 @@ sealed interface SelectionMode {
     @Serializable
     data class ChooseExactly(val count: DynamicAmount) : SelectionMode {
         override val description: String = "choose exactly ${count.description}"
+
+        override fun applyTextReplacement(replacer: TextReplacer): SelectionMode {
+            val newCount = count.applyTextReplacement(replacer)
+            return if (newCount !== count) copy(count = newCount) else this
+        }
     }
 
     /**
@@ -649,6 +668,11 @@ sealed interface SelectionMode {
     @Serializable
     data class ChooseUpTo(val count: DynamicAmount) : SelectionMode {
         override val description: String = "choose up to ${count.description}"
+
+        override fun applyTextReplacement(replacer: TextReplacer): SelectionMode {
+            val newCount = count.applyTextReplacement(replacer)
+            return if (newCount !== count) copy(count = newCount) else this
+        }
     }
 
     /**
@@ -668,6 +692,11 @@ sealed interface SelectionMode {
     @Serializable
     data class Random(val count: DynamicAmount) : SelectionMode {
         override val description: String = "random ${count.description}"
+
+        override fun applyTextReplacement(replacer: TextReplacer): SelectionMode {
+            val newCount = count.applyTextReplacement(replacer)
+            return if (newCount !== count) copy(count = newCount) else this
+        }
     }
 
     /**
@@ -694,7 +723,7 @@ sealed interface SelectionMode {
  * "no two cards of the same color") can be added without touching the mode.
  */
 @Serializable
-sealed interface SelectionRestriction {
+sealed interface SelectionRestriction : TextReplaceable<SelectionRestriction> {
     val description: String
 
     /**
@@ -758,14 +787,8 @@ sealed interface SelectionRestriction {
     }
 
     /**
-     * At most one card of each power may be selected. A card's power is its printed
-     * (base) power read off the card definition. A card with no *fixed* power — no
-     * printed P/T at all, or a characteristic-defining `*` power that can only be
-     * computed on the battlefield — can't be kept under this restriction and falls
-     * into the remainder, mirroring [OnePerBasicLandType]'s handling of a typeless
-     * land. In practice the paired [GameObjectFilter] already restricts the eligible
-     * set to objects that have a power (creatures and Vehicles), so this only bites
-     * the rare `*`-power member of that set.
+     * At most one card of each power may be selected. Use projected power for permanents
+     * and the card's power in its current zone elsewhere. Objects without a power are ineligible.
      *
      * Used for "creature and/or Vehicle cards with different powers from among them"
      * wording (Rip, Spawn Hunter).
@@ -820,6 +843,11 @@ sealed interface SelectionRestriction {
     ) : SelectionRestriction {
         override val description: String =
             "with total mana value ${maxAmount?.description ?: max} or less"
+
+        override fun applyTextReplacement(replacer: TextReplacer): SelectionRestriction {
+            val newMaxAmount = maxAmount?.applyTextReplacement(replacer)
+            return if (newMaxAmount !== maxAmount) copy(maxAmount = newMaxAmount) else this
+        }
     }
 
     /**
@@ -835,8 +863,33 @@ sealed interface SelectionRestriction {
      */
     @SerialName("TotalPowerAtMost")
     @Serializable
-    data class TotalPowerAtMost(val max: Int) : SelectionRestriction {
-        override val description: String = "with total power $max or less"
+    data class TotalPowerAtMost(
+        val max: Int = 0,
+        val maxAmount: DynamicAmount? = null
+    ) : SelectionRestriction {
+        override val description: String = "with total power ${maxAmount?.description ?: max} or less"
+
+        override fun applyTextReplacement(replacer: TextReplacer): SelectionRestriction {
+            val newMaxAmount = maxAmount?.applyTextReplacement(replacer)
+            return if (newMaxAmount !== maxAmount) copy(maxAmount = newMaxAmount) else this
+        }
+    }
+
+    /**
+     * The union of the selected cards' types must reach [min], unless the player declines.
+     * [OnePerCardType] instead limits repeats, while [TotalPowerAtLeast] sums a number.
+     */
+    @SerialName("DistinctCardTypesAtLeast")
+    @Serializable
+    data class DistinctCardTypesAtLeast(val min: Int) : SelectionRestriction {
+        override val description: String = "with at least $min card types among them"
+    }
+
+    /** A nonempty selection must reach this much projected power. Selecting nothing declines. */
+    @SerialName("TotalPowerAtLeast")
+    @Serializable
+    data class TotalPowerAtLeast(val min: Int) : SelectionRestriction {
+        override val description: String = "with total power $min or greater"
     }
 
     /**
@@ -879,6 +932,11 @@ sealed interface SelectionRestriction {
     ) : SelectionRestriction {
         override val description: String =
             "may select as few as $reducedMinimum if selecting $requiredMatches ${filter.description} card(s)"
+
+        override fun applyTextReplacement(replacer: TextReplacer): SelectionRestriction {
+            val newFilter = filter.applyTextReplacement(replacer)
+            return if (newFilter !== filter) copy(filter = newFilter) else this
+        }
     }
 
     /**
@@ -1143,7 +1201,9 @@ data class GatherCardsEffect(
 data class CaptureControllersEffect(
     val from: String,
     val storeAs: String,
-    val asLastBlockedBy: EffectTarget? = null
+    val asLastBlockedBy: EffectTarget? = null,
+    /** Freeze each permanent's projected power alongside its controller to sum after movement. */
+    val capturePower: Boolean = false,
 ) : Effect {
     override val description: String =
         if (asLastBlockedBy == null) "Capture the controllers of those cards"
@@ -1190,10 +1250,11 @@ data class ForEachCapturedControllerEffect(
     val originalCollection: String,
     val controllerSnapshot: String,
     val countVariable: String = "iterationCount",
-    val effects: List<Effect>
+    val effects: List<Effect>,
+    val includeEmpty: Boolean = false,
 ) : Effect {
     override val description: String = buildString {
-        append("For each player who controlled at least one of those cards, ")
+        append(if (includeEmpty) "For each player, " else "For each player who controlled at least one of those cards, ")
         append(effects.joinToString(". ") { it.description.replaceFirstChar { c -> c.lowercase() } })
     }
 
@@ -1225,7 +1286,7 @@ data class GatherSubtypesEffect(
     val from: String,
     val storeAs: String
 ) : Effect {
-    override val description: String = "gather subtypes of those cards"
+    override val description: String = "note the creature types of those cards"
 }
 
 /**
@@ -1250,18 +1311,24 @@ data class GatherUntilMatchEffect(
     val filter: GameObjectFilter,
     val storeMatch: String,
     val storeRevealed: String,
-    val count: DynamicAmount = DynamicAmount.Fixed(1)
+    val count: DynamicAmount = DynamicAmount.Fixed(1),
+    /** Optional per-library limit on all cards seen, including matches. */
+    val maxCards: DynamicAmount? = null
 ) : Effect {
     override val description: String = buildString {
         append("Reveal cards from the top of ")
         append(player.possessive)
         append(" library until you reveal ${count.description} ${filter.description} card(s)")
+        if (maxCards != null) append(" or reveal ${maxCards.description} cards")
     }
 
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
         val newFilter = filter.applyTextReplacement(replacer)
         val newCount = count.applyTextReplacement(replacer)
-        return if (newFilter !== filter || newCount !== count) copy(filter = newFilter, count = newCount) else this
+        val newMax = maxCards?.applyTextReplacement(replacer)
+        return if (newFilter !== filter || newCount !== count || newMax !== maxCards) {
+            copy(filter = newFilter, count = newCount, maxCards = newMax)
+        } else this
     }
 }
 
@@ -1364,7 +1431,9 @@ data class SelectFromCollectionEffect(
      * library): every player sees whether a question is pending, so it is never skipped
      * on hidden cards (#3340). Cards need this only for public pools.
      */
-    val alwaysPrompt: Boolean = false
+    val alwaysPrompt: Boolean = false,
+    /** Marks a random discard instruction, distinct from merely selecting a random card. */
+    val randomDiscard: Boolean = false
 ) : Effect {
     /**
      * "Choose two of those cards" / "An opponent chooses one of those cards" — Oracle's wording,
@@ -1397,7 +1466,10 @@ data class SelectFromCollectionEffect(
 
     override fun applyTextReplacement(replacer: TextReplacer): Effect {
         val newFilter = filter.applyTextReplacement(replacer)
-        return if (newFilter !== filter) copy(filter = newFilter) else this
+        val newSelection = selection.applyTextReplacement(replacer)
+        val newRestrictions = restrictions.applyTextReplacement(replacer)
+        return if (newFilter !== filter || newSelection !== selection || newRestrictions !== restrictions)
+            copy(filter = newFilter, selection = newSelection, restrictions = newRestrictions) else this
     }
 }
 
@@ -1452,7 +1524,9 @@ data class ChoosePileEffect(
     val prompt: String? = null,
     val additionalPiles: List<String> = emptyList(),
     val additionalPileLabels: List<String> = additionalPiles.indices.map { "Pile ${it + 3}" },
-    val atRandom: Boolean = false
+    val atRandom: Boolean = false,
+    /** Only pile sizes are public to the player choosing a face-down pile. */
+    val faceDown: Boolean = false,
 ) : Effect {
     init {
         require(additionalPileLabels.size == additionalPiles.size) {
@@ -1594,6 +1668,14 @@ data class MoveCollectionEffect(
      */
     val attackDefender: EnteringAttackDefender = EnteringAttackDefender.JOIN_SOURCE,
     /**
+     * With [EnteringAttackDefender.CONTROLLER_CHOOSES], narrows the choice to this player and the
+     * planeswalkers they control: "tapped and attacking that player or a planeswalker they control"
+     * (Hans Eriksson, Zara). Null leaves every defender open.
+     */
+    val attackedPlayer: EffectTarget? = null,
+    /** Of the cards put onto the battlefield, only those matching this enter tapped ("lands return tapped", Silver Surfer). */
+    val tappedIf: GameObjectFilter? = null,
+    /**
      * Characteristics each card moved to the battlefield has as it enters — "they enter as 5/5
      * creatures in addition to their other types" (Dance of the Manse). See [EntersWithCharacteristics].
      */
@@ -1607,8 +1689,17 @@ data class MoveCollectionEffect(
             attackDefender == EnteringAttackDefender.JOIN_SOURCE ||
                 (destination as? CardDestination.ToZone)?.placement == ZonePlacement.TappedAndAttacking
         ) { "attackDefender needs a ToZone destination with placement = TappedAndAttacking" }
+        require(attackedPlayer == null || attackDefender == EnteringAttackDefender.CONTROLLER_CHOOSES) {
+            "attackedPlayer narrows the controller's choice; set attackDefender = CONTROLLER_CHOOSES"
+        }
+        require(tappedIf == null || (destination as? CardDestination.ToZone)?.let {
+            it.zone == Zone.BATTLEFIELD && it.placement == ZonePlacement.Default
+        } == true) { "tappedIf needs a plain battlefield destination" }
         require(auraHostFilter == null || attachTo == null) {
             "auraHostFilter narrows a chosen host; attachTo names the host outright — set one, not both"
+        }
+        require(faceDown == null || entersWith?.onlyIf == null) {
+            "a face-down entry's characteristics are what the effect specifies (CR 708.2a); they take no onlyIf"
         }
     }
 
@@ -1640,8 +1731,10 @@ data class MoveCollectionEffect(
         val cards = filter?.applyTextReplacement(replacer)
         val hosts = auraHostFilter?.applyTextReplacement(replacer)
         val entry = entersWith?.applyTextReplacement(replacer)
-        return if (cards === filter && hosts === auraHostFilter && entry === entersWith) this
-        else copy(filter = cards, auraHostFilter = hosts, entersWith = entry)
+        val newTappedIf = tappedIf?.applyTextReplacement(replacer)
+        return if (cards === filter && hosts === auraHostFilter && entry === entersWith &&
+            newTappedIf === tappedIf) this
+        else copy(filter = cards, auraHostFilter = hosts, entersWith = entry, tappedIf = newTappedIf)
     }
 }
 
@@ -1676,6 +1769,8 @@ enum class OptionType {
     COLOR,
     /** Choose from the five basic land types (Plains, Island, Swamp, Mountain, Forest) */
     BASIC_LAND_TYPE,
+    /** Choose any land subtype, including nonbasic land types. */
+    LAND_TYPE,
     /**
      * Choose a card type (CR 205.2a) — the types listed in
      * [com.wingedsheep.sdk.core.CardType.CHOOSABLE_TYPE_NAMES]. Pair the stored type with
@@ -1700,7 +1795,7 @@ enum class OptionType {
         get() = when (this) {
             CREATURE_TYPE -> ChoiceSlot.CREATURE_TYPE
             COLOR -> ChoiceSlot.COLOR
-            BASIC_LAND_TYPE -> ChoiceSlot.LAND_TYPE
+            BASIC_LAND_TYPE, LAND_TYPE -> ChoiceSlot.LAND_TYPE
             CARD_TYPE -> ChoiceSlot.CARD_TYPE
             CARD_NAME -> ChoiceSlot.CARD_NAME
         }
@@ -1739,14 +1834,35 @@ data class ChooseOptionEffect(
     val excludedOptions: List<String> = emptyList(),
     val cardNamePool: CardNamePool = CardNamePool.ANY,
     val chooser: Chooser = Chooser.Controller,
-    val recordOnSource: Boolean = false
+    val recordOnSource: Boolean = false,
+    val sourceSlot: ChoiceSlot? = null
 ) : Effect {
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newExcluded = when (optionType) {
+            // The printed words name the allowed types ("a Plains or an Island"), not the exclusions.
+            OptionType.BASIC_LAND_TYPE -> {
+                val types = com.wingedsheep.sdk.core.Subtype.ALL_BASIC_LAND_TYPES
+                val allowed = types.filterNot { type -> excludedOptions.any { it.equals(type, ignoreCase = true) } }
+                val changed = allowed.map { replacer.replaceSubtype(com.wingedsheep.sdk.core.Subtype(it)).value }
+                if (excludedOptions.isEmpty() || changed == allowed) excludedOptions else types.filterNot { it in changed }
+            }
+            // "A creature type other than Wall" names the exclusion itself.
+            OptionType.CREATURE_TYPE, OptionType.LAND_TYPE -> excludedOptions.replaceTypeWords(replacer)
+            OptionType.COLOR -> excludedOptions.map { name ->
+                Color.entries.find { it.displayName.equals(name, ignoreCase = true) }?.let(replacer::replaceColor)?.displayName ?: name
+            }
+            OptionType.CARD_TYPE, OptionType.CARD_NAME -> excludedOptions
+        }
+        return if (newExcluded == excludedOptions) this else copy(excludedOptions = newExcluded)
+    }
+
     override val description: String = buildString {
         append("Choose ")
         append(when (optionType) {
             OptionType.CREATURE_TYPE -> "a creature type"
             OptionType.COLOR -> "a color"
             OptionType.BASIC_LAND_TYPE -> "a basic land type"
+            OptionType.LAND_TYPE -> "a land type"
             OptionType.CARD_TYPE -> "a card type"
             OptionType.CARD_NAME -> cardNamePool.nounPhrase
         })
@@ -1795,8 +1911,15 @@ data class NoteCreatureTypeEffect(
     val storeAs: String = "notedType",
     val prompt: String? = null,
     val options: List<String> = emptyList(),
-    val secret: Boolean = false
+    val secret: Boolean = false,
+    /** Restrict the choice to the creature types on a particular spell or permanent. */
+    val amongTypesOf: EffectTarget.SingleEntity? = null,
 ) : Effect {
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newOptions = options.replaceTypeWords(replacer)
+        return if (newOptions === options) this else copy(options = newOptions)
+    }
+
     override val description: String = when {
         options.isEmpty() && !secret -> "Note a creature type"
         options.isEmpty() -> "Secretly choose a creature type"
@@ -1883,9 +2006,15 @@ data class SelectTargetEffect(
      * empty collection when there is no candidate. Only a single, mandatory pick can be random, so
      * the requirement must ask for exactly one target. Usually paired with [nonTargeting].
      */
-    val atRandom: Boolean = false
+    val atRandom: Boolean = false,
+    /** Choose from damage sources, including spells and departed objects mentioned on the stack. */
+    val damageSource: Boolean = false
 ) : Effect {
     init {
+        require(!damageSource || (nonTargeting && !atRandom && excluding.isEmpty() &&
+            requirement is com.wingedsheep.sdk.scripting.targets.TargetObject && requirement.requiresExactlyOneTarget)) {
+            "A damage source choice is one non-targeted object"
+        }
         require(!atRandom || requirement.requiresExactlyOneTarget) {
             "atRandom picks exactly one candidate: ${requirement.description} must ask for exactly one, not optional"
         }
@@ -2096,6 +2225,13 @@ data class GrantMayPlayFromExileEffect(
      * cards, which decides which cards get a permission at all.
      */
     val castSpellTypes: Set<com.wingedsheep.sdk.core.CardType>? = null,
+    /** Extra affinity on a spell cast via this permission, in addition to any printed instances. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val affinityFor: com.wingedsheep.sdk.core.CardType? = null,
+    val genericCostReduction: Int = 0,
+    /** Durnan grants undaunted until the card leaves exile. Count opponents when casting. */
+    val grantsUndaunted: Boolean = false,
     /**
      * Caps how many plays the permission over the whole collection authorises; null (the default)
      * is unlimited. Each cast (or land play) of a granted card spends one, and the last one revokes
@@ -2108,12 +2244,30 @@ data class GrantMayPlayFromExileEffect(
      * spends nothing. Honoured by the cast path and the land-play path alike. With [ownerControls]
      * the cap applies to each owner's grant separately.
      */
-    val maxPlays: Int? = null
+    val maxPlays: Int? = null,
+    /** Each spell consumes a distinct nonland card type within this permission. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val onePerCardType: Boolean = false,
+    /** The face-down card becomes foretold with its mana cost reduced by this much generic mana. */
+    val foretellCostReduction: Int? = null,
+    /** An optional free cast with its own budget, independent of an overlapping paid permission. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val withoutPayingManaCost: Boolean = false,
 ) : Effect {
     init {
         require(!(withAnyManaColor && spendAsAnyColor != null)) {
             "withAnyManaColor already lets all mana stand in for a color; spendAsAnyColor narrows it — set one"
         }
+        require(foretellCostReduction == null ||
+            (foretellCostReduction >= 0 && nonLandOnly && expiry == MayPlayExpiry.Permanent &&
+                fixedAlternativeManaCost == null && !fixedAlternativeCostIsManaValue))
+        require(!withoutPayingManaCost || (nonLandOnly && fixedAlternativeManaCost == null &&
+            !fixedAlternativeCostIsManaValue && foretellCostReduction == null)) {
+            "A free cast requires a cast-only permission with no other alternative cost"
+        }
+        require(!onePerCardType || nonLandOnly) { "A per-type spell limit requires a cast-only permission" }
         require(maxPlays == null || maxPlays >= 1) { "maxPlays must be at least 1, or null for unlimited" }
         require(castSpellTypes == null || castSpellTypes.isNotEmpty()) { "castSpellTypes must name a type, or be null for any spell" }
     }
@@ -2124,11 +2278,16 @@ data class GrantMayPlayFromExileEffect(
             recipient != EffectTarget.Controller -> recipient.description
             else -> "you"
         }
+        if (foretellCostReduction != null) {
+            append("It becomes foretold. Its foretell cost is its mana cost reduced by {$foretellCostReduction}.")
+            return@buildString
+        }
         val verb = if (nonLandOnly) "cast" else "play"
         val what = when {
             castColorRestriction != null && maxPlays == 1 -> "a ${castColorRestriction.name.lowercase()} spell from among them"
             castColorRestriction != null -> "${castColorRestriction.name.lowercase()} spells among them"
             castColorCount != null -> "spells with exactly $castColorCount colors from among them"
+            onePerCardType -> "a spell of each nonland card type from among those cards"
             maxPlays == 1 && nonLandOnly -> "a spell from among those cards"
             maxPlays == 1 -> "one of those cards"
             maxPlays != null && nonLandOnly -> "up to ${numberToWord(maxPlays)} spells from among those cards"
@@ -2142,6 +2301,7 @@ data class GrantMayPlayFromExileEffect(
             append(" if it's ${if (types.first() in "aeiou") "an" else "a"} $types spell")
         }
         if (castFaceIndex != null) append(" as its alternative face")
+        if (withoutPayingManaCost) append(" without paying its mana cost")
         if (fixedAlternativeCostIsManaValue) {
             append(if (waterbend) " by waterbending {X} rather than paying their mana cost, where X is their mana value"
                    else " for their mana value rather than their mana cost")
@@ -2159,6 +2319,17 @@ data class GrantMayPlayFromExileEffect(
             append(if (it == GameObjectFilter.Any) ". If you do, it enters tapped" else ". Each ${it.description} played this way enters tapped")
         }
         insteadOfGraveyard?.let { append(it.riderText) }
+    }
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newCondition = condition?.applyTextReplacement(replacer)
+        val newEntersTapped = entersTapped?.applyTextReplacement(replacer)
+        val newOnPlayRider = onPlayRider?.applyTextReplacement(replacer)
+        val newCastColorRestriction = castColorRestriction?.let(replacer::replaceColor)
+        return if (newCondition === condition && newEntersTapped === entersTapped && newOnPlayRider === onPlayRider &&
+            newCastColorRestriction == castColorRestriction) this
+        else copy(condition = newCondition, entersTapped = newEntersTapped, onPlayRider = newOnPlayRider,
+            castColorRestriction = newCastColorRestriction)
     }
 }
 
@@ -2269,9 +2440,26 @@ data class ConditionalOnCollectionEffect(
 data class GrantPlayWithoutPayingCostEffect(
     val from: String,
     val expiry: MayPlayExpiry = MayPlayExpiry.EndOfTurn,
-    val ownerControls: Boolean = false
+    val ownerControls: Boolean = false,
+    /**
+     * The one card in [from] is played from where it is, on top of your library: "Until end of turn,
+     * for as long as that card remains on top of your library, play with the top card of your library
+     * revealed and you may play that card without paying its mana cost" (Temporal Aperture). Reveals
+     * the top card and gives the permission too, so no separate play grant is needed. It ends for
+     * good the first time another card is on top or the library is shuffled, and it is only printed
+     * for a turn, so [expiry] must be [MayPlayExpiry.EndOfTurn].
+     */
+    val fromLibraryTop: Boolean = false
 ) : Effect {
+    init {
+        require(!fromLibraryTop || (expiry == MayPlayExpiry.EndOfTurn && !ownerControls)) {
+            "A free play from the top of the library lasts until end of turn and belongs to the effect's controller"
+        }
+    }
+
     override val description: String = when {
+        fromLibraryTop -> "Until end of turn, for as long as that card remains on top of your library, play with " +
+            "the top card of your library revealed and you may play that card without paying its mana cost"
         ownerControls && expiry == MayPlayExpiry.EndOfTurn ->
             "Until end of turn, its owner may play that card without paying its mana cost"
         ownerControls -> "Its owner may play that card without paying its mana cost ${expiry.description}"
@@ -2300,6 +2488,12 @@ data class GrantPlayWithAdditionalCostEffect(
 ) : Effect {
     override val description: String =
         "Until end of turn, casting those cards requires: ${additionalCost.description}"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newAdditionalCost = additionalCost.applyTextReplacement(replacer)
+        return if (newAdditionalCost === additionalCost) this
+        else copy(additionalCost = newAdditionalCost)
+    }
 }
 
 /**
@@ -2427,6 +2621,11 @@ sealed interface CollectionFilter {
     @Serializable
     data object GreatestManaValue : CollectionFilter
 
+    /** Keep all ties for the lowest mana value among the eligible members (Stronghold Gambit). */
+    @SerialName("LeastManaValue")
+    @Serializable
+    data object LeastManaValue : CollectionFilter
+
     /**
      * Exclude the entity referenced by [entity] from the collection.
      * Used for "another" constraints (e.g., "return another creature card").
@@ -2458,6 +2657,19 @@ sealed interface CollectionFilter {
     @SerialName("LastAdded")
     @Serializable
     data object LastAdded : CollectionFilter
+
+    /**
+     * Keep only the entry added to the collection first; an empty collection keeps nothing. The
+     * other end of [LastAdded]: over a gathered graveyard this is its bottom card (Phyrexian Furnace).
+     */
+    @SerialName("FirstAdded")
+    @Serializable
+    data object FirstAdded : CollectionFilter
+
+    /** Keep lands that can make any mana type the referenced land could produce. */
+    @SerialName("SharesManaTypeWith")
+    @Serializable
+    data class SharesManaTypeWith(val land: EffectTarget.SingleEntity) : CollectionFilter
 }
 
 /**
@@ -2555,7 +2767,11 @@ data class ChooseOnePerCategoryEffect(
     val categories: List<GameObjectFilter>,
     val storeAs: String,
     val purpose: CategoryPickPurpose = CategoryPickPurpose.KEEP,
-    val distinctPicks: Boolean = false
+    val distinctPicks: Boolean = false,
+    /** Each pick may be declined: "choose up to one each of Cleric, Rogue, Warrior, and Wizard" (Stick Together). */
+    val optional: Boolean = false,
+    /** A single player choosing from the entire pool, instead of each controller choosing from their share. */
+    val chooser: Player? = null
 ) : Effect {
     init {
         require(categories.isNotEmpty()) {
@@ -2563,7 +2779,11 @@ data class ChooseOnePerCategoryEffect(
         }
     }
 
-    override val description: String = when (purpose) {
+    override val description: String = if (chooser != null) {
+        "${chooser.description} chooses ${categories.joinToString(", ") { it.description }}"
+    } else when (purpose) {
+        CategoryPickPurpose.DESTROY ->
+            "choose ${categories.joinToString(" and ") { "${it.indefiniteArticle} ${it.description}" }} to destroy"
         CategoryPickPurpose.KEEP ->
             "each player chooses ${categories.joinToString(", ") { it.description }} they control"
         CategoryPickPurpose.SACRIFICE ->
@@ -2585,7 +2805,8 @@ data class ChooseOnePerCategoryEffect(
 @Serializable
 enum class CategoryPickPurpose(val verb: String) {
     KEEP("keep"),
-    SACRIFICE("sacrifice")
+    SACRIFICE("sacrifice"),
+    DESTROY("destroy")
 }
 
 /**
@@ -2676,6 +2897,11 @@ data class ChooseSpellCastThisTurnEffect(
 ) : Effect {
     override val description: String =
         "Choose one of the ${spellFilter.description} spells ${caster.description} cast this turn"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Effect {
+        val newSpellFilter = spellFilter.applyTextReplacement(replacer)
+        return if (newSpellFilter === spellFilter) this else copy(spellFilter = newSpellFilter)
+    }
 }
 
 /**

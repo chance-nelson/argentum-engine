@@ -54,9 +54,11 @@ import com.wingedsheep.engine.state.components.battlefield.TappedComponent
 import com.wingedsheep.engine.core.doesntUntapDuringUntapStep
 import com.wingedsheep.ai.engine.knowledge.SelfTapGrowthWindow
 import com.wingedsheep.sdk.core.Keyword
+import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.costs.GraveyardTotalExileResolver
 import com.wingedsheep.engine.legalactions.LegalAction
 import com.wingedsheep.engine.legalactions.MeaningfulActionFilter
+import com.wingedsheep.engine.mechanics.GraveyardPlay
 import com.wingedsheep.engine.mechanics.mana.ManaSolver
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
@@ -82,9 +84,14 @@ import com.wingedsheep.sdk.scripting.AlternativePaymentChoice
 import com.wingedsheep.sdk.scripting.ConvokePayment
 import com.wingedsheep.sdk.scripting.Duration
 import com.wingedsheep.sdk.scripting.EventPattern
+import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.TimingRule
+import com.wingedsheep.sdk.scripting.effects.CantBeRegeneratedEffect
 import com.wingedsheep.sdk.scripting.effects.DrawCardsEffect
 import com.wingedsheep.sdk.scripting.effects.Effect
+import com.wingedsheep.sdk.scripting.effects.GrantNextSpellRiderEffect
+import com.wingedsheep.sdk.scripting.effects.ManaSpellRider
+import com.wingedsheep.sdk.scripting.effects.RemoveAllAbilitiesEffect
 import com.wingedsheep.sdk.scripting.effects.ScryEffect
 import com.wingedsheep.sdk.scripting.effects.SurveilEffect
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
@@ -302,6 +309,11 @@ class Strategist(
      */
     private val tapToPingAtTheirEndStep: Boolean = false,
     /**
+     * [AiProfile.vigilantTapRemovalAttacksFirst] — passed straight through to [HoldPolicy], which
+     * hands it to [com.wingedsheep.ai.engine.knowledge.VigilantTapWindow].
+     */
+    private val vigilantTapRemovalAttacksFirst: Boolean = false,
+    /**
      * [AiProfile.borrowedCreaturesGoHome] — passed straight through to [HoldPolicy], which hands
      * it to [com.wingedsheep.ai.engine.knowledge.ExpiringGrantWindow].
      */
@@ -375,6 +387,7 @@ class Strategist(
         lifelinkWaitsForBlocks = lifelinkWaitsForBlocks,
         tapToGrowAtTheirEndStep = tapToGrowAtTheirEndStep,
         tapToPingAtTheirEndStep = tapToPingAtTheirEndStep,
+        vigilantTapRemovalAttacksFirst = vigilantTapRemovalAttacksFirst,
         borrowedCreaturesGoHome = borrowedCreaturesGoHome,
         castBansDenyTheirTurn = castBansDenyTheirTurn,
         forcedAttacksOnTheirTurn = forcedAttacksOnTheirTurn,
@@ -431,10 +444,15 @@ class Strategist(
         // Crew activations that buy nothing are set aside before they cost a simulation — see [idleCrew].
         // So is an activation that only charges a permanent already past its last threshold — see
         // [CounterThresholds.idle].
+        // So is one that spends the turn's mana before the main phase — see [crowdsOutASpell].
+        // So is an activation gated on paying with its target's namesake when no card it may see is one.
         val idleCrews = if (forcedPlay) emptyList() else offered.mapNotNull { action ->
-            (idleCrew(state, action) ?: idleCharge(state, action))?.let { action to it }
+            (idleCrew(state, action) ?: idleCharge(state, action) ?: crowdsOutASpell(state, action, playerId)
+                ?: "no card to pay with shares a target's name".takeIf { namesakes.offers(state, action, playerId)?.isEmpty() == true })
+                ?.let { action to it }
         }
-        val candidates = if (idleCrews.isEmpty()) offered else offered.filter { o -> idleCrews.none { it.first === o } }
+        val candidates = (if (idleCrews.isEmpty()) offered else offered.filter { o -> idleCrews.none { it.first === o } })
+            .flatMap { if (forcedPlay) listOf(it) else namesakes.offers(state, it, playerId) ?: listOf(it) }
         // A forced play has to play *something*, so nothing is vetoed there.
         val aimed = if (targetPolarityFromEffect && !forcedPlay) {
             candidates.filterNot { TargetSelection.aimsOnlyAtTheWrongSide(state, it, playerId, intents) }
@@ -578,6 +596,10 @@ class Strategist(
             if (!forcedPlay) {
                 addAll(optOutFollowUps(leaves, leafStates, playerId, budget))
             }
+            // ── Pass 1h: what pulling an opponent's handle lets through — see [handleFollowUps] ──
+            if (!forcedPlay) {
+                addAll(handleFollowUps(evaluationState, leaves, leafStates, playerId, budget))
+            }
         }
 
         // ── Pass 2: score every leaf at once ──
@@ -609,6 +631,13 @@ class Strategist(
                 abs(staticScore(i) - staticScore(0)) <= SCORE_EPSILON
             ) {
                 AdjustedScore(passScore, "the same ability is already on the stack, and a second adds nothing")
+            }
+            else if (pass != null && pullsAnOpponentsHandle(evaluationState, leaves[i].action, playerId) &&
+                staticScore(i) <= staticScore(0) + SCORE_EPSILON
+            ) {
+                // Worth only the play it lets through, which [handleFollowUps] prices; a playout
+                // that makes that play for us is no promise the next decision will.
+                AdjustedScore(minOf(leafScores[i], passScore - HANDLE_FLOOR), "an opponent's switch: worth only the play it lets through")
             }
             else if (flipped[i].isEmpty()) adjustScore(evaluationState, leaves[i], playerId, leafScores[i], passScore, leafStates[i])
             else {
@@ -644,7 +673,11 @@ class Strategist(
                     val siblingScore = owns[sibling]!!
                     val pairGain = rooted.evaluate(followUp.leaf, followUp.leaf.projectedState, playerId) -
                         rooted.evaluate(leafStates[sibling], leafStates[sibling].projectedState, playerId)
-                    siblingScore.copy(score = siblingScore.score + pairGain)
+                    // A shield for the next spell adds nothing the board shows, but behind the
+                    // spell it is wasted, so the pair is never worth less than the spell alone.
+                    siblingScore.copy(
+                        score = siblingScore.score + if (followUp.shields) maxOf(pairGain, SHIELD_FIRST_EDGE) else pairGain,
+                    )
                 } else {
                     val score = adjustScore(leafStates[i], followUp.action, playerId, followUpScores[f], passScore, followUp.leaf)
                     // Paying to ignore an effect the play never meets buys nothing: the pair must
@@ -865,6 +898,8 @@ class Strategist(
         return refined to simulateAnswered(state, refined, playerId)
     }
 
+    private val namesakes = NamesakePayment(simulator.cardRegistry, intents)
+
     /** See [anticipateTargetResponses]; null when off. */
     private val targetResponses: TargetResponses? =
         if (anticipateTargetResponses) TargetResponses(simulator, evaluator) else null
@@ -899,7 +934,7 @@ class Strategist(
     ): List<GameState> {
         if (!coinFlipsWeighBothSides || resolved !is SimulationResult.Terminal) return emptyList()
         fun flips(result: SimulationResult) =
-            result.events.filterIsInstance<CoinFlipEvent>().filterNot { it.ignored }.map { it.won }
+            result.events.filterIsInstance<CoinFlipEvent>().filterNot { it.ignored }.map { it.heads }
         val first = flips(resolved)
         if (first.isEmpty()) return emptyList()
         var rng = state.rng
@@ -1129,6 +1164,26 @@ class Strategist(
     private fun idleCharge(state: GameState, action: LegalAction): String? =
         "its source is already past its last counter threshold"
             .takeIf { CounterThresholds.idle(state, action.action, intents) }
+
+    /**
+     * Why an ability only our upkeep allows ([LegalAction.onlyThisStep]) costs more than it brings, or
+     * null when it doesn't: its mana is what a spell in hand, at least as expensive, needs in the main
+     * phase. The simulation sees only the ability's gain, so a forecast Bird would delay Serra Angel a
+     * turn, every turn. Mana values only, counting a land still to be played.
+     */
+    private fun crowdsOutASpell(state: GameState, action: LegalAction, playerId: EntityId): String? {
+        if (!action.onlyThisStep || !intents.isEnabled || state.step != Step.UPKEEP) return null
+        val spent = action.manaCostString?.let { ManaCost.parse(it).cmc }?.takeIf { it > 0 } ?: return null
+        val source = (action.action as? ActivateAbility)?.sourceId
+        val hand = state.getZone(playerId, Zone.HAND).filter { it != source }
+            .mapNotNull { state.getEntity(it)?.get<CardComponent>() }
+        val (lands, spells) = hand.partition { it.typeLine.isLand }
+        val available = (intents.availableMana(state, playerId) ?: return null) + if (lands.isEmpty()) 0 else 1
+        val wanted = spells.map { intents.asCast(it) }
+            .filter { it.manaValue in spent..available && it.manaValue > available - spent }
+            .maxByOrNull { it.manaValue } ?: return null
+        return "its mana is worth more on ${wanted.name} this turn"
+    }
 
     private fun candidatesFrom(legalActions: List<LegalAction>): List<LegalAction> =
         if (useMeaningfulFilter) {
@@ -1607,12 +1662,14 @@ class Strategist(
          * the static evaluator can't price against the resolved one.
          */
         val mustBeat: List<Int>? = null,
+        /** Whether this line's first action keeps the follow-up from being countered ([enablerFollowUps]). */
+        val shields: Boolean = false,
     )
 
     /**
      * The affordable offers to pay a static ability's opt-out cost (CR 116.2d — Leonin Arbiter's
-     * {2}). Never "meaningful" on their own, so [candidatesFrom] drops them; they are candidates
-     * only so [optOutFollowUps] can price the play the payment lets through.
+     * {2}). [candidatesFrom] already keeps Aura payments that can free a blocker. Include the
+     * mana-only offers too so [optOutFollowUps] can price the play the payment lets through.
      */
     private fun optOutOffers(legalActions: List<LegalAction>): List<LegalAction> =
         legalActions.filter { it.action is IgnoreStaticEffect && it.affordable }
@@ -1656,6 +1713,93 @@ class Strategist(
                 followUps += LandFollowUp(
                     i, action.copy(action = materialized), simulation.state,
                     note = "pay to ignore first:", mustBeat = unpaid,
+                )
+            }
+        }
+        return followUps
+    }
+
+    /**
+     * Whether [action] activates an ability of a permanent an opponent controls at [root] — a
+     * handle its card leaves its opponents ("Only your opponents may activate this ability", or
+     * "any player may") — whose whole effect switches off one of its source's protections for the
+     * turn: "can't be regenerated" or "loses all abilities" on the source itself. Knight of the Holy
+     * Nimbus' "{2}: This creature can't be regenerated this turn" is the shape: by itself it
+     * changes nothing anyone can see, and what it buys is the removal spell that then kills the
+     * Knight. A handle that pays off on its own (Armageddon Clock's doom counter off, Merseine's
+     * net counter) is not one, and stays priced by its leaf; so is a switch on a creature in a
+     * fight still ahead, whose play is the combat damage. Needs card knowledge to read the ability.
+     */
+    private fun pullsAnOpponentsHandle(root: GameState, action: GameAction, playerId: EntityId): Boolean {
+        val activation = action as? ActivateAbility ?: return false
+        val controller = root.projectedState.getController(activation.sourceId) ?: return false
+        if (controller == playerId || !root.areOpponents(playerId, controller)) return false
+        if (ExpiringGrantWindow.inFightNow(root, activation.sourceId)) return false
+        val name = root.getEntity(activation.sourceId)?.get<CardComponent>()?.name ?: return false
+        val ability = intents.activatedAbility(name, activation.abilityId) ?: return false
+        val leaves = EffectWalker.leaves(ability.effect)
+        return leaves.isNotEmpty() && leaves.all {
+            (it is CantBeRegeneratedEffect && it.target == EffectTarget.Self) ||
+                (it is RemoveAllAbilitiesEffect && it.target == EffectTarget.Self)
+        }
+    }
+
+    /**
+     * What tells two lines' battlefields apart: the non-token permanents by identity, the tokens by
+     * name — a token's id is minted fresh on every simulation, so two lines making the same token
+     * would never compare equal.
+     */
+    private fun battlefieldShape(state: GameState): Pair<Set<EntityId>, List<String>> {
+        val (tokens, cards) = state.getBattlefield().partition { state.getEntity(it)?.has<TokenComponent>() == true }
+        return cards.toHashSet() to tokens.map { state.getEntity(it)?.get<CardComponent>()?.name.orEmpty() }.sorted()
+    }
+
+    /**
+     * For each leaf that pulled an opponent's handle ([pullsAnOpponentsHandle]), the plays from
+     * the position right after it, each priced against the same play made without pulling it.
+     *
+     * The search is one action deep, so "{2}: This creature can't be regenerated this turn" reads
+     * as {2} spent for nothing, and Murder aimed at the Knight as a Murder the regeneration wastes;
+     * the playouts that do find the pair are no promise the next decision makes the second half —
+     * the AI paid Clergy of the Holy Nimbus' {1} and then held Doom Blade as too good for a 1/1. A
+     * handle whose leaf shows no gain is floored just below passing, and this is the only way it
+     * beats it: the pair, the follow-up adjusted as its own decision would adjust it. A play also
+     * open without the handle is kept only when the handle changed what it did — a permanent the
+     * unpaid play left on the battlefield is gone, or the reverse ([battlefieldShape]) — and must
+     * beat it, so a creature cast after the {2} is never credited to it by playout noise. A play
+     * only the handle opens (none from the root to price it against) is the pair's own score. Our
+     * priority again with an empty stack only; stops when the budget does.
+     */
+    private fun handleFollowUps(
+        root: GameState,
+        leaves: List<LegalAction>,
+        leafStates: List<GameState>,
+        playerId: EntityId,
+        budget: DecisionBudget,
+    ): List<LandFollowUp> {
+        val followUps = mutableListOf<LandFollowUp>()
+        for (i in leaves.indices) {
+            if (budget.expired()) return followUps
+            if (!pullsAnOpponentsHandle(root, leaves[i].action, playerId)) continue
+            val after = leafStates[i]
+            if (after.gameOver || after.pendingDecision != null || after.stack.isNotEmpty() ||
+                after.priorityPlayerId != playerId
+            ) continue
+            val here = StateProgress.digest(after)
+            val plays = candidatesFrom(simulator.getLegalActions(after, playerId)).filter { play ->
+                (play.action is CastSpell || play.action is ActivateAbility) && !play.hasUnfillableTargetRequirement &&
+                    !pullsAnOpponentsHandle(after, play.action, playerId)
+            }
+            for (play in plays) {
+                if (budget.expired()) return followUps
+                val unpaid = leaves.indices.filter { j -> j != i && sameOptOutPlay(leaves[j].action, play.action) }
+                val (materialized, simulation) = materialize(after, play, playerId, budget, here)
+                if (simulation !is SimulationResult.Terminal) continue
+                val field = battlefieldShape(simulation.state)
+                if (unpaid.any { j -> battlefieldShape(leafStates[j]) == field }) continue
+                followUps += LandFollowUp(
+                    i, play.copy(action = materialized), simulation.state,
+                    note = "pulls their handle first:", mustBeat = unpaid.ifEmpty { null },
                 )
             }
         }
@@ -1784,6 +1928,11 @@ class Strategist(
      * Tetzimoc, Primal Death's "{B}, reveal this card: put a prey counter on target creature" is
      * worth the creature its entry then destroys — a pair the one-ply search scored as {B} spent on
      * a counter, so it cast Tetzimoc bare.
+     *
+     * A spell that shields the next one ("the next creature spell you cast this turn can't be
+     * countered. Draw a card", Insist) is followed by the spells it shields at any price: cast
+     * after them it shields nothing. While an opponent has mana to answer with, the pair never scores
+     * below the shielded spell alone.
      */
     private fun enablerFollowUps(
         root: GameState,
@@ -1796,6 +1945,10 @@ class Strategist(
         if (!root.isActiveTurnFor(playerId) || root.stack.isNotEmpty()) return emptyList()
         if (root.step != Step.PRECOMBAT_MAIN && root.step != Step.POSTCOMBAT_MAIN) return emptyList()
         val hand = root.getZone(ZoneKey(playerId, Zone.HAND)).toSet()
+        val predicates = PredicateEvaluator(simulator.cardRegistry)
+        val asController = PredicateContext(controllerId = playerId)
+        // Without mana, no opponent answers anything and the order makes no difference.
+        val answerable by lazy { root.getOpponents(playerId).any { (intents.availableMana(root, it) ?: 0) > 0 } }
         val rootPrice = HashMap<EntityId, Int>()
         for (action in legalActions) {
             if (!action.affordable) continue
@@ -1821,6 +1974,7 @@ class Strategist(
             if (after.pendingDecision != null || after.stack.isNotEmpty() ||
                 after.step != root.step || after.priorityPlayerId != playerId
             ) continue
+            val protects = (leaves[i].action as? CastSpell)?.let { uncounterableNext(root, it) }.orEmpty()
             val discounted = candidatesFrom(simulator.getLegalActions(after, playerId)).filter { action ->
                 val cast = action.action as? CastSpell ?: return@filter false
                 if (cast.cardId !in hand) return@filter false
@@ -1830,6 +1984,7 @@ class Strategist(
                     return@filter false
                 }
                 if (cast.cardId == setsUp) return@filter true
+                if (protects.any { predicates.matches(root, root.projectedState, cast.cardId, it, asController) }) return@filter true
                 val price = priceOf(action) ?: return@filter false
                 val before = rootPrice[cast.cardId]
                 before == null || price < before
@@ -1842,10 +1997,27 @@ class Strategist(
                 if (simulation is SimulationResult.Illegal || simulation is SimulationResult.StoppedAtLimit) continue
                 val cardId = (action.action as CastSpell).cardId
                 val sibling = leaves.indices.firstOrNull { j -> (leaves[j].action as? CastSpell)?.cardId == cardId }
-                followUps += LandFollowUp(i, action.copy(action = materialized), simulation.state, sibling)
+                // Only for the same cast: one that has to shrink to leave the shield's mana isn't it.
+                val shields = sibling != null && !action.hasXCost &&
+                    priceOf(leaves[sibling]) == priceOf(action) &&
+                    protects.any { predicates.matches(root, root.projectedState, cardId, it, asController) } &&
+                    answerable
+                followUps += LandFollowUp(
+                    i, action.copy(action = materialized), simulation.state, sibling,
+                    note = "first: shields".takeIf { shields },
+                    shields = shields,
+                )
             }
         }
         return followUps
+    }
+
+    /** The spells [cast] makes uncounterable when one of them is cast next — Insist, Overmaster. */
+    private fun uncounterableNext(state: GameState, cast: CastSpell): List<GameObjectFilter> {
+        val name = state.getEntity(cast.cardId)?.get<CardComponent>()?.name ?: return emptyList()
+        val effect = intents.definition(name)?.script?.spellEffect ?: return emptyList()
+        return EffectWalker.leaves(effect).filterIsInstance<GrantNextSpellRiderEffect>()
+            .filter { it.rider is ManaSpellRider.MakesSpellUncounterable }.map { it.spellFilter }
     }
 
     /**
@@ -2053,9 +2225,8 @@ class Strategist(
      *
      * Any window, not only our main phase — an instant granted at the opponent's end step is cast
      * there. Only a leaf where we hold priority again with nothing pending, in the step the line
-     * started in, and only cards in our graveyard the line granted a graveyard-cast keyword
-     * (flashback, harmonize, escape — `GameState.grantedKeywordAbilities`): a leaf with no new grant
-     * costs one list comparison, never an enumeration. Stops when the budget does.
+     * started in. A grant can add a keyword to a card in our graveyard or open other players'
+     * graveyards to our existing permissions. A leaf without a new grant needs no enumeration.
      */
     private fun grantedCastFollowUps(
         root: GameState,
@@ -2077,7 +2248,8 @@ class Strategist(
                 if (budget.expired()) return followUps
                 val (materialized, simulation) = materialize(after, cast, playerId, budget, here)
                 if (simulation is SimulationResult.Illegal || simulation is SimulationResult.StoppedAtLimit) continue
-                followUps += LandFollowUp(i, cast.copy(action = materialized), simulation.state, note = "then casts")
+                val note = if (materialized is PlayLand) "then plays" else "then casts"
+                followUps += LandFollowUp(i, cast.copy(action = materialized), simulation.state, note = note)
             }
         }
         return followUps
@@ -2092,8 +2264,8 @@ class Strategist(
         } ?: Double.NEGATIVE_INFINITY
 
     /**
-     * The affordable casts, from [leaf], of cards in [playerId]'s graveyard that the line from [root]
-     * granted a graveyard-cast keyword. Empty — without enumerating — when the line granted none, or
+     * The affordable graveyard plays a new grant makes legal. Empty without enumerating when
+     * there is no new grant, or
      * when [leaf] is not a position where we hold priority again, in the step the line started in,
      * with nothing pending.
      */
@@ -2101,17 +2273,28 @@ class Strategist(
         if (leaf.gameOver || leaf.pendingDecision != null || leaf.step != root.step ||
             leaf.priorityPlayerId != playerId
         ) return emptyList()
+        val opensOthers = leaf.grantedStaticAbilities !== root.grantedStaticAbilities &&
+            GraveyardPlay.includesOthers(leaf, playerId) && !GraveyardPlay.includesOthers(root, playerId)
         val grants = leaf.grantedKeywordAbilities
-        if (grants.isEmpty() || grants === root.grantedKeywordAbilities) return emptyList()
-        val before = root.grantedKeywordAbilities.toHashSet()
-        val graveyard = leaf.getZone(ZoneKey(playerId, Zone.GRAVEYARD))
-        val granted = grants.mapNotNullTo(HashSet()) { grant ->
-            grant.entityId.takeIf { grant !in before && it in graveyard }
+        val newKeywords = grants.isNotEmpty() && grants !== root.grantedKeywordAbilities
+        if (!opensOthers && !newKeywords) return emptyList()
+        val granted = HashSet<EntityId>()
+        if (newKeywords) {
+            val before = root.grantedKeywordAbilities.toHashSet()
+            val graveyard = leaf.getGraveyard(playerId)
+            for (grant in grants) if (grant !in before && grant.entityId in graveyard) granted.add(grant.entityId)
+        }
+        if (opensOthers) {
+            for (owner in leaf.turnOrder) if (owner != playerId) granted.addAll(leaf.getGraveyard(owner))
         }
         if (granted.isEmpty()) return emptyList()
+        // A permission that already reached another graveyard bought that play without this grant.
+        val existing = if (opensOthers) candidatesFrom(simulator.getLegalActions(root, playerId)).map { it.action } else emptyList()
         return candidatesFrom(simulator.getLegalActions(leaf, playerId)).filter { cast ->
-            val action = cast.action as? CastSpell ?: return@filter false
-            action.cardId in granted && !cast.hasUnfillableTargetRequirement &&
+            val action = cast.action
+            if (action in existing) return@filter false
+            if (action is PlayLand) return@filter action.cardId in granted
+            action is CastSpell && action.cardId in granted && !cast.hasUnfillableTargetRequirement &&
                 !(targetPolarityFromEffect && TargetSelection.aimsOnlyAtTheWrongSide(leaf, cast, playerId, intents))
         }
     }
@@ -2256,15 +2439,22 @@ class Strategist(
         val activation = action.action as? ActivateAbility ?: return 0.0
         val sourceId = activation.sourceId
         if (!SelfTapGrowthWindow.tapIsFree(root, playerId)) return 0.0
-        if (root.getEntity(sourceId)?.has<TappedComponent>() != false) return 0.0
         val name = root.getEntity(sourceId)?.get<CardComponent>()?.name ?: return 0.0
         val ability = intents.activatedAbility(name, activation.abilityId) ?: return 0.0
-        if (ability.isManaAbility || !SelfTapGrowthWindow.tapsItself(ability.cost)) return 0.0
-        if (sourceId !in leaf.getBattlefield(playerId)) return 0.0
+        if (ability.isManaAbility) return 0.0
+        // The creature tapped is the source, or the target an effect taps to grow (Evolution Vat).
+        val tappedId = when {
+            SelfTapGrowthWindow.growsTheTargetItTaps(ability) ->
+                (activation.targets.singleOrNull() as? ChosenTarget.Permanent)?.entityId ?: return 0.0
+            SelfTapGrowthWindow.tapsItself(ability.cost) -> sourceId
+            else -> return 0.0
+        }
+        if (root.getEntity(tappedId)?.has<TappedComponent>() != false) return 0.0
         val leafProjected = leaf.projectedState
-        if (!leafProjected.isCreature(sourceId) || leafProjected.doesntUntapDuringUntapStep(sourceId)) return 0.0
-        if (leaf.getEntity(sourceId)?.has<TappedComponent>() != true) return 0.0
-        val untapped = leaf.updateEntity(sourceId) { it.without<TappedComponent>() }
+        if (tappedId !in leaf.getBattlefield() || leafProjected.getController(tappedId) != playerId) return 0.0
+        if (!leafProjected.isCreature(tappedId) || leafProjected.doesntUntapDuringUntapStep(tappedId)) return 0.0
+        if (leaf.getEntity(tappedId)?.has<TappedComponent>() != true) return 0.0
+        val untapped = leaf.updateEntity(tappedId) { it.without<TappedComponent>() }
         val charge = evaluator.evaluate(untapped, untapped.projectedState, playerId) -
             evaluator.evaluate(leaf, leafProjected, playerId)
         return charge.coerceAtLeast(0.0)
@@ -2307,7 +2497,7 @@ class Strategist(
         val counters = leaf.getEntity(sourceId)?.get<CountersComponent>() ?: return 0.0
         val spent = before - counters.getCount(CounterType.LOYALTY)
         if (spent <= 0) return 0.0
-        if (defendPlaneswalkers && PlaneswalkerThreat.doomed(leaf, leaf.projectedState, sourceId)) return 0.0
+        if (defendPlaneswalkers && PlaneswalkerThreat.doomed(leaf, leaf.projectedState, sourceId, intents)) return 0.0
         val restored = leaf.updateEntity(sourceId) { it.with(counters.withAdded(CounterType.LOYALTY, spent)) }
         val charge = evaluator.evaluate(restored, restored.projectedState, playerId) -
             evaluator.evaluate(leaf, leaf.projectedState, playerId)
@@ -2465,7 +2655,7 @@ class Strategist(
         val targetInfos = TargetSelection.fillableRequirements(action, useMeaningfulFilter)
             ?: return heuristicTargets(state, action, playerId)
 
-        if (targetInfos.any { it.validTargetsByPrefix != null }) {
+        if (targetInfos.any { it.validTargetsByPrefix != null || it.requiredTargets != null }) {
             return heuristicTargets(state, action, playerId)
         }
         val rankTarget = TargetSelection.ranker(state, action, playerId, intents, targetPolarityFromEffect)
@@ -2694,6 +2884,9 @@ class Strategist(
      * projected controller/type/counter legality.
      */
     private fun withAutomaticPayments(state: GameState, action: LegalAction): GameAction {
+        if (action.action is IgnoreStaticEffect) {
+            return SelectionCostPayment.withPlainCosts(state, action, action.action, intents)
+        }
         // Crew N / Saddle N: the enumerator offers the activation with no creatures named, and the
         // handler refuses an empty crew, so these were "illegal once materialized" and silently
         // dropped — the AI never crewed a Vehicle or saddled a Mount (2026-10-31 review, game
@@ -2725,7 +2918,7 @@ class Strategist(
             state, payerId, intents, SelectionCostPayment.discardsByManaValue(state, gameAction, intents),
             SelectionCostPayment.tapsForPayoff(state, gameAction, intents),
         )
-        val xValue = (gameAction as? CastSpell)?.xValue ?: 0
+        val xValue = (gameAction as? CastSpell)?.xValue ?: (gameAction as? ActivateAbility)?.xValue ?: 0
         val discountPicks = if (info.reductionPerPick > 0 && gameAction is CastSpell && !action.hasXCost) {
             costReductionPicks(state, action, gameAction.playerId, info, existing, cheapestFirst)
         } else null
@@ -3237,7 +3430,9 @@ class Strategist(
         // "Sacrifice X creatures" (Eliminate the Competition) is paid once X is bound — the
         // cheapest X permanents, in [SelectionCostPayment.plain].
         val payableCost = info == null || info.costType == "DiscardCard" ||
-            (info.costType == "SacrificeVariable" && info.countIsX)
+            (info.countIsX && (info.costType == "SacrificeVariable" || info.costType == "BouncePermanent")) ||
+            // Runed Arch sacrifices itself: nothing to select, so X can be bound with its X targets.
+            (info.costType == "SacrificeSelf" && action.xConstrainsTargetCountExactly)
         // The Momir avatar is expanded before the generic affordability guard below, because for it
         // "not worth activating" must mean *dropped*, not "fall through to the bare action". The
         // bare action carries `xValue = 0`, and with no mana available (`maxX == 0`) that is exactly
@@ -3254,6 +3449,8 @@ class Strategist(
         // proposes 0 where a target makes it meaningful (a mana-value-0 permanent under a "mana
         // value X or less" spell).
         if (base is CastSpell && (maxX == null || maxX < 1)) return XCostSelection.expandToX(state, action)
+        // Likewise an activation with exactly X targets: at X = 0 it does nothing.
+        if (base is ActivateAbility && action.xConstrainsTargetCountExactly && (maxX == null || maxX < 1)) return emptyList()
         if (maxX == null || maxX < 1) return listOf(action)
         if (!bindsXWithoutTheEnginesHelp(action)) return listOf(action)
         return when (base) {
@@ -3261,6 +3458,12 @@ class Strategist(
                 val discard = chooseActivationDiscard(state, action, playerId)
                 if (info?.costType == "DiscardCard" && info.discardCount > 0 && discard == null) {
                     return emptyList()
+                }
+                if (action.xConstrainsTargetCountExactly || xGatesTargets(action)) {
+                    return XCostSelection.expandToX(state, action).map { bound ->
+                        val activation = bound.action as ActivateAbility
+                        bound.copy(action = activation.copy(costPayment = discard ?: activation.costPayment))
+                    }
                 }
                 // A no-target ability has nothing to narrow, so the X values are all there is.
                 val xCandidates =
@@ -3286,9 +3489,21 @@ class Strategist(
      * value — strictly better than anything decided here, and it has to pick targets in the same
      * breath anyway. Everything else defaults to `xValue = 0` if the AI stays quiet
      * (`CastSpell.xValue ?: 0`), so staying quiet is not an option.
+     *
+     * "Untap X target lands" (Magus of the Candelabra) is chosen here too: its targets go on the
+     * activation, and how many there are is X, so there is nothing left for the engine to ask.
      */
     private fun bindsXWithoutTheEnginesHelp(action: LegalAction): Boolean =
-        !(action.action is ActivateAbility && action.requiresTargets)
+        !(action.action is ActivateAbility && action.requiresTargets) || action.xConstrainsTargetCountExactly || xGatesTargets(action)
+
+    /**
+     * Whether X decides which targets are legal ("target creature card with mana value X", Shelob,
+     * Dread Weaver). The targets go on the activation, so X has to be announced with them: a target
+     * named beside an unbound X is refused, and the ability never scored.
+     */
+    private fun xGatesTargets(action: LegalAction): Boolean =
+        action.xConstrainsTargetManaValue || action.xConstrainsTargetManaValueExactly || action.xConstrainsTargetPower ||
+            action.targetRequirements.orEmpty().any { it.xConstrainsManaValue || it.xConstrainsManaValueExactly || it.xConstrainsPower }
 
     /**
      * Every activation of the Momir avatar worth simulating this turn — possibly none.
@@ -3407,6 +3622,12 @@ class Strategist(
          * magnitude above this and floating-point summation-order noise orders of magnitude below.
          */
         const val SCORE_EPSILON = 1e-9
+
+        /** What putting a "can't be countered" shield before the spell it covers is worth: enough to settle the order. */
+        const val SHIELD_FIRST_EDGE = 0.01
+
+        /** How far below passing an opponent's handle sits until the play it lets through lifts it ([handleFollowUps]). */
+        const val HANDLE_FLOOR = 0.01
 
         /** Replays [otherFlips] tries for a single coin's other side; each lands on it half the time. */
         const val MAX_REFLIPS = 8

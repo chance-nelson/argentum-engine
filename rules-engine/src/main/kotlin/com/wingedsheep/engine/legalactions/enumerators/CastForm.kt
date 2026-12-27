@@ -5,6 +5,8 @@ import com.wingedsheep.engine.legalactions.EnumerationContext
 import com.wingedsheep.engine.mechanics.AftermathCasts
 import com.wingedsheep.engine.mechanics.AlternativeFaceCasts
 import com.wingedsheep.engine.mechanics.CastCharacteristics
+import com.wingedsheep.engine.mechanics.mana.SpellPaymentContext
+import com.wingedsheep.engine.mechanics.withCastingCostsOf
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.sdk.core.Color
@@ -44,6 +46,9 @@ internal class CastForm(
     /** The colours mana restrictions judge this spell by. */
     val colors: Set<Color> get() = castAs?.let { context.state.projectedState.spellColors(context.playerId, it.colors, cardId) }
         ?: context.state.projectedState.colorSetOf(cardId)
+
+    /** What conditional mana is judged against when it pays for this spell. */
+    val payment: SpellPaymentContext? by lazy { context.paymentFor(cardId, card, colors) }
 }
 
 /**
@@ -54,7 +59,7 @@ internal class CastForm(
  */
 internal fun castForms(context: EnumerationContext, cardId: EntityId, fromGraveyard: Boolean): List<CastForm> {
     val card = context.state.getEntity(cardId)?.get<CardComponent>() ?: return emptyList()
-    val definition = context.cardRegistry.getCard(card.cardDefinitionId)
+    val definition = context.cardRegistry.getCard(card.cardDefinitionId)?.withCastingCostsOf(context.state, cardId)
     val faces: List<Int?> = when {
         definition == null -> listOf(null)
         else -> AlternativeFaceCasts.castFaceIndices(definition)

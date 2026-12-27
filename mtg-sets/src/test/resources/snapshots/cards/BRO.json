@@ -1883,7 +1883,8 @@
                         "type": "Divide",
                         "numerator": {
                             "type": "ManaOfColorSpent",
-                            "color": "BLUE"
+                            "color": "BLUE",
+                            "fixedColor": true
                         },
                         "denominator": {
                             "type": "Fixed",
@@ -1929,7 +1930,8 @@
                                                 "type": "Divide",
                                                 "numerator": {
                                                     "type": "ManaOfColorSpent",
-                                                    "color": "BLACK"
+                                                    "color": "BLACK",
+                                                    "fixedColor": true
                                                 },
                                                 "denominator": {
                                                     "type": "Fixed",
@@ -1977,7 +1979,8 @@
                                 "type": "Divide",
                                 "numerator": {
                                     "type": "ManaOfColorSpent",
-                                    "color": "RED"
+                                    "color": "RED",
+                                    "fixedColor": true
                                 },
                                 "denominator": {
                                     "type": "Fixed",
@@ -2001,7 +2004,8 @@
                                     "type": "Divide",
                                     "numerator": {
                                         "type": "ManaOfColorSpent",
-                                        "color": "RED"
+                                        "color": "RED",
+                                        "fixedColor": true
                                     },
                                     "denominator": {
                                         "type": "Fixed",
@@ -2840,7 +2844,8 @@
                             "type": "Divide",
                             "numerator": {
                                 "type": "ManaOfColorSpent",
-                                "color": "WHITE"
+                                "color": "WHITE",
+                                "fixedColor": true
                             },
                             "denominator": {
                                 "type": "Fixed",
@@ -2876,7 +2881,8 @@
                         "type": "Divide",
                         "numerator": {
                             "type": "ManaOfColorSpent",
-                            "color": "GREEN"
+                            "color": "GREEN",
+                            "fixedColor": true
                         },
                         "denominator": {
                             "type": "Fixed",
@@ -7548,7 +7554,7 @@
                         "zone": "Hand"
                     }
                 },
-                "EndTheTurn"
+                "EndTurnOrPhase"
             ]
         },
         "staticAbilities": [
@@ -10687,7 +10693,15 @@
                                 "space": {
                                     "type": "IterationSpace.Group",
                                     "filter": {
-                                        "baseFilter": "creature ctrl:opponent"
+                                        "baseFilter": {
+                                            "cardPredicates": [
+                                                "IsCreature"
+                                            ],
+                                            "controllerPredicate": {
+                                                "type": "ControllerNot",
+                                                "predicate": "ControlledByYou"
+                                            }
+                                        }
                                     }
                                 },
                                 "body": {
@@ -10861,7 +10875,15 @@
                                 "space": {
                                     "type": "IterationSpace.Group",
                                     "filter": {
-                                        "baseFilter": "creature ctrl:opponent"
+                                        "baseFilter": {
+                                            "cardPredicates": [
+                                                "IsCreature"
+                                            ],
+                                            "controllerPredicate": {
+                                                "type": "ControllerNot",
+                                                "predicate": "ControlledByYou"
+                                            }
+                                        }
                                     }
                                 },
                                 "body": {
@@ -15040,7 +15062,15 @@
                     "type": "Gated",
                     "gate": {
                         "type": "Gate.WhenCondition",
-                        "condition": "SacrificedPermanentWasLegendary"
+                        "condition": {
+                            "type": "EntityMatches",
+                            "entity": "SacrificedAsCost",
+                            "filter": {
+                                "cardPredicates": [
+                                    "IsLegendary"
+                                ]
+                            }
+                        }
                     },
                     "then": {
                         "type": "DrawCards",

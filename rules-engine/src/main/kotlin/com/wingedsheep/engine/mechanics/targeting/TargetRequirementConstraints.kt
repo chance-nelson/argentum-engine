@@ -11,12 +11,31 @@ fun com.wingedsheep.engine.core.TargetRequirementInfo.withTargetConstraints(
 ): com.wingedsheep.engine.core.TargetRequirementInfo {
     val distributed = withOwnerDistribution(state, requirement, candidates).withDistinctCategories(state, requirement, candidates)
         .withDifferentValues(state, requirement, candidates).withNoSharedCreatureType(state, requirement, candidates)
-    val property = DynamicTargetCount.objectOf(requirement)?.sameNumericProperty ?: return distributed
-    val groups = NumericTargetEquality.compatibleGroups(state, candidates, requirement, distributed.minTargets).orEmpty()
-    return distributed.copy(sameNumericProperty = property, selectionGroups = groups,
+    val property = DynamicTargetCount.objectOf(requirement)?.sameNumericProperty
+    val groups = NumericTargetEquality.compatibleGroups(state, candidates, requirement, distributed.minTargets) ?: return distributed
+    return distributed.copy(sameNumericProperty = property, sameOwner = DynamicTargetCount.objectOf(requirement)?.sameOwner == true,
+        selectionGroups = groups,
         maxTargets = minOf(distributed.maxTargets, groups.maxOfOrNull { group ->
             if (distributed.exclusiveGroups != null) OwnerTargetDistribution.groups(state, requirement, group).size else group.size
         } ?: 0))
+}
+
+/**
+ * Every restriction [requirement] puts on the targets as a *set*: [withTargetConstraints], different
+ * names or controllers, and a total cap read in [context] ([withTotalCap]).
+ */
+fun com.wingedsheep.engine.core.TargetRequirementInfo.withSetRestrictions(
+    state: GameState,
+    requirement: com.wingedsheep.sdk.scripting.targets.TargetRequirement,
+    candidates: List<EntityId>,
+    evaluator: com.wingedsheep.engine.handlers.DynamicAmountEvaluator,
+    context: () -> com.wingedsheep.engine.handlers.EffectContext,
+): com.wingedsheep.engine.core.TargetRequirementInfo {
+    val target = requirement as? com.wingedsheep.sdk.scripting.targets.TargetObject
+    return copy(
+        differentNames = target?.differentNames == true,
+        differentControllers = target?.differentControllers == true,
+    ).withTargetConstraints(state, requirement, candidates).withTotalCap(state, requirement, candidates, evaluator, context)
 }
 
 /**

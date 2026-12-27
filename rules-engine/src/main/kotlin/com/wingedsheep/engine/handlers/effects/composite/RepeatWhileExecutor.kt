@@ -116,9 +116,12 @@ class RepeatWhileExecutor(
             }
 
             if (result.outcome is Outcome.Rejected) {
-                // Body failed — pop AFTER_BODY and return the rejection
+                // Body failed — pop AFTER_BODY and return the rejection, with what the passes before
+                // it collected: the loop is over, but they still happened (CR 609.3).
                 val (_, stateWithoutCont) = result.state.popContinuation()
-                return EffectResult(stateWithoutCont, priorEvents + result.events, result.outcome)
+                return EffectResult(
+                    stateWithoutCont, priorEvents + result.events, result.outcome, updatedCollections = published(loop)
+                )
             }
 
             // Body completed synchronously — pop AFTER_BODY and ask condition.
@@ -202,8 +205,17 @@ class RepeatWhileExecutor(
             conditionEvaluator: ConditionEvaluator,
             bodyOutputs: BodyOutputs = BodyOutputs(),
         ): EffectResult {
-            val folded = foldPass(loop, bodyOutputs.collections)
-            val context = folded.effectContext
+            // A nested composite shadows its caller's keys. Only explicit nextIteration
+            // outputs change the corresponding input, for the condition and both repeat paths.
+            val initial = loop.effectContext
+            val inputs = initial.pipeline.storedNumbers
+            val updates = if (bodyOutputs.numbers.isEmpty()) emptyMap() else inputs.keys.mapNotNull { key ->
+                bodyOutputs.numbers[RepeatWhileEffect.nextValueKey(key)]?.let { key to it }
+            }.toMap()
+            val context = if (updates.isEmpty()) initial else initial.copy(
+                pipeline = initial.pipeline.copy(storedNumbers = inputs + updates)
+            )
+            val folded = foldPass(loop.copy(effectContext = context), bodyOutputs.collections)
             // A condition reads the loop's context merged with this pass's outputs — for the
             // check only, never for the next pass (see executeIteration).
             val conditionContext = if (bodyOutputs.isEmpty) context else context.copy(

@@ -298,6 +298,8 @@ data class CloneEntersContinuation(
     val powerOverride: Int? = null,
     val toughnessOverride: Int? = null,
     val exileCopiedCard: Boolean = false,
+    val whenCopied: com.wingedsheep.sdk.scripting.effects.Effect? = null,
+    val exilePair: CopyExilePair? = null,
     val entersWithCounters: List<com.wingedsheep.sdk.scripting.CopyEntryCounters> = emptyList(),
     /** [com.wingedsheep.sdk.scripting.EntersAsCopy.duration] — `EndOfTurn` tags the copy to revert at cleanup. */
     val duration: com.wingedsheep.sdk.scripting.Duration = com.wingedsheep.sdk.scripting.Duration.Permanent
@@ -338,6 +340,8 @@ data class CloneEntersOnBattlefieldContinuation(
     val powerOverride: Int? = null,
     val toughnessOverride: Int? = null,
     val exileCopiedCard: Boolean = false,
+    val whenCopied: com.wingedsheep.sdk.scripting.effects.Effect? = null,
+    val exilePair: CopyExilePair? = null,
     val tappedIfCopied: Boolean = false,
     val entersWithCounters: List<com.wingedsheep.sdk.scripting.CopyEntryCounters> = emptyList(),
     /** See [CloneEntersContinuation.duration]. */
@@ -380,6 +384,7 @@ data class EntersWithChoiceSpellContinuation(
      * resulting [com.wingedsheep.engine.state.components.battlefield.CastChoicesComponent].
      */
     val modeOptionIds: List<String> = emptyList(),
+    val playerModes: EntryModeChoices? = null,
     /**
      * For [com.wingedsheep.sdk.scripting.ChoiceType.BASIC_LAND_TYPE] choices, the
      * positionally aligned list of basic land type options presented. The response's
@@ -395,6 +400,7 @@ data class EntersWithChoiceSpellContinuation(
      * [com.wingedsheep.sdk.scripting.ChoiceSlot.PLAYER].
      */
     val playerIds: List<EntityId> = emptyList(),
+    val playerPairs: List<List<EntityId>> = emptyList(),
     /**
      * Set on an [com.wingedsheep.sdk.scripting.ChoiceType.OPPONENT] question that is not itself a
      * printed choice but the controller picking *which* opponent makes this [forChoice] choice — "an
@@ -454,12 +460,14 @@ data class EntersWithChoiceOnBattlefieldContinuation(
     /** For [com.wingedsheep.sdk.scripting.ChoiceType.MODE] choices, see
      *  [EntersWithChoiceSpellContinuation.modeOptionIds]. */
     val modeOptionIds: List<String> = emptyList(),
+    val playerModes: EntryModeChoices? = null,
     /** For [com.wingedsheep.sdk.scripting.ChoiceType.BASIC_LAND_TYPE] choices, see
      *  [EntersWithChoiceSpellContinuation.landTypes]. */
     val landTypes: List<String> = emptyList(),
     /** For [com.wingedsheep.sdk.scripting.ChoiceType.OPPONENT] / [com.wingedsheep.sdk.scripting.ChoiceType.PLAYER]
      *  choices, see [EntersWithChoiceSpellContinuation.playerIds]. */
     val playerIds: List<EntityId> = emptyList(),
+    val playerPairs: List<List<EntityId>> = emptyList(),
     /** See [EntersWithChoiceSpellContinuation.forChoice]. */
     val forChoice: com.wingedsheep.sdk.scripting.ChoiceType? = null,
     /** For [com.wingedsheep.sdk.scripting.ChoiceType.CARD_NAME] choices, the land card names
@@ -602,13 +610,15 @@ data class DevourEntersContinuation(
  * @property controllerId The player creating (and controlling) the token
  * @property multiplier Counters placed per sacrificed permanent
  * @property counterType The kind of counter devour places
+ * @property entryGroup The creation event the token belongs to, shared by all its tokens
  */
 @Serializable
 data class DevourMintedTokenContinuation(
     val cardDefinitionId: String,
     val controllerId: EntityId,
     val multiplier: Int,
-    val counterType: CounterType
+    val counterType: CounterType,
+    val entryGroup: String? = null
 ) : AnswerContinuation
 
 /**
@@ -699,9 +709,8 @@ data class CreateTokenCopyAuraHostContinuation(
  * "push a tail frame below the nested decision" pattern; the copy analogue of
  * [CreateTokenCopyAuraHostContinuation]'s per-token re-entry.
  *
- * [effect] is the original create-token-copy effect (a
- * [com.wingedsheep.sdk.scripting.effects.CreateTokenCopyOfTargetEffect] or
- * [com.wingedsheep.sdk.scripting.effects.CreateTokenCopyOfSourceEffect]) and [context] the resolution
+ * [effect] is the original create-token-copy effect (of a target, the source, the equipped creature,
+ * a chosen permanent or a randomly picked creature card) and [context] the resolution
  * context, both re-used so the copy's source/target still resolves on resume — mirroring
  * [CreateTokenCopyAuraHostContinuation].
  *

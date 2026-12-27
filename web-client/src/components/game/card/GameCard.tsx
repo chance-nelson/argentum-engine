@@ -54,6 +54,7 @@ import {
   getGrowthCounters,
   getFeatherCounters,
   getTimeCounters,
+  getFadeCounters,
   getCounterCount,
   PASSIVE_COUNTER_TYPES,
 } from '../board/shared'
@@ -512,7 +513,10 @@ function GameCardImpl({
   // while the window is up. Sources already offered in the decision's own menu are excluded —
   // those get the selection highlight and a click toggles them rather than opening a menu.
   const hasActiveDecision = hasPendingDecision && !(isManaPaymentWindow && !isValidDecisionSelection)
-  const isPlayable = interactive && hasLegalActions && (!isInCombatMode || !isCombatRoleCard) && !hasActiveDecision
+  // While targets are being picked a click never opens an action menu, and this highlight is the same
+  // blue as a legal target's: a card that merely has an action must not look like something to pick.
+  const isPlayable = interactive && hasLegalActions && (!isInCombatMode || !isCombatRoleCard) && !hasActiveDecision &&
+    !isInTargetingMode
 
   const cardImageUrl = faceDown
     ? faceDownImageUrl(card.faceDownMode)
@@ -929,6 +933,9 @@ function GameCardImpl({
 
     // Block all other interactions during crew mode
     if (isInTapForPowerMode) return
+
+    // While counters are being picked only the +/- buttons act: a card must not open its action menu over them.
+    if (store.counterDistributionState) return
 
     // Handle inline distribute mode - click to add damage
     if (isDistributeTarget && distributeRemaining > 0 && !distributeAtMax) {
@@ -2025,6 +2032,20 @@ function GameCardImpl({
         </div>
       )}
 
+      {/* Fade counter badge: counts down to its sacrifice, CR 702.32a */}
+      {battlefield && getFadeCounters(card) > 0 && (
+        <div style={{
+          ...styles.timeCounterBadge,
+          fontSize: responsive.badges.counterTextFontSize,
+          padding: responsive.badges.badgePadding,
+        }}>
+          <i className={`ms ms-${counterManaClass.FADE}`} style={{ fontSize: responsive.badges.counterIconFontSize }} />
+          <span style={{ fontWeight: 700 }}>
+            {getFadeCounters(card)}
+          </span>
+        </div>
+      )}
+
       {/* Feather counter badge (Soulcatchers' Aerie) */}
       {battlefield && getFeatherCounters(card) > 0 && (
         <div style={{
@@ -2600,8 +2621,8 @@ function GameCardImpl({
             sizing={{
               fontSize: effFont,
               padding: `1px ${Math.max(2, Math.round(effFont / 2))}px`,
-              // Tie the column's lift to the (also-scaled) P/T overlay so it stays just above it.
-              bottom: Math.round(responsive.badges.ptFontSize * 2.2),
+              // Just above the P/T box, whose 16px line keeps it 30px off the card's edge at any font size.
+              bottom: 32,
               gap: 1,
               borderRadius: Math.max(2, Math.round(effFont / 2.5)),
             }}
@@ -2917,6 +2938,8 @@ function GameCardImpl({
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 2,
+                  // The kind goes on its own line: names like "charge" don't fit beside the buttons.
+                  flexWrap: 'wrap',
                 }}
               >
                 {showLabel && (
@@ -2927,9 +2950,9 @@ function GameCardImpl({
                       fontWeight: 700,
                       textTransform: 'uppercase',
                       letterSpacing: '0.04em',
-                      marginRight: 2,
-                      minWidth: responsive.isMobile ? 22 : 28,
-                      textAlign: 'right',
+                      flexBasis: '100%',
+                      lineHeight: 1.1,
+                      textAlign: 'center',
                       whiteSpace: 'nowrap',
                     }}
                   >

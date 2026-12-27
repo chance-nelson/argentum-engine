@@ -30,9 +30,14 @@ import kotlinx.serialization.Serializable
  * over the same [CardNumericProperty] axis.
  */
 @Serializable
-data class TotalCap(val property: CardNumericProperty, val amount: DynamicAmount) {
+data class TotalCap(val property: CardNumericProperty, val amount: DynamicAmount) : TextReplaceable<TotalCap> {
     /** "total power 10 or less". */
     val description: String get() = "total ${property.description} ${amount.description} or less"
+
+    override fun applyTextReplacement(replacer: TextReplacer): TotalCap {
+        val newAmount = amount.applyTextReplacement(replacer)
+        return if (newAmount !== amount) copy(amount = newAmount) else this
+    }
 
     companion object {
         /** "… with total mana value [amount] or less". */
@@ -56,13 +61,9 @@ data class TotalCap(val property: CardNumericProperty, val amount: DynamicAmount
  * after the controller's own choices (CR 601.7b / 602.3b: the controller goes first, then the other
  * player).
  *
- * [TriggeringPlayer] and [ControllerOfTriggeringEntity] are the triggered-ability cases: a trigger
- * whose printed text hands the choice to somebody other than the ability's controller. They are two
- * cases rather than one because a trigger names its player in two different ways, exactly as
- * [com.wingedsheep.sdk.scripting.targets.EffectTarget] already splits `TriggeringEntity` from
- * `ControllerOfTriggeringEntity`: a step trigger's "that player" *is* the triggering entity, while
- * an enters trigger's "its controller" has to be read off the permanent that entered. Collapsing
- * them would make the right answer depend on the trigger's event shape rather than on the card.
+ * [TriggeringPlayer], [DefendingPlayer] and [ControllerOfTriggeringEntity] hand a triggered
+ * ability's choice to the player named by the event, the defender of the attacking creature,
+ * or the controller of the object that triggered the ability, respectively.
  *
  * The chooser is orthogonal to legality: target-finding and validation ignore it (they always run
  * relative to the controller) — except [ControllingOpponent], which binds the filter to the chosen
@@ -75,6 +76,13 @@ enum class TargetChooser {
     Opponent,
 
     /**
+     * "Target creature an opponent controls, and that opponent chooses target creature"
+     * (Mogg Assassin). The first target fixes the opponent, but places no restriction on
+     * which legal creature they may choose, including the one already chosen.
+     */
+    OpponentControllingFirstTarget,
+
+    /**
      * "Target creature **of an opponent's choice they control**" (Magus of the Arena, Preacher): the
      * ability's controller picks an opponent, and that opponent picks among what *they* control.
      * [Opponent] lets the chosen opponent pick anything the filter allows, so with three or more
@@ -83,9 +91,9 @@ enum class TargetChooser {
      * The one case that also narrows legality: only an opponent controlling a legal target can be
      * the one to choose, and the target has to stay under that opponent's control — at resolution,
      * and for any new target an effect gives it. Only a [TargetObject] with a single mandatory
-     * target and an `opponentControls()` filter takes it, and only the activated- and
-     * triggered-ability announcement paths honor it: at most one on an activated ability, the only
-     * target of a triggered one, never on a mode.
+     * target and an `opponentControls()` filter takes it, and only a non-modal spell's
+     * own targets and the activated- and triggered-ability announcement paths honor it: at most one
+     * on a spell or an activated ability, the only target of a triggered one, never on a mode.
      */
     ControllingOpponent,
 
@@ -96,6 +104,9 @@ enum class TargetChooser {
      * trigger that names a distinct player both land on the same case.
      */
     TriggeringPlayer,
+
+    /** "Target creature of defending player's choice" (Erithizon). The attacker determines the defender. */
+    DefendingPlayer,
 
     /**
      * The controller of the permanent that caused the trigger decides — "its controller chooses
@@ -144,8 +155,8 @@ sealed interface TargetRequirement : TextReplaceable<TargetRequirement> {
     /**
      * Who selects this requirement's target(s). Defaults to [TargetChooser.Controller]; set to
      * [TargetChooser.Opponent] for "… of an opponent's choice" wording. See [TargetChooser].
-     * Honored at announcement by the activated-ability path (Cuombajj Witches) and the
-     * triggered-ability path (Mausoleum Turnkey); a requirement whose chooser is an opponent should
+     * Honored at announcement by the activated-ability path (Cuombajj Witches), the triggered-ability
+     * path (Mausoleum Turnkey) and a non-modal spell's own targets (Evangelize); a requirement whose chooser is an opponent should
      * appear after the controller-chosen requirements in a script.
      */
     val chooser: TargetChooser get() = TargetChooser.Controller
@@ -212,8 +223,12 @@ data class TargetPlayer(
     override val unlimited: Boolean = false,
     override val id: String? = null,
     val restriction: Condition? = null,
-    private val descriptionOverride: String? = null
+    private val descriptionOverride: String? = null,
+    override val chooser: TargetChooser = TargetChooser.Controller
 ) : TargetRequirement {
+    init {
+        require(chooser == TargetChooser.Controller || chooser == TargetChooser.TriggeringPlayer)
+    }
     override val description: String = descriptionOverride
         ?: when {
             unlimited -> "any number of target players"
@@ -232,6 +247,11 @@ data class TargetPlayer(
  *
  * See [TargetPlayer.restriction] — [restriction] applies the same per-candidate gate, scoped to
  * opponents of the controller.
+ *
+ * [restriction] is a gate every candidate must pass, checked as the target is chosen and again on
+ * resolution (CR 608.2b). With [restrictionOnlyWhenChosen] it is checked only as the target is
+ * chosen: "target opponent who has more life than you do **as you activate this ability**" (Keeper
+ * of the Flame) stays a legal target when the comparison stops holding.
  */
 @SerialName("TargetOpponent")
 @Serializable
@@ -241,10 +261,21 @@ data class TargetOpponent(
     override val unlimited: Boolean = false,
     override val id: String? = null,
     val restriction: Condition? = null,
-    private val descriptionOverride: String? = null
+    private val descriptionOverride: String? = null,
+    override val chooser: TargetChooser = TargetChooser.Controller,
+    val restrictionOnlyWhenChosen: Boolean = false
 ) : TargetRequirement {
+    init {
+        require(chooser == TargetChooser.Controller || chooser == TargetChooser.Random)
+        require(chooser != TargetChooser.Random || isSingleMandatoryTarget(count, minCount, optional, unlimited, null)) {
+            RANDOM_CHOOSER_SHAPE
+        }
+        require(!restrictionOnlyWhenChosen || restriction != null) { "restrictionOnlyWhenChosen needs a restriction" }
+    }
+
     override val description: String = descriptionOverride
         ?: when {
+            chooser == TargetChooser.Random -> "target opponent chosen at random"
             unlimited -> "any number of target opponents"
             count == 1 -> "target opponent"
             else -> "target $count opponents"
@@ -291,7 +322,12 @@ data class AnyTarget(
 ) : TargetRequirement {
     override fun applyTextReplacement(replacer: TextReplacer): TargetRequirement {
         val replaced = filter.applyTextReplacement(replacer)
-        return if (replaced !== filter) copy(filter = replaced) else this
+        val newDynamicMaxCount = dynamicMaxCount?.applyTextReplacement(replacer)
+        val newDynamicMinCount = dynamicMinCount?.applyTextReplacement(replacer)
+        return if (replaced !== filter || newDynamicMaxCount !== dynamicMaxCount ||
+            newDynamicMinCount !== dynamicMinCount)
+            copy(filter = replaced, dynamicMaxCount = newDynamicMaxCount,
+                dynamicMinCount = newDynamicMinCount) else this
     }
 
     /** A [dynamicMinCount] is unknown until read and may resolve to 0, so the static floor is 0. */
@@ -576,6 +612,11 @@ data class TargetObject(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val ownerDistribution: OwnerDistribution? = null,
+    /** Include the caster's owner group and those opponents who meet this condition when the
+     * spell is cast. This controls the number of targets, not their legality at resolution. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val otherOwnerCondition: Condition? = null,
     /**
      * With [ownerDistribution], group the candidates by their *projected controller* instead of their
      * owner — "for each opponent, destroy target noncreature permanent that player controls" (Sylvan
@@ -698,14 +739,17 @@ data class TargetObject(
      * stays the *controller's* target either way (legality, respondability and CR 115 all still
      * run relative to the controller); only the selection decision is routed elsewhere
      * (and [TargetChooser.ControllingOpponent] also binds [filter] to the chosen opponent).
-     * [TargetChooser.TriggeringPlayer] and [TargetChooser.ControllerOfTriggeringEntity] are honored
+     * [TargetChooser.TriggeringPlayer], [TargetChooser.DefendingPlayer] and [TargetChooser.ControllerOfTriggeringEntity] are honored
      * on triggered abilities, [TargetChooser.Opponent] and [TargetChooser.ControllingOpponent] on
-     * triggered and activated ones; `CardLinter` fails a card that puts one in a context the engine
+     * triggered and activated ones and on a non-modal spell's own targets; `CardLinter` fails a card that puts one in a context the engine
      * doesn't route.
      */
     override val chooser: TargetChooser = TargetChooser.Controller
 ) : TargetRequirement {
     init {
+        require(otherOwnerCondition == null || (ownerDistribution != null && !distributeByController)) {
+            "An opposing owner's condition requires per-owner targets"
+        }
         require(!distributeByController || ownerDistribution != null) {
             "distributeByController only regroups an ownerDistribution requirement"
         }
@@ -774,7 +818,9 @@ data class TargetObject(
         val qualified = when {
             sameController -> "$base controlled by the same player"
             differentControllers && !perOpponent -> "$base controlled by different players"
-            sameOwner -> "${base.replace(" in a graveyard", "")} from a single graveyard"
+            sameOwner && base.endsWith(" in an opponent's graveyard") ->
+                base.removeSuffix(" in an opponent's graveyard") + " from one opponent's graveyard"
+            sameOwner -> "${base.removeSuffix(" in a graveyard")} from a single graveyard"
             sameCreatureType -> "$base that share a creature type"
             noSharedCreatureType -> "$base that share no creature types"
             sameCardType -> "$base that share a card type"
@@ -788,7 +834,15 @@ data class TargetObject(
 
     override fun applyTextReplacement(replacer: TextReplacer): TargetRequirement {
         val newFilter = filter.applyTextReplacement(replacer)
-        return if (newFilter !== filter) copy(filter = newFilter) else this
+        val newOwnerCondition = otherOwnerCondition?.applyTextReplacement(replacer)
+        val newDynamicMaxCount = dynamicMaxCount?.applyTextReplacement(replacer)
+        val newDynamicMinCount = dynamicMinCount?.applyTextReplacement(replacer)
+        val newTotalAtMost = totalAtMost?.applyTextReplacement(replacer)
+        return if (newFilter === filter && newOwnerCondition === otherOwnerCondition &&
+            newDynamicMaxCount === dynamicMaxCount && newDynamicMinCount === dynamicMinCount &&
+            newTotalAtMost === totalAtMost) this
+        else copy(filter = newFilter, otherOwnerCondition = newOwnerCondition, dynamicMaxCount = newDynamicMaxCount,
+            dynamicMinCount = newDynamicMinCount, totalAtMost = newTotalAtMost)
     }
 }
 

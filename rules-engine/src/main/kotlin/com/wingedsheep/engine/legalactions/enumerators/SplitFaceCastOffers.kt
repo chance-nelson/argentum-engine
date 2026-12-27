@@ -1,6 +1,9 @@
 package com.wingedsheep.engine.legalactions.enumerators
 
+import com.wingedsheep.engine.mechanics.cost.ManaSymbolCosts
 import com.wingedsheep.engine.core.CastSpell
+import com.wingedsheep.engine.handlers.EffectContext
+import com.wingedsheep.engine.handlers.effects.AnnouncedDivision
 import com.wingedsheep.engine.legalactions.EnumerationContext
 import com.wingedsheep.engine.legalactions.LegalAction
 import com.wingedsheep.engine.legalactions.surfacedRequirements
@@ -53,7 +56,7 @@ internal object SplitFaceCastOffers {
         if (!context.castTimingAllows(cardId, faceDef)) return
 
         // The half's own additional costs: an unpayable one makes the half uncastable.
-        val faceCosts = face.script.additionalCosts
+        val faceCosts = face.script.additionalCosts + ManaSymbolCosts.spell(state, faceDef.manaCost)
         val (costsPayable, costInfo) = if (faceCosts.isEmpty()) true to null
             else additionalCostPresentation(SpellCostEnumeration(context, cardId), faceCosts)
         if (!costsPayable) return
@@ -68,11 +71,11 @@ internal object SplitFaceCastOffers {
         val effectiveCost = pricing?.min ?: context.costCalculator.calculateFreeCastCost(state,
             faceDef, playerId, fromZone = com.wingedsheep.sdk.core.Zone.HAND, card = cardDef, spellId = cardId)
         val costByTargetCount = pricing?.byCountStrings()
-        if (!context.manaSolver.canPay(state, playerId, effectiveCost, precomputedSources = cachedSources)) return
+        if (!context.canPayForSpell(state, effectiveCost, context.paymentForFace(cardId, faceDef))) return
 
         val autoTapPreview = if (context.skipAutoTapPreview) null else {
             context.manaSolver
-                .solve(state, playerId, effectiveCost, precomputedSources = cachedSources)
+                .solve(state, playerId, effectiveCost, spellContext = context.paymentForFace(cardId, faceDef), precomputedSources = cachedSources)
                 ?.sources?.map { it.entityId }
         }
         val manaCostString = effectiveCost.toString()
@@ -133,12 +136,28 @@ internal object SplitFaceCastOffers {
             return
         }
 
+        // The chosen half alone announces its division alongside its targets (CR 709.3a, 601.2d).
+        val division = AnnouncedDivision.ofSpell(face.script.spellEffect)
+        val total = division?.let {
+            AnnouncedDivision.total(
+                state, it, EffectContext(sourceId = cardId, controllerId = playerId),
+                context.predicateEvaluator.amounts, face.script.castTimeCaptures
+            )
+        }
+        val announced = division?.takeIf {
+            AnnouncedDivision.mustBeAnnouncedAtCast(it) || (!face.manaCost.hasX && (total ?: 0) > 0)
+        }
         result.add(
             LegalAction(
                 actionType = "CastSpell",
                 description = description,
                 action = CastSpell(playerId, cardId, faceIndex = faceIndex, castFused = castFused, useWithoutPayingManaCost = useWithoutPayingManaCost),
                 validTargets = firstInfo.validTargets,
+                requiresDamageDistribution = announced != null,
+                totalDamageToDistribute = total,
+                minDamagePerTarget = announced?.let(AnnouncedDivision::minPerTarget),
+                distributionUnit = announced?.let(AnnouncedDivision::unit),
+                distributionTargetGroup = announced?.let { AnnouncedDivision.groupIndex(it, targetReqs) },
                 requiresTargets = true,
                 targetCount = firstInfo.maxTargets,
                 minTargets = firstInfo.minTargets,

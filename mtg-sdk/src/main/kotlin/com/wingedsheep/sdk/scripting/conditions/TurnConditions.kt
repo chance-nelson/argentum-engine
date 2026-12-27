@@ -264,7 +264,7 @@ data object YouWereAttackedThisStep : Condition {
  * it doesn't matter what happens to the attacking creatures"). Resolution-only: outside a
  * `Triggers.<player>.attacks(…)` firing there are no such creatures and it is false.
  *
- * Closest neighbours: [SourceAttackedPlayerThisTurn] asks it of the source creature across the
+ * Closest neighbours: [SourceAttackedPlayer] asks it of the source creature across the
  * whole turn (a second combat would blur which declaration this trigger saw), and
  * [YouWereAttackedThisStep] asks it of every attacker in the step, live.
  */
@@ -324,14 +324,27 @@ data class PlayerAttackedWithCreaturesThisTurn(
  *
  * Negate via `Conditions.Not(...)` for "didn't attack you that turn" (Faramir, Prince of Ithilien).
  */
-@SerialName("PlayerAttackedPlayerThisTurn")
+@SerialName("PlayerAttackedPlayer")
 @Serializable
-data class PlayerAttackedPlayerThisTurn(
+data class PlayerAttackedPlayer(
     val attacker: Player,
-    val defender: Player = Player.You
+    val defender: Player = Player.You,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val lastOwnTurn: Boolean = false,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val attackerFilter: GameObjectFilter? = null,
 ) : Condition {
     override val description: String =
-        "if ${attacker.description} attacked ${defender.description} this turn"
+        "if ${attacker.description} attacked ${defender.description} " +
+            (attackerFilter?.let { "with ${it.description} " } ?: "") +
+            if (lastOwnTurn) "during their last turn" else "this turn"
+
+    override fun applyTextReplacement(replacer: TextReplacer): Condition {
+        val newFilter = attackerFilter?.applyTextReplacement(replacer)
+        return if (newFilter === attackerFilter) this else copy(attackerFilter = newFilter)
+    }
 }
 
 /**
@@ -656,9 +669,15 @@ data class PermanentTypeEnteredBattlefieldThisTurn(
 data class PermanentPutIntoZoneFromBattlefieldThisTurn(
     val toZone: Zone = Zone.GRAVEYARD,
     val cardType: CardType? = null,
-    val player: Player = Player.You
+    val player: Player = Player.You,
+    /**
+     * True for "a land [player] **controlled** was put into **a** graveyard": counts by who last
+     * controlled the permanent instead of whose graveyard it reached (The Lady of Otaria).
+     */
+    val byController: Boolean = false
 ) : Condition {
     init {
+        require(!byController || toZone == Zone.GRAVEYARD) { "byController is tracked for GRAVEYARD only" }
         require(toZone == Zone.GRAVEYARD || toZone == Zone.HAND) {
             "PermanentPutIntoZoneFromBattlefieldThisTurn tracks GRAVEYARD and HAND only, not $toZone"
         }
@@ -667,6 +686,7 @@ data class PermanentPutIntoZoneFromBattlefieldThisTurn(
     override val description: String
         get() {
             val what = cardType?.let { anA(it.displayName) } ?: "a permanent"
+            if (byController) return "if $what ${player.description} controlled was put into a graveyard from the battlefield this turn"
             val verb = if (toZone == Zone.HAND) "returned to" else "put into"
             return "if $what was $verb ${player.possessive} ${toZone.noun} from the battlefield this turn"
         }
@@ -1033,8 +1053,13 @@ data class PlayerHasCitysBlessing(val player: Player = Player.You) : Condition {
 data class PlayerHasDesignation(
     val player: Player = Player.You,
     val designation: PlayerDesignation,
+    /** Freeze the holder at the beginning of this turn, before anyone can take the title. */
+    val atTurnStart: Boolean = false,
 ) : Condition {
-    override val description: String = when (designation) {
+    override val description: String = if (atTurnStart) {
+        val title = if (designation == PlayerDesignation.MONARCH) "the monarch" else "the initiative"
+        "if ${player.description} held $title as the turn began"
+    } else when (designation) {
         PlayerDesignation.MONARCH -> when (player) {
             Player.You -> "if you're the monarch"
             Player.AnOpponent, Player.EachOpponent -> "if an opponent is the monarch"
@@ -1046,6 +1071,20 @@ data class PlayerHasDesignation(
             else -> "if ${player.description} has the initiative"
         }
     }
+}
+
+/**
+ * Resolution-time condition: "[player] can gain life" — no "can't gain life" effect applies to them.
+ * A cost that has a player gain life can't be paid with one who can't (CR 119.7). A replacement
+ * ("gains no life instead", `PreventLifeGain.replacesOnly`) doesn't make this false.
+ *
+ * A plural [player] is existential: [Player.AnOpponent] / [Player.EachOpponent] ask whether at least
+ * one opponent can. Always false in static-ability (projection) contexts.
+ */
+@SerialName("PlayerCanGainLife")
+@Serializable
+data class PlayerCanGainLife(val player: Player = Player.You) : Condition {
+    override val description: String = "if ${player.description} can gain life"
 }
 
 // =============================================================================

@@ -33,6 +33,7 @@ import com.wingedsheep.engine.state.components.identity.HasMorphAbilityComponent
 import com.wingedsheep.engine.state.components.identity.OwnerComponent
 import com.wingedsheep.engine.state.components.player.EnteredPermanentRecord
 import com.wingedsheep.engine.state.components.player.PermanentsEnteredUnderControlThisTurnComponent
+import com.wingedsheep.sdk.core.AbilityFlag
 import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.core.Keyword
@@ -133,7 +134,7 @@ class AffectsFilterResolverStatePredicateTest : FunSpec({
             .with(ControllerComponent(controller))
         extras.forEach { component ->
             @Suppress("UNCHECKED_CAST")
-            c = c.copy(components = c.components + (component::class.java to component))
+            c = c.withComponent(component)
         }
         return c
     }
@@ -159,7 +160,7 @@ class AffectsFilterResolverStatePredicateTest : FunSpec({
             opponent to container(playerB, equipmentCard(playerB)),
         ))
         val projected = mapOf(stolen to MutableProjectedValues(
-            controllerId = playerA, types = mutableSetOf("ARTIFACT")
+            controllerId = playerA, types = CopyOnWriteSet(setOf("ARTIFACT"))
         ))
         val filter = lower(GroupFilter((GameObjectFilter.Artifact or GameObjectFilter.Creature.tapped()).youControl()))
         resolver.resolveAffectedEntities(state, source, filter, projected) shouldContainExactlyInAnyOrder setOf(stolen, tapped)
@@ -761,6 +762,24 @@ class AffectsFilterResolverStatePredicateTest : FunSpec({
         )
         val matched = resolver.resolveAffectedEntities(state, loyaltyOnly, filterWith(StatePredicate.HasAnyCounter))
         matched shouldContainExactlyInAnyOrder setOf(loyaltyOnly, p1p1)
+    }
+
+    test("CanReceiveCounter reads the prohibitions projected so far, all-kinds and kind-scoped") {
+        val (open, sealed, noPlus, noMinus) = List(4) { EntityId.generate() }
+        val state = battlefield(listOf(open, sealed, noPlus, noMinus).map { it to container(playerA, creature(playerA)) })
+        fun values(keyword: String) = MutableProjectedValues().apply {
+            types.add("CREATURE")
+            keywords.add(keyword)
+        }
+        val matched = resolver.resolveAffectedEntities(
+            state, open, filterWith(StatePredicate.CanReceiveCounter(CounterType.PLUS_ONE_PLUS_ONE)),
+            mapOf(
+                sealed to values(AbilityFlag.CANT_RECEIVE_COUNTERS.name),
+                noPlus to values(ProjectedState.cantReceiveCountersKeyword(CounterType.PLUS_ONE_PLUS_ONE)),
+                noMinus to values(ProjectedState.cantReceiveCountersKeyword(CounterType.MINUS_ONE_MINUS_ONE)),
+            )
+        )
+        matched shouldContainExactlyInAnyOrder setOf(open, noMinus)
     }
 
     test("HasCounter(LOYALTY) matches only creatures with that specific counter type") {

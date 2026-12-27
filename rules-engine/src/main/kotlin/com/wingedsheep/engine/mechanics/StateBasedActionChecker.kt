@@ -37,7 +37,8 @@ class StateBasedActionChecker(
      * destruction replaced by "instead sacrifice this Aura and that land gains indestructible"
      * (Crackling Emergence). It is part of the same event, so it runs before the next pass looks.
      */
-    private val effectExecutor: ((GameState, Effect, EffectContext) -> EffectResult)? = null
+    private val effectExecutor: ((GameState, Effect, EffectContext) -> EffectResult)? = null,
+    private val cards: com.wingedsheep.engine.registry.CardRegistry? = null
 ) {
     /**
      * Backward-compatible constructor used by existing call sites.
@@ -53,15 +54,23 @@ class StateBasedActionChecker(
          */
         finishAbandonedResolution: (GameState) -> ExecutionResult,
         effectExecutor: ((GameState, Effect, EffectContext) -> EffectResult)? = null
-    ) : this(buildDefaultRegistry(zones, decisionHandler, cardRegistry, finishAbandonedResolution), effectExecutor)
+    ) : this(buildDefaultRegistry(zones, decisionHandler, cardRegistry, finishAbandonedResolution), effectExecutor, cardRegistry)
+
+    fun refreshText(state: GameState): GameState =
+        cards?.let { GraveyardText.refresh(state, it) } ?: state
 
     /**
      * Check and apply all state-based actions until none apply.
      * Returns the new state and all events that occurred.
+     *
+     * With [stopAfterPlayerLoss], stops after a pass in which a player lost, for the caller to detect
+     * what triggered on it and call again: the next pass moves the Auras enchanting that player, and
+     * "when enchanted player loses the game" (Curse of Vengeance) triggers on one of them.
      */
     fun checkAndApply(
         state: GameState,
-        pendingTriggerSources: Set<com.wingedsheep.engine.state.ObjectRef> = emptySet()
+        pendingTriggerSources: Set<com.wingedsheep.engine.state.ObjectRef> = emptySet(),
+        stopAfterPlayerLoss: Boolean = false
     ): ExecutionResult {
         var currentState = state
         val allEvents = mutableListOf<GameEvent>()
@@ -95,6 +104,7 @@ class StateBasedActionChecker(
                 return ExecutionResult.success(drawnState, allEvents + drawEvent)
             }
 
+            currentState = refreshText(currentState)
             val result = checkOnce(currentState, pendingTriggerSources)
 
             // If an SBA needs player input (e.g., legend rule choice), return paused; if one was
@@ -116,10 +126,13 @@ class StateBasedActionChecker(
             currentState = riders.newState
             allEvents.addAll(riders.events)
             iterations++
-        } while (actionsApplied)
+        } while (actionsApplied && !(stopAfterPlayerLoss && riders.events.any(::isPlayerLoss)))
 
         return ExecutionResult.success(currentState, allEvents)
     }
+
+    /** A player lost or, having conceded, left the game. */
+    fun isPlayerLoss(event: GameEvent): Boolean = event is PlayerLostEvent || event is PlayerLeftGameEvent
 
     /** Run the replacement riders [pass] queued, so the next pass sees their result. */
     private fun runReplacementRiders(pass: ExecutionResult): ExecutionResult {
@@ -151,7 +164,7 @@ class StateBasedActionChecker(
             }
 
             newState = result.newState
-            events.addAll(result.events)
+            if (result.events.isNotEmpty()) events.addAll(result.events)
         }
 
         val result = ExecutionResult.success(newState, events)

@@ -1,8 +1,11 @@
 package com.wingedsheep.engine.state
 
+import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.core.TurnPart
 import com.wingedsheep.sdk.dsl.Conditions
+import com.wingedsheep.sdk.scripting.BlockingAssumption
+import com.wingedsheep.sdk.scripting.CanBlockAsThough
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.GrantHexproofFromToGroup
 import com.wingedsheep.sdk.scripting.ProtectionScope
@@ -25,6 +28,8 @@ import com.wingedsheep.sdk.scripting.effects.SkipDuration
 import com.wingedsheep.sdk.scripting.effects.SkipStepOrPhaseEffect
 import com.wingedsheep.sdk.scripting.filters.unified.GroupFilter
 import com.wingedsheep.sdk.scripting.predicates.CardPredicate
+import com.wingedsheep.sdk.scripting.predicates.CombatDeed
+import com.wingedsheep.sdk.scripting.predicates.StatePredicate
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 import com.wingedsheep.sdk.scripting.values.CardNumericProperty
@@ -86,6 +91,19 @@ class RetiredSdkTypeLiftTest : FunSpec({
         lifted(replacement, old("RedirectTokenCreationController")) shouldBe expected
     }
 
+    test("one more Treasure becomes an additional Treasure token") {
+        val treasure = com.wingedsheep.sdk.scripting.EventPattern.TokenCreationEvent(
+            tokenFilter = GameObjectFilter.Artifact.withSubtype("Treasure")
+        )
+        lifted(
+            com.wingedsheep.sdk.scripting.ReplacementEffect.serializer(),
+            old(
+                "ModifyTokenCount", "modifier" to JsonPrimitive(1),
+                "appliesTo" to json.encodeToJsonElement(com.wingedsheep.sdk.scripting.EventPattern.serializer(), treasure),
+            )
+        ) shouldBe com.wingedsheep.sdk.scripting.CreateAdditionalToken("Treasure", inheritTapped = true, appliesTo = treasure)
+    }
+
     test("the name-not-shared predicates become a negated SharesNameWithYourCard") {
         lifted(CardPredicate.serializer(), old("NameNotSharedWithControlledToken")) shouldBe
             CardPredicate.Not(CardPredicate.SharesNameWithYourCard(GameObjectFilter.Token, excludeSelf = false))
@@ -111,6 +129,28 @@ class RetiredSdkTypeLiftTest : FunSpec({
             TriggeringEntityWas(GameObjectFilter.Any.withSubtype(Subtype("Demon")))
         lifted(Condition.serializer(), old("TriggeringEntityHadCardType", "cardType" to JsonPrimitive("CREATURE"))) shouldBe
             TriggeringEntityWas(GameObjectFilter.Creature)
+    }
+
+    test("the sacrificed-permanent checks become one filter over either permanent sacrificed, a fixed word staying fixed") {
+        val condition = Condition.serializer()
+        fun either(filter: GameObjectFilter) = Conditions.Any(
+            Conditions.SacrificedPermanentMatches(filter, 0), Conditions.SacrificedPermanentMatches(filter, 1)
+        )
+        fun hadSubtype(vararg fields: Pair<String, JsonElement>) =
+            lifted(condition, old("SacrificedPermanentHadSubtype", "subtype" to JsonPrimitive("Goblin"), *fields))
+        hadSubtype() shouldBe either(GameObjectFilter.Any.withSubtype("Goblin"))
+        hadSubtype("fixedWord" to JsonPrimitive(false)) shouldBe either(GameObjectFilter.Any.withSubtype("Goblin"))
+        hadSubtype("fixedWord" to JsonPrimitive(true)) shouldBe either(GameObjectFilter.Any.withSubtype("Goblin", fixedWord = true))
+        lifted(condition, old("SacrificedPermanentWasLegendary")) shouldBe either(GameObjectFilter.Any.legendary())
+        lifted(condition, old("SacrificedPermanentWasSuspected")) shouldBe either(GameObjectFilter.Any.suspected())
+    }
+
+    test("the one keyword an attacker is treated as lacking becomes a set of one") {
+        val current = CanBlockAsThough(GameObjectFilter.Creature, BlockingAssumption.AttackerLacks(Keyword.SHADOW))
+        val now = json.encodeToJsonElement(StaticAbility.serializer(), current).jsonObject
+        val saved = JsonObject(now + ("assumption" to old("AttackerLacks", "keyword" to JsonPrimitive("SHADOW"))))
+        lifted(StaticAbility.serializer(), saved) shouldBe current
+        RetiredSdkTypeLift.lift(now) shouldBeSameInstanceAs now
     }
 
     test("the card-type entry count becomes the filter-shaped one, keeping its player") {
@@ -277,6 +317,23 @@ class RetiredSdkTypeLiftTest : FunSpec({
             com.wingedsheep.sdk.scripting.effects.PlayAdditionalLandsEffect(DynamicAmount.Fixed(2))
     }
 
+    test("a retired bare-number redirection capacity becomes a Fixed amount, and the stored shield keeps its number") {
+        val effect = com.wingedsheep.sdk.scripting.effects.RedirectNextDamageEffect(
+            protectedTargets = listOf(EffectTarget.Self), redirectTo = EffectTarget.Controller, amount = DynamicAmount.Fixed(3)
+        )
+        val encoded = json.encodeToJsonElement(Effect.serializer(), effect).jsonObject
+        lifted(Effect.serializer(), JsonObject(encoded + ("amount" to JsonPrimitive(3)))) shouldBe effect
+
+        val shield = com.wingedsheep.engine.mechanics.layers.SerializableModification.RedirectNextDamage(EntityId.of("player"), amount = 3)
+        val serializer = com.wingedsheep.engine.mechanics.layers.SerializableModification.serializer()
+        lifted(serializer, json.encodeToJsonElement(serializer, shield).jsonObject) shouldBe shield
+    }
+
+    test("the retired hexproof suppressor becomes the keyword form with hexproof") {
+        lifted(com.wingedsheep.sdk.scripting.StaticAbility.serializer(), old("SuppressHexproofForGroup")) shouldBe
+            com.wingedsheep.sdk.scripting.SuppressTargetingKeywordForGroup()
+    }
+
     test("the retired sacrifice trackers become a filtered PermanentsSacrificedThisTurn, keeping the player") {
         val opponents = json.encodeToJsonElement(
             com.wingedsheep.sdk.scripting.references.Player.serializer(),
@@ -295,6 +352,11 @@ class RetiredSdkTypeLiftTest : FunSpec({
         // A current tracker passes through untouched.
         val current = tracker("CARDS_DRAWN")
         RetiredSdkTypeLift.lift(current) shouldBe current
+    }
+
+    test("the block history since your last upkeep becomes CombatSinceYourLastUpkeep") {
+        lifted(StatePredicate.serializer(), old("BlockedOrWasBlockedSinceLastUpkeep")) shouldBe
+            StatePredicate.CombatSinceYourLastUpkeep(setOf(CombatDeed.BLOCKED, CombatDeed.WAS_BLOCKED))
     }
 
     test("the retired role-specific owners become OwnerOf over the entity they named") {

@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.mechanics.stack
 
+import com.wingedsheep.engine.mechanics.targeting.ControllerProtection
 import com.wingedsheep.engine.mechanics.targeting.TypeQualityProtection
 import com.wingedsheep.engine.handlers.effects.TargetResolutionUtils.toEntityId
 
@@ -11,7 +12,6 @@ import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.handlers.SourceTypeTargeting
 import com.wingedsheep.engine.handlers.TargetingSourceType
-import com.wingedsheep.engine.mechanics.ControllerGrants
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.engine.mechanics.targeting.HexproofSuppression
 import com.wingedsheep.engine.mechanics.targeting.SourceKindProtection
@@ -19,7 +19,6 @@ import com.wingedsheep.engine.mechanics.targeting.UntargetableByRules
 import com.wingedsheep.engine.mechanics.targeting.PlayerTargetRestriction
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.ZoneKey
-import com.wingedsheep.engine.state.components.battlefield.CantBeTargetedByOpponentAbilitiesComponent
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.ControllerComponent
 import com.wingedsheep.engine.state.components.stack.*
@@ -79,6 +78,7 @@ internal class ResolutionTargetValidator(
         resolution: EffectContext? = null,
         /** [TargetsComponent.targetingAttachmentHost] — the source's host when these targets were chosen. */
         targetingAttachmentHost: EntityId? = null,
+        requiredControllers: Map<EntityId, EntityId> = emptyMap(),
     ): List<ChosenTarget> {
         // Always project state for shroud/hexproof checks (Rule 702.18, 702.11)
         val projected = state.projectedState
@@ -103,8 +103,16 @@ internal class ResolutionTargetValidator(
             targetingAttachmentHost = targetingAttachmentHost,
         )
 
+        val restricted = UntargetableByRules.targetingProhibited(state, targetingSourceType, sourceId)
         val individuallyLegal = targets.indices.filter { index ->
             val target = targets[index]
+            if (target is ChosenTarget.Permanent && target.entityId in requiredControllers) {
+                val req = getRequirementForTargetIndex(index, targetRequirements) as? TargetObject
+                if (req?.differentControllers == true && req.dynamicMaxCount != null &&
+                    projected.getController(target.entityId) != requiredControllers[target.entityId]
+                ) return@filter false
+            }
+            if (restricted && (target is ChosenTarget.Player || target is ChosenTarget.Permanent)) return@filter false
             anyTargetStillMatches(state, projected, index, target, targetRequirements, predicateContext) &&
                 when (target) {
                     is ChosenTarget.Player ->
@@ -241,7 +249,7 @@ internal class ResolutionTargetValidator(
      *
      * The per-opponent distribution shape ("for each opponent, up to one target creature that player
      * controls" — `dynamicMaxCount` set) is excluded: there each target is tied to its own player, so a
-     * control change makes only the moved creature illegal, and which one moved isn't recorded here.
+     * control change makes only the moved creature illegal, as checked by [validateTargets].
      * A target that already left the battlefield contributes no controller.
      */
     private fun targetsSharingAController(
@@ -322,7 +330,7 @@ internal class ResolutionTargetValidator(
             !state.isOpponentOf(target.playerId, controllerId)) return false
         val restriction = when (requirement) {
             is TargetPlayer -> requirement.restriction
-            is TargetOpponent -> requirement.restriction
+            is TargetOpponent -> requirement.restriction.takeUnless { requirement.restrictionOnlyWhenChosen }
             else -> null
         }
         // A trigger's restriction may read Player.TriggeringPlayer ("another target player", The Lord of Pain).
@@ -369,7 +377,7 @@ internal class ResolutionTargetValidator(
             state, projected, target, entityController, controllerId, sourceId, sourceColors, targetingSourceType,
             getRequirementForTargetIndex(index, targetRequirements), sourceSubtypes
         ) &&
-            passesProtection(state, projected, target, entityController, controllerId, sourceId, sourceColors, sourceSubtypes) &&
+            passesProtection(state, projected, target, controllerId, sourceId, sourceColors, sourceSubtypes) &&
             stillMatchesRequirementFilter(
                 state, projected, index, target.entityId, Zone.BATTLEFIELD, targetRequirements, predicateContext
             )
@@ -388,8 +396,7 @@ internal class ResolutionTargetValidator(
         requirement: TargetRequirement?,
         sourceSubtypes: Set<String>
     ): Boolean {
-        // Check shroud — can't be targeted by anyone (Rule 702.18)
-        if (projected.hasKeyword(target.entityId, "SHROUD")) return false
+        if (HexproofSuppression.shroudStops(state, projected, target.entityId, controllerId, predicateEvaluator)) return false
 
         // "Can't be the target of spells" (Lurker) — spells only, so an ability
         // resolving against the same permanent is unaffected. Mirrors the cast-time
@@ -435,17 +442,12 @@ internal class ResolutionTargetValidator(
             return false
         }
 
-        // Check can't-be-targeted-by-abilities (Shanna, Sisay's Legacy)
-        if (targetingSourceType != TargetingSourceType.SPELL &&
-            entityController != null && state.isOpponentOf(controllerId, entityController)) {
-            if (ControllerGrants.isActiveOn<CantBeTargetedByOpponentAbilitiesComponent>(
-                    state,
-                    target.entityId,
-                    predicateEvaluator = predicateEvaluator
-                )
-            ) {
-                return false
-            }
+        // Can't be the target of abilities your opponents control (Shanna, Sisay's Legacy)
+        if (SourceTypeTargeting.cantBeTargetedByOpponentAbility(
+                state, target.entityId, sourceId, controllerId, targetingSourceType, predicateEvaluator
+            )
+        ) {
+            return false
         }
 
         // Artifact Ward family: can't be the target of abilities from sources of a
@@ -467,7 +469,6 @@ internal class ResolutionTargetValidator(
         state: GameState,
         projected: ProjectedState,
         target: ChosenTarget.Permanent,
-        entityController: EntityId?,
         controllerId: EntityId,
         sourceId: EntityId?,
         sourceColors: Set<Color>,
@@ -515,12 +516,7 @@ internal class ResolutionTargetValidator(
             ) != null
         ) return false
 
-        // Check protection from each opponent (Rule 702.16e)
-        if (projected.hasKeyword(target.entityId, "PROTECTION_FROM_EACH_OPPONENT") &&
-            entityController != null && state.isOpponentOf(controllerId, entityController)) {
-            return false
-        }
-        return true
+        return ControllerProtection.matchedQuality(state, projected, target.entityId, controllerId) == null
     }
 
     /**

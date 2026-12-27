@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.handlers.effects.permanent.attachments
 
+import com.wingedsheep.engine.state.components.identity.withTextChangesOf
 import com.wingedsheep.engine.core.GameEvent
 import com.wingedsheep.engine.core.PermanentAttachedEvent
 import com.wingedsheep.engine.handlers.EffectContext
@@ -53,7 +54,9 @@ object AttachmentMover {
         if (attachmentId == hostId) return false
         val battlefield = state.getBattlefield()
         if (attachmentId !in battlefield) return false
-        val hostZone = EnchantRestriction.zoneOf(state, hostId) ?: return false
+        // EnchantRestriction checks player protection and enchant player/opponent separately.
+        val hostZone = if (hostId in state.activePlayers) Zone.BATTLEFIELD
+            else EnchantRestriction.zoneOf(state, hostId) ?: return false
         val card = state.getEntity(attachmentId)?.get<CardComponent>() ?: return false
         val projected = state.projectedState
         if (projected.isBattle(attachmentId)) return false
@@ -147,6 +150,7 @@ object AttachmentMover {
         if (projected.hasLostAllAbilities(equipmentId)) return true
         val card = container.get<CardComponent>() ?: return true
         val restrictions = cardRegistry.getCard(card.cardDefinitionId)?.staticAbilities
+            ?.withTextChangesOf(state, equipmentId)
             ?.filterIsInstance<EquipmentAttachRestriction>()
             .orEmpty()
         if (restrictions.isEmpty()) return true
@@ -199,6 +203,23 @@ object AttachmentMover {
             newState = stopBeingACreatureWhileAttached(newState, attachmentId, hostId, fallbackControllerId)
         }
 
+        // An as-attached choice belongs to the move, before state-based checks and
+        // trigger processing. Reaffirming the current host already returned above.
+        val riders = state.activeReplacementSource(attachmentId)?.replacementEffects.orEmpty()
+            .filterIsInstance<com.wingedsheep.sdk.scripting.OnEnterRun>()
+            .filter { it.appliesTo is com.wingedsheep.sdk.scripting.EventPattern.BecomesAttachedEvent }
+            .map {
+                com.wingedsheep.engine.replacement.PendingReplacementRider(
+                    effect = it.effect,
+                    hostId = attachmentId,
+                    controllerId = state.projectedState.getController(attachmentId) ?: fallbackControllerId,
+                    subjectId = hostId,
+                    asAttachedSource = newState.objectRef(attachmentId),
+                )
+            }
+        if (riders.isNotEmpty()) {
+            newState = newState.copy(pendingReplacementRiders = newState.pendingReplacementRiders + riders)
+        }
         val container = newState.getEntity(attachmentId)
         events += PermanentAttachedEvent(
             attachmentId = attachmentId,

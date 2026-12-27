@@ -82,16 +82,18 @@ class Settler(
      * was created from (CR 729.5), and the main game settles in turn: its own triggers and
      * state-based actions only see the events of its own game. The events returned are every
      * game's, in order, for the players to see.
+     *
+     * [before] is the state the action started from ([StaticControlChanges]).
      */
-    fun settle(executed: ExecutionResult): ExecutionResult {
-        val settled = settleThisGame(executed)
+    fun settle(executed: ExecutionResult, before: GameState): ExecutionResult {
+        val settled = settleThisGame(executed, before)
         if (settled.outcome is Outcome.Rejected || !settled.state.gameOver) return settled
         val ended = subgames?.takeIf { settled.state.mainGame != null }?.end(settled.state) ?: return settled
-        val main = settle(ended)
+        val main = settle(ended, ended.state)
         return main.copy(events = settled.events + main.events)
     }
 
-    private fun settleThisGame(executed: ExecutionResult): ExecutionResult {
+    private fun settleThisGame(executed: ExecutionResult, before: GameState): ExecutionResult {
         if (executed.outcome is Outcome.Rejected) return executed
         if (executed.state.gameOver) return executed.copy(state = executed.state.withoutPendingTriggers())
         val current = restartIfRequested(executed)
@@ -106,18 +108,25 @@ class Settler(
         // An action that entered permanents outside an effect instruction (a resolving permanent
         // spell, a land play) is one event: a "the next time …" grant it spent is done. A paused
         // action may still be mid-event, so its grants wait for the answer to settle.
-        val state = if (result.state.pendingDecision == null) {
+        val afterAction = if (result.state.pendingDecision == null) {
             com.wingedsheep.engine.replacement.ActiveReplacements.purgeSpent(result.state)
         } else result.state
+        val state = if (result.events.any { it is ZoneChangeEvent }) sbaChecker.refreshText(afterAction) else afterAction
         // A lone priority pass changes nothing on the board, so there is nothing to detect,
         // check, or put on the stack. Skip the full SBA and poll sweep on the engine's most
         // frequent action.
         if (state.pendingTriggers.isEmpty() && state.triggersBeingPlaced.isEmpty() &&
             result.events.all { it is PriorityChangedEvent }) return result
 
+        // A restarted game shares no permanents with the one it replaced.
+        val (announced, announcedEvents) = if (current !== executed) state to result.events
+            else StaticControlChanges.publish(before, state, result.events)
+
         // A permanent asked what to copy as it's turned face up hasn't finished turning face up:
         // its turn-up event waits on the question, so what triggers on it sees the copy.
-        val (parked, events) = com.wingedsheep.engine.handlers.effects.TurnedFaceUpChoice.park(state, result.events)
+        val (asked, unasked) = com.wingedsheep.engine.handlers.effects.TurnedFaceUpChoice.park(announced, announcedEvents)
+        // Nor have the first tokens of an instruction that stopped at a later one: they enter together.
+        val (parked, events) = com.wingedsheep.engine.handlers.effects.token.TokenEntryGroups.holdEntries(asked, unasked)
 
         // Once the triggers are queued, a Siege's defeat trigger spares it on its own (CR 704.5v);
         // the pre-detection marker combat damage armed is spent.
@@ -150,7 +159,7 @@ class Settler(
         if (checked.step != Step.CLEANUP) return drained.copy(state = checked)
         val acted = checked.stack.isNotEmpty() || drained.events.size > eventsBeforeDrain
         if (acted) return drained.copy(state = checked.withPriority(activePlayer))
-        val nextTurn = settleThisGame(turnManager.passTurn(checked))
+        val nextTurn = settleThisGame(turnManager.passTurn(checked), checked)
         return nextTurn.copy(events = drained.events + nextTurn.events)
     }
 
@@ -161,7 +170,7 @@ class Settler(
      */
     private fun startSubgame(main: GameState, mainEvents: List<GameEvent>): ExecutionResult {
         val started = subgames!!.start(main)
-        val sub = settleThisGame(started)
+        val sub = settleThisGame(started, started.state)
         return sub.copy(events = mainEvents + sub.events)
     }
 
@@ -218,17 +227,20 @@ class Settler(
     /** Queue every trigger [events] caused, including those of a step they began. */
     private fun detect(state: GameState, events: List<GameEvent>): GameState {
         var working = ControlHistory.record(CounterHistory.record(state, events), events)
+        if (events.isEmpty()) return working.enqueue(emptyList())
+        val indexed = working
+        val index = triggerDetector.indexTriggers(indexed)
         val checkpoint = state.attackDeclarationCheckpoint()
         val declarationEvents = checkpoint?.events.orEmpty().toSet()
         val provisional = events.filter { it in declarationEvents }
         val triggers = if (provisional.isEmpty()) {
-            triggerDetector.detectTriggers(working, events).toMutableList()
+            triggerDetector.detectTriggers(working, events, index).toMutableList()
         } else {
             // No priority occurs before payment; keep these triggers queued but individually
             // reversible, without erasing triggers from later mana abilities on cancellation.
-            (triggerDetector.detectTriggers(working, provisional).map {
+            (triggerDetector.detectTriggers(working, provisional, index).map {
                 it.copy(attackDeclarationId = checkpoint!!.id)
-            } + triggerDetector.detectTriggers(working, events.filter { it !in declarationEvents })).toMutableList()
+            } + triggerDetector.detectTriggers(working, events.filter { it !in declarationEvents }, index)).toMutableList()
         }
 
         val stepChanged = events.filterIsInstance<StepChangedEvent>().lastOrNull()
@@ -237,7 +249,9 @@ class Settler(
             if (consumedIds.isNotEmpty()) working = working.removeDelayedTriggers(consumedIds)
             triggers += delayed
             working.activePlayerId?.let { activePlayer ->
-                triggers += triggerDetector.detectPhaseStepTriggers(working, stepChanged.newStep, activePlayer)
+                triggers += triggerDetector.detectPhaseStepTriggers(
+                    working, stepChanged.newStep, activePlayer, index.takeIf { working === indexed }
+                )
             }
         }
         return working.enqueue(triggers)
@@ -255,17 +269,22 @@ class Settler(
             if (!resuming) {
                 val sba = sbaChecker.checkAndApply(
                     state,
-                    state.pendingTriggers.mapNotNull { it.objectReferences.origin }.toSet()
+                    state.pendingTriggers.mapNotNull { it.objectReferences.origin }.toSet(),
+                    stopAfterPlayerLoss = true
                 )
-                events += sba.events
-                state = sba.state
+                val (afterSba, sbaEvents) = StaticControlChanges.publish(state, sba.state, sba.events)
+                events += sbaEvents
+                state = afterSba
                 // SBA-caused triggers join the queue whether or not the SBA stopped for a choice (the
                 // legend rule); the ones already waiting stay put until the choice is answered.
-                state = ControlHistory.record(CounterHistory.record(state, sba.events), sba.events)
-                state = state.enqueue(triggerDetector.detectTriggers(state, sba.events))
+                state = ControlHistory.record(CounterHistory.record(state, sbaEvents), sbaEvents)
+                state = state.enqueue(triggerDetector.detectTriggers(state, sbaEvents))
                 if (sba.outcome is Outcome.Rejected) return ExecutionResult(state, events, sba.outcome)
                 if (sba.pendingDecision != null) return ExecutionResult.propagatePause(state, events)
                 if (state.gameOver) return ExecutionResult.success(state.withoutPendingTriggers(), events)
+
+                // The checks stopped there; what triggered on the loss is queued, so finish them.
+                if (sbaEvents.any(sbaChecker::isPlayerLoss)) continue
 
                 state = stateTriggerPoller.queueTriggered(state)
 

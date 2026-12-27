@@ -1,5 +1,7 @@
 package com.wingedsheep.engine.handlers.effects.zones
 
+import com.wingedsheep.engine.state.components.identity.withTextChangesOf
+import com.wingedsheep.engine.state.components.identity.functioningCardDefinition
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
@@ -53,10 +55,8 @@ object EntryLocks {
         }
         for (sourceId in state.getBattlefield()) {
             val container = state.getEntity(sourceId) ?: continue
-            if (container.has<FaceDownComponent>()) continue
-            val card = container.get<CardComponent>() ?: continue
-            val cardDef = cardRegistry.getCard(card.cardDefinitionId) ?: continue
-            for (ability in cardDef.script.staticAbilities) {
+            val cardDef = state.functioningCardDefinition(sourceId, cardRegistry) ?: continue
+            for (ability in cardDef.script.staticAbilities.withTextChangesOf(state, sourceId)) {
                 val lock = when (ability) {
                     is CantEnterTheBattlefield -> ability
                     is ConditionalStaticAbility -> {

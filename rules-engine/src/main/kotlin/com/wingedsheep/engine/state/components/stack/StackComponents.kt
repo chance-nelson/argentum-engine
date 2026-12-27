@@ -11,7 +11,9 @@ import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.AbilityId
 import com.wingedsheep.sdk.scripting.ChoiceSlot
 import com.wingedsheep.sdk.scripting.effects.Effect
+import com.wingedsheep.sdk.scripting.targets.TargetObject
 import com.wingedsheep.sdk.scripting.targets.TargetRequirement
+import com.wingedsheep.sdk.scripting.values.DynamicAmount
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import com.wingedsheep.sdk.dsl.sneak
@@ -65,7 +67,7 @@ data class SpellOnStackComponent(
     val entryKeywordGrants: List<EntryKeywordGrant> = emptyList(),
     /**
      * An effect made this stack object uncounterable — "target spell can't be countered" (Vexing
-     * Shusher, `MakeSpellUncounterableEffect`). Kept on the stack object rather than the card so it
+     * Shusher, `MakeSpellUncounterableEffect`), or the mana spent on it did (Cavern of Souls). Kept on the stack object rather than the card so it
      * ends when the spell leaves the stack (CR 400.7): a spell bounced to hand and recast is
      * counterable again. Not copied (CR 707.2): a copy of the spell is unprotected.
      */
@@ -87,6 +89,8 @@ data class SpellOnStackComponent(
      * "if the gift was(n't) promised" riders can read it — see StackResolver.
      */
     val giftRecipient: EntityId? = null,
+    /** The opponent who chose the mode, recorded by the casting continuation. */
+    val modeChooserId: EntityId? = null,
     /**
      * Card-definition names of the cards revealed from hand and **spliced** onto this spell
      * (CR 702.47a), in the order their text was added. Each one's `spellEffect` is executed after the
@@ -133,6 +137,8 @@ data class SpellOnStackComponent(
      * `StatePredicate.WasCast(nthSpellThisTurn)` — Second Guess.
      */
     val castOrdinalThisTurn: Int? = null,
+    /** Sacrifice scheduled by the timing permission actually used to cast this permanent. */
+    val flashSacrificeAtStep: Step? = null,
     /**
      * Which alternative casting cost paid for this spell (CR 118.9), or null for a normal cast.
      * The individual `was*` flags below drive *rules* behaviour (warp exiles, evoke sacrifices,
@@ -185,6 +191,8 @@ data class SpellOnStackComponent(
      * with this creature's delve ability" (Soulflayer). Empty when delve paid nothing.
      */
     val delvedCards: Map<EntityId, Long> = emptyMap(),
+    /** Track the exiled objects so an escaped permanent links only those still in exile. */
+    val escapedWith: Map<EntityId, Long> = emptyMap(),
     /**
      * Last-known information (CR 113.7a) for each convoker in [convokedCreatures] that has left the
      * battlefield since it convoked this spell, stamped by `ZoneTransitionService` at the moment it
@@ -209,6 +217,12 @@ data class SpellOnStackComponent(
      * "the revealed card's power". Empty when the spell carried no reveal cost.
      */
     val revealedAsCostSnapshots: List<EntitySnapshot> = emptyList(),
+    /**
+     * Cards put from exile into a graveyard to pay this spell's additional cost
+     * (`Costs.additional.PutFromExileIntoGraveyard(...)`), read at resolution via
+     * [com.wingedsheep.sdk.scripting.targets.EffectTarget.PutIntoGraveyardAsCost].
+     */
+    val putIntoGraveyardAsCostSnapshots: List<EntitySnapshot> = emptyList(),
     /**
      * Entity ids of the cards exiled to pay this spell's additional exile cost
      * (`Costs.additional.ExileCards(...)`), recorded at payment time (CR 601.2h). The spell
@@ -311,7 +325,9 @@ data class SpellOnStackComponent(
      * card via the `captureAtCast` DSL. A copy (CR 707.10) wasn't cast, so it keeps only the
      * captures an announced division's pool reads (`AnnouncedDivision.poolCaptures`).
      */
-    val castTimeValues: Map<String, Int> = emptyMap()
+    val castTimeValues: Map<String, Int> = emptyMap(),
+    /** "Your next spell has …" keywords, effective for this stack object only. */
+    val castKeywordGrants: Set<Keyword> = emptySet(),
 ) : Component {
     /** The player who cast this spell, whoever controls it now. Meaningless for a copy, which nobody cast. */
     val castBy: EntityId get() = originalCasterId ?: casterId
@@ -500,11 +516,19 @@ data class ActivatedAbilityOnStackComponent(
      */
     val discardedAsCostCards: List<EntityId> = emptyList(),
     /**
+     * Mana costs of the cards milled to pay this activation's cost, captured as it was paid so a
+     * later move of the card changes nothing (Charmed Pendant). Read by `ManaColorSource.MilledSymbols`.
+     */
+    val milledAsCostManaCosts: List<com.wingedsheep.sdk.core.ManaCost> = emptyList(),
+    /** The activated-ability counterpart of [SpellOnStackComponent.putIntoGraveyardAsCostSnapshots]. */
+    val putIntoGraveyardAsCostSnapshots: List<EntitySnapshot> = emptyList(),
+    /**
      * How many counters this activation's costs removed, read at resolution as
      * [com.wingedsheep.sdk.scripting.values.DynamicAmount.CountersRemovedAsCost] ("the number of
      * aim counters removed this way", Hankyu). Zero when the costs removed none.
      */
     val countersRemovedAsCost: Int = 0,
+    val lifePaid: Int = 0,
     /**
      * Counters (kind → count) the source had the moment a self-exile /
      * self-sacrifice cost was paid (CR 113.7a). Captured before the cost wipes them so the
@@ -520,6 +544,12 @@ data class ActivatedAbilityOnStackComponent(
      * the same battlefield object.
      */
     val lastKnownSourceSnapshot: EntitySnapshot? = null,
+    /**
+     * The zone the ability was activated from — what [lastKnownSourceSnapshot] is a snapshot *of*,
+     * so "an ability from a creature" (a permanent, Interdict) can tell a sacrificed creature from a
+     * creature card that exiled itself from a graveyard.
+     */
+    val activatedFrom: Zone = Zone.BATTLEFIELD,
     /**
      * Entity ids of the Equipment/Auras that were attached to the source when a self-sacrifice /
      * self-exile cost was paid (CR 113.7a). Captured before the cost wipes the source's
@@ -539,6 +569,7 @@ data class ActivatedAbilityOnStackComponent(
      * Null for every ability without that cost. Mirrors [lastKnownSourceCounters].
      */
     val revealedNotedCreatureType: String? = null,
+    val revealedOpponent: EntityId? = null,
     /** Optional human-readable description from `ActivatedAbility.descriptionOverride`,
      *  used when displaying the ability on the stack instead of the auto-generated effect text. */
     val descriptionOverride: String? = null,
@@ -642,6 +673,10 @@ data class TargetsComponent(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val targetingAttachmentHost: EntityId? = null,
+    /** "For each opponent, ... that player controls" binds a target to the specified player. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val requiredControllers: Map<EntityId, EntityId> = emptyMap(),
 ) : Component {
 
     /**
@@ -659,6 +694,7 @@ data class TargetsComponent(
         val fresh = capture(state, newTargets, targetRequirements)
         return fresh.copy(
             targetingAttachmentHost = targetingAttachmentHost,
+            requiredControllers = fresh.requiredControllers - keptIds + requiredControllers.filterKeys { it in keptIds },
             targetEntryStamps = fresh.targetEntryStamps - keptIds + targetEntryStamps.filterKeys { it in keptIds },
             targetObjectRefs = fresh.targetObjectRefs - keptIds + targetObjectRefs.filterKeys { it in keptIds },
         )
@@ -696,6 +732,13 @@ data class TargetsComponent(
         ): TargetsComponent = TargetsComponent(
             targets = targets,
             targetRequirements = targetRequirements,
+            requiredControllers = if (targetRequirements.any {
+                it is TargetObject && it.differentControllers && it.dynamicMaxCount is DynamicAmount.PlayerCount
+            }) {
+                targets.filterIsInstance<ChosenTarget.Permanent>().mapNotNull { target ->
+                    state.projectedState.getController(target.entityId)?.let { target.entityId to it }
+                }.toMap()
+            } else emptyMap(),
             targetingAttachmentHost = sourceId?.let {
                 state.getEntity(it)
                     ?.get<com.wingedsheep.engine.state.components.battlefield.AttachedToComponent>()?.targetId
@@ -841,6 +884,7 @@ data class CastThisWayEntryRiderComponent(
     val entersWithCounter: com.wingedsheep.sdk.core.CounterType? = null,
     val addedSubtype: String? = null,
     val grantedAbility: com.wingedsheep.sdk.scripting.TriggeredAbility? = null,
+    val exileOnLeave: Boolean = false,
     /** The grant's filters; the permanent enters tapped when it matches every one as it enters. */
     val entersTapped: List<com.wingedsheep.sdk.scripting.GameObjectFilter> = emptyList(),
 ) : Component
@@ -867,3 +911,7 @@ data class EntryControllerComponent(val playerId: EntityId) : Component
  */
 @Serializable
 data class CipherEncodeChoiceComponent(val creatureId: EntityId) : Component
+
+/** A face-down permanent or card, or a spell cast face down: it has none of its card's abilities (CR 708.2). */
+val com.wingedsheep.engine.state.ComponentContainer.isFaceDownObject: Boolean
+    get() = has<com.wingedsheep.engine.state.components.identity.FaceDownComponent>() || get<SpellOnStackComponent>()?.castFaceDown == true

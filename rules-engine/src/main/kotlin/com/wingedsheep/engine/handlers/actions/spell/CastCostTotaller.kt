@@ -106,27 +106,23 @@ internal class CastCostTotaller(
                 announced = action.costLeg,
             )
         )
-        var effectiveCost = baseCost(state, action, cardDef, cardComponent, playForFree, castingFromCommandZone, calc)
-            ?: return null
-
-        // Add kicker/offspring mana cost if kicked (only for mana-based kicker/offspring; not
-        // applicable with alternative costs).
-        if (!playForFree && !action.useAlternativeCost) {
-            // Summed over every declared cost: "Kicker [A] and/or [B]" kicked with both pays both
-            // (CR 702.33b); a single-cost declaration is the one-element case.
-            val kickerManaCost = optionalCostsManaPaid(
-                declaredOptionalCosts(
-                    action,
-                    com.wingedsheep.engine.mechanics.OffspringGrants.effectiveOptionalCosts(
-                        state, action.cardId, cardDef, action.playerId, cardRegistry, predicateEvaluator
-                    )
-                ),
-                action.declaredCostTimes
-            )
-            if (kickerManaCost != null) {
-                effectiveCost = ManaCost(effectiveCost.symbols + kickerManaCost.symbols)
-            }
-        }
+        // Kicker, offspring, etc. are owed even on free and alternative casts (CR 118.8, 118.9d).
+        // Include every declared cost before spell-wide reductions, with {X} at its announced value
+        // (CR 601.2f). The amount of mana still owed doesn't change the X read by the effect.
+        val declaredMana = if (action.declaredCostSlot == null) null else optionalCostsManaPaid(
+            declaredOptionalCosts(
+                action,
+                com.wingedsheep.engine.mechanics.OffspringGrants.effectiveOptionalCosts(
+                    state, action.cardId, cardDef, action.playerId, cardRegistry, predicateEvaluator, action.faceIndex
+                )
+            ),
+            action.declaredCostTimes, action.declaredSecondCostTimes
+        )?.withXAs(action.xValue ?: 0)
+        var minimumMana = 0
+        val pricing = calc.withDeclaredMana(declaredMana) { minimumMana = it }
+        var effectiveCost = baseCost(
+            state, action, cardDef, cardComponent, playForFree, castingFromCommandZone, pricing
+        ) ?: return null
 
         // Per-mode additional mana cost (e.g., Feed the Cycle "pay {B}" mode). With choose-N
         // (rule 700.2h), the additional mana cost of every chosen mode stacks, and escalate's
@@ -185,6 +181,12 @@ internal class CastCostTotaller(
         // (Torgaar, Explosive Singularity, the Marches): the declared picks take generic mana off.
         if (cardDef != null && action.additionalCostPayment != null) {
             for (cost in CastCharacteristics.scriptForCast(cardDef, action).additionalCosts) {
+                val atom = (cost as? AdditionalCost.Atom)?.atom
+                if (atom is com.wingedsheep.sdk.scripting.costs.CostAtom.RemoveCounters && atom.reductionPerCounter > 0) {
+                    // Validation requires the distributed removals to total the announced X.
+                    val count = action.additionalCostPayment.distributedCounterRemovals.sumOf { it.count }
+                    effectiveCost = effectiveCost.reduceGeneric(count * atom.reductionPerCounter)
+                }
                 if (cost is AdditionalCost.AnyNumberForCostReduction) {
                     val picks = AnyNumberForCostReductionCostKind.chosen(cost, action.additionalCostPayment)
                     val reduction = picks.size * cost.reductionPerUnit
@@ -213,7 +215,10 @@ internal class CastCostTotaller(
         if (runtimeReduction != null) {
             effectiveCost = effectiveCost.reduceGeneric(runtimeReduction.genericReduction)
         }
-        return effectiveCost
+        // Minimum mana is locked in before any costs are paid, including tapping or
+        // sacrificing the permanent that sets the minimum.
+        return costCalculator.applyMinimum(state, action.playerId, action.cardId, effectiveCost, minimumMana,
+            action.xValue, action.paymentStrategy)
     }
 
     /**
@@ -301,7 +306,7 @@ internal class CastCostTotaller(
         state.getEntity(action.cardId)
             ?.get<PlayWithFixedAlternativeManaCostComponent>()
             ?.takeIf { it.appliesTo(state, action.playerId) }
-            ?.costFor(castFaceName(state, action, cardDef))
+            ?.costFor(castFaceName(state, action, cardDef), action.useOtherFixedCost)
 
     /** The name of the alternative face [action] casts — a `cardFaces` entry or a modal DFC's back — or null for the primary. */
     private fun castFaceName(state: GameState, action: CastSpell, cardDef: CardDefinition?): String? =
@@ -334,7 +339,8 @@ internal class CastCostTotaller(
         return when {
             // "Without paying its mana cost" is a {0} alternative cost (CR 118.9): increases still
             // land on it, and reductions then take them back off (CR 601.2f).
-            playForFree && castSpell != null -> calc.calculateFreeCastCost(
+            castSpell != null && (playForFree || zoneResolver.graveyardGrantAdditionalCost(state, action)
+                is AdditionalCost.PayLifeEqualToManaValueOfSpell) -> calc.calculateFreeCastCost(
                 state,
                 castSpell,
                 action.playerId,
@@ -462,6 +468,16 @@ internal class CastCostTotaller(
         return alternativeBases.firstOrNull { (type, base) -> base(AlternativeBaseQuery(state, action, cardDef, type, costCalculator)) != null }?.first
     }
 
+    /**
+     * Whether an alternative cost this cast names is one it can pay. A cast priced some other way (free, for a fixed
+     * cost, as a face) never consults its base, but the spell would still record that cost as paid.
+     */
+    fun namesAvailableAlternative(state: GameState, action: CastSpell, cardDef: CardDefinition?): Boolean {
+        val named = action.alternativeCostType?.takeIf { action.useAlternativeCost } ?: return true
+        if (cardDef == null) return false
+        return alternativeBases.first { it.first == named }.second(AlternativeBaseQuery(state, action, cardDef, named, costCalculator)) != null
+    }
+
     private class AlternativeBaseQuery(
         val state: GameState,
         val action: CastSpell,
@@ -480,8 +496,9 @@ internal class CastCostTotaller(
     // Priced from the zone the card is cast from, like the plain cast, so zone-scoped modifiers
     // ("spells cast from graveyards cost {2} more") land on a flashback / mayhem / disturb cast too.
     private fun AlternativeBaseQuery.priced(base: ManaCost): ManaCost =
-        calc.calculateEffectiveCostWithAlternativeBase(
-            state, spell, base, playerId, action.targets.map { it.toEntityId() },
+        calc.calculateEffectiveCost(
+            state, spell, playerId, action.targets.map { it.toEntityId() },
+            baseCost = base, declaredCostSlot = action.declaredCostSlot,
             fromZone = if (zoneResolver.hasCommanderCastPermission(state, playerId, cardId)) Zone.COMMAND
                 else castSourceZone(state, cardId),
             announcedX = action.xValue,
@@ -506,7 +523,9 @@ internal class CastCostTotaller(
         // Flashback — printed, granted per-entity by Archmage's Newt, or granted to the whole
         // graveyard by a battlefield static (Iroh, Grand Lotus).
         AlternativeCostType.FLASHBACK to {
-            FlashbackGrants.effectiveFlashback(state, cardId, cardDef, playerId, cardRegistry, predicateEvaluator)
+            FlashbackGrants.effectiveFlashback(
+                state, cardId, cardDef, playerId, cardRegistry, predicateEvaluator, action.flashbackAbility
+            )
                 ?.takeIf { zoneResolver.hasFlashbackPermission(state, playerId, cardId) }
                 ?.let { priced(it.cost) }
         },
@@ -520,7 +539,7 @@ internal class CastCostTotaller(
         // Harmonize — printed or granted at runtime (Songcrafter Mage). The per-creature power
         // reduction is applied afterward via alternativePayment.
         AlternativeCostType.HARMONIZE to {
-            HarmonizeGrants.effectiveHarmonize(state, cardId, cardDef)
+            HarmonizeGrants.effectiveHarmonize(state, cardId, cardDef, action.harmonizeAbility)
                 ?.takeIf { zoneResolver.hasHarmonizePermission(state, playerId, cardId) }
                 ?.let { priced(it.cost) }
         },
@@ -603,7 +622,8 @@ internal class CastCostTotaller(
         AlternativeCostType.EMERGE to {
             EmergeCasts.effectiveEmerge(state, cardId, cardDef, playerId, cardRegistry, predicateEvaluator)?.let {
                 EmergeCasts.reduceForSacrifice(
-                    priced(it.cost), state, action.additionalCostPayment?.sacrificedPermanents?.firstOrNull()
+                    priced(it.cost), state, action.additionalCostPayment?.sacrificedPermanents?.firstOrNull(),
+                    offering = it.offeringType != null
                 )
             }
         },
@@ -629,7 +649,7 @@ internal class CastCostTotaller(
         // Blitz (CR 702.152a — hand, or a graveyard cast permission restricted to blitz). The bundled
         // non-mana half (Tenacious Underdog's "Pay 2 life") is paid with the additional costs.
         AlternativeCostType.BLITZ to {
-            cardDef.keywordAbilities.filterIsInstance<KeywordAbility.Blitz>().firstOrNull()
+            com.wingedsheep.engine.mechanics.mana.GrantedKeywordResolver(cardRegistry).blitz(state, playerId, cardDef, cardId)
                 ?.takeIf { zoneResolver.hasBlitzPermission(state, playerId, cardId) }
                 ?.let { priced(it.cost) }
         },
@@ -673,7 +693,7 @@ internal class CastCostTotaller(
         // is priced here; the grant's non-mana half (Conspiracy Unraveler's "collect evidence 10") is
         // paid with the other additional costs.
         AlternativeCostType.GRANTED to {
-            calc.findAlternativeCastingCosts(state, playerId, cardDef).firstOrNull()?.let { priced(it.manaCost) }
+            calc.chosenAlternativeCastingCost(state, action, spell)?.let { priced(it.manaCost) }
         },
     )
 
@@ -765,6 +785,7 @@ internal class CastCostTotaller(
     private companion object {
         /** The alternative costs a split half can be cast for besides escape, which prices its face itself. */
         val FACE_ALTERNATIVES = setOf(
+            AlternativeCostType.GRANTED,
             AlternativeCostType.FLASHBACK, AlternativeCostType.BEAM_ME_UP, AlternativeCostType.HARMONIZE, AlternativeCostType.MAYHEM,
         )
         val GRAVEYARD_ROUTES = setOf(

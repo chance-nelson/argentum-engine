@@ -20,9 +20,11 @@ internal fun AnswerContinuation.objectReferences(): ObjectReferenceEnvironment? 
     }
     is EffectEntryChoiceContinuation -> context.objectReferences
     is EffectEntryPaymentContinuation -> context.objectReferences
+    is EffectEntryDevourContinuation -> context.objectReferences
     is EffectDiscardDestinationContinuation -> context.objectReferences
     is EffectDiscardOrderContinuation -> context.objectReferences
     is KeywordActionOrderContinuation -> context.objectReferences
+    is CastWhileSearchingContinuation -> context.objectReferences
     is CostPaymentMillOrderContinuation -> inner.objectReferences
     is PayOrSufferMillOrderContinuation -> inner.objectReferences
     is CounterUnlessPaysContinuation -> objectReferences
@@ -60,8 +62,7 @@ internal fun AnswerContinuation.objectReferences(): ObjectReferenceEnvironment? 
     is PreventNextDamageLeavingAmountContinuation -> context.objectReferences
     is RedirectDamageSourceContinuation -> objectReferences
     is DamageReplacementContinuation -> context?.objectReferences
-    is OptionalRedirectEffectContinuation -> effectContext.objectReferences
-    is CopyForChosenPossibleTargetContinuation -> effectContext.objectReferences
+    is CopyForPossibleTargetsContinuation -> effectContext.objectReferences
     is EachPlayerDiscardsOrLoseLifeContinuation -> objectReferences
     is DrawUpToContinuation -> objectReferences
     is StaticDrawReplacementContinuation -> objectReferences
@@ -133,6 +134,7 @@ internal fun AutomaticContinuation.objectReferences(): ObjectReferenceEnvironmen
     is SpliceTailContinuation -> objectReferences
     is ModalChosenModeTailContinuation -> objectReferences
     is CreateTokenCopyRemainingContinuation -> context.objectReferences
+    is ResumeSearchAfterCastContinuation -> context.objectReferences
     is EffectProgram -> effectContext.objectReferences
     is GatedActionContinuation -> effectContext.objectReferences
     is ForEachContinuation -> effectContext.objectReferences
@@ -159,9 +161,11 @@ internal fun AnswerContinuation.withObjectReferences(refs: ObjectReferenceEnviro
     })
     is EffectEntryChoiceContinuation -> copy(context = context.copy(objectReferences = refs))
     is EffectEntryPaymentContinuation -> copy(context = context.copy(objectReferences = refs))
+    is EffectEntryDevourContinuation -> copy(context = context.copy(objectReferences = refs))
     is EffectDiscardDestinationContinuation -> copy(context = context.copy(objectReferences = refs))
     is EffectDiscardOrderContinuation -> copy(context = context.copy(objectReferences = refs))
     is KeywordActionOrderContinuation -> copy(context = context.copy(objectReferences = refs))
+    is CastWhileSearchingContinuation -> copy(context = context.copy(objectReferences = refs))
     is CostPaymentMillOrderContinuation -> copy(inner = inner.copy(objectReferences = refs))
     is PayOrSufferMillOrderContinuation -> copy(inner = inner.copy(objectReferences = refs))
     is CounterUnlessPaysContinuation -> copy(objectReferences = refs)
@@ -199,8 +203,7 @@ internal fun AnswerContinuation.withObjectReferences(refs: ObjectReferenceEnviro
     is PreventNextDamageLeavingAmountContinuation -> copy(context = context.copy(objectReferences = refs))
     is RedirectDamageSourceContinuation -> copy(objectReferences = refs)
     is DamageReplacementContinuation -> copy(context = context?.copy(objectReferences = refs))
-    is OptionalRedirectEffectContinuation -> copy(effectContext = effectContext.copy(objectReferences = refs))
-    is CopyForChosenPossibleTargetContinuation -> copy(effectContext = effectContext.copy(objectReferences = refs))
+    is CopyForPossibleTargetsContinuation -> copy(effectContext = effectContext.copy(objectReferences = refs))
     is EachPlayerDiscardsOrLoseLifeContinuation -> copy(objectReferences = refs)
     is DrawUpToContinuation -> copy(objectReferences = refs)
     is StaticDrawReplacementContinuation -> copy(objectReferences = refs)
@@ -272,6 +275,7 @@ internal fun AutomaticContinuation.withObjectReferences(refs: ObjectReferenceEnv
     is SpliceTailContinuation -> copy(objectReferences = refs)
     is ModalChosenModeTailContinuation -> copy(objectReferences = refs)
     is CreateTokenCopyRemainingContinuation -> copy(context = context.copy(objectReferences = refs))
+    is ResumeSearchAfterCastContinuation -> copy(context = context.copy(objectReferences = refs))
     is EffectProgram -> copy(effectContext = effectContext.copy(objectReferences = refs))
     is GatedActionContinuation -> copy(effectContext = effectContext.copy(objectReferences = refs))
     is ForEachContinuation -> copy(effectContext = effectContext.copy(objectReferences = refs))

@@ -259,23 +259,13 @@
                         "intoBackFace": true
                     },
                     "effect": {
-                        "type": "Composite",
-                        "effects": [
-                            {
-                                "type": "AddMana",
-                                "color": "RED",
-                                "amount": {
-                                    "type": "Fixed",
-                                    "amount": 2
-                                }
-                            },
-                            {
-                                "type": "RetainUnspentMana",
-                                "colors": [
-                                    "RED"
-                                ]
-                            }
-                        ]
+                        "type": "AddMana",
+                        "color": "RED",
+                        "amount": {
+                            "type": "Fixed",
+                            "amount": 2
+                        },
+                        "expiry": "KEPT_UNTIL_END_OF_TURN"
                     },
                     "descriptionOverride": "When this creature transforms into Deadly Dancer, add {R}{R}. Until end of turn, you don't lose this mana as steps and phases end."
                 }
@@ -10719,7 +10709,12 @@
                                 {
                                     "type": "TargetObject",
                                     "filter": {
-                                        "baseFilter": "ctrl:opponent",
+                                        "baseFilter": {
+                                            "controllerPredicate": {
+                                                "type": "ControllerNot",
+                                                "predicate": "ControlledByYou"
+                                            }
+                                        },
                                         "zone": "Stack"
                                     }
                                 }
@@ -15271,7 +15266,7 @@
                     "to": "Graveyard"
                 },
                 "effect": {
-                    "type": "MoveAllLastKnownCounters",
+                    "type": "PutSameCounters",
                     "target": {
                         "type": "BoundVariable",
                         "name": "t0"
@@ -17389,24 +17384,45 @@
     "oracleText": "Until end of turn, target creature becomes a blue Serpent with base power and toughness 5/5.",
     "script": {
         "spellEffect": {
-            "type": "BecomeCreature",
-            "target": {
-                "type": "BoundVariable",
-                "name": "t0"
-            },
-            "power": {
-                "type": "Fixed",
-                "amount": 5
-            },
-            "toughness": {
-                "type": "Fixed",
-                "amount": 5
-            },
-            "creatureTypes": [
-                "Serpent"
-            ],
-            "colors": [
-                "BLUE"
+            "type": "Composite",
+            "effects": [
+                {
+                    "type": "SetCreatureSubtypes",
+                    "subtypes": [
+                        "Serpent"
+                    ],
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "duration": "EndOfTurn"
+                },
+                {
+                    "type": "ChangeColor",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "colors": [
+                        "BLUE"
+                    ]
+                },
+                {
+                    "type": "SetBaseStats",
+                    "target": {
+                        "type": "BoundVariable",
+                        "name": "t0"
+                    },
+                    "power": {
+                        "type": "Fixed",
+                        "amount": 5
+                    },
+                    "toughness": {
+                        "type": "Fixed",
+                        "amount": 5
+                    },
+                    "duration": "EndOfTurn"
+                }
             ]
         },
         "targetRequirements": [
@@ -19448,7 +19464,15 @@
                     "space": {
                         "type": "IterationSpace.Group",
                         "filter": {
-                            "baseFilter": "creature ctrl:opponent"
+                            "baseFilter": {
+                                "cardPredicates": [
+                                    "IsCreature"
+                                ],
+                                "controllerPredicate": {
+                                    "type": "ControllerNot",
+                                    "predicate": "ControlledByYou"
+                                }
+                            }
                         }
                     },
                     "body": {
@@ -19474,7 +19498,10 @@
                                 "counterType": "SLIME"
                             }
                         ],
-                        "controllerPredicate": "ControlledByOpponent"
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
                     },
                     "from": "Battlefield",
                     "to": "Graveyard"
@@ -19531,7 +19558,15 @@
             {
                 "type": "GrantDynamicStats",
                 "filter": {
-                    "baseFilter": "creature ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "powerBonus": {
                     "type": "Multiply",
@@ -22008,7 +22043,15 @@
             {
                 "type": "TargetObject",
                 "filter": {
-                    "baseFilter": "creature ctrl:opponent"
+                    "baseFilter": {
+                        "cardPredicates": [
+                            "IsCreature"
+                        ],
+                        "controllerPredicate": {
+                            "type": "ControllerNot",
+                            "predicate": "ControlledByYou"
+                        }
+                    }
                 },
                 "id": "t1"
             }

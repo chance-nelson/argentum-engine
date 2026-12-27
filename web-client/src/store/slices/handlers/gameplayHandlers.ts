@@ -131,6 +131,8 @@ type RawCardsRevealedEvent = {
   imageUris: readonly (string | null)[]
   source: string | null
   cardOwnerIds?: readonly EntityId[]
+  /** Client-side only: set by [mergeCardsRevealedEvents] when the merged events' revealers differ. */
+  multipleRevealers?: boolean
   fromZone?: string | null
   toZone?: string | null
 }
@@ -182,6 +184,7 @@ function mergeCardsRevealedEvents(
     imageUris,
     source: sources.length === 1 ? sources[0]! : null,
     ...(needOwners ? { cardOwnerIds } : {}),
+    ...(sameRevealer ? {} : { multipleRevealers: true }),
     fromZone: sameTransition ? first.fromZone ?? null : null,
     toZone: sameTransition ? first.toZone ?? null : null,
   }
@@ -421,9 +424,9 @@ function processStateUpdate(
   // instead of taking the first and silently dropping the rest.
   const cardsRevealedEventRaw = mergeCardsRevealedEvents(cardsRevealedEvents)
 
-  // A single effect can reveal cards from more than one player at once (Psychic Battle: each
-  // player reveals their top card). The event carries per-card owners in that case; derive a
-  // "revealed by the viewing player?" flag per card so the overlay can tag each one.
+  // The event carries per-card owners when any card isn't the revealing player's own (Psychic
+  // Battle, "target player reveals a card"); derive a "belongs to the viewing player?" flag per
+  // card so the overlay can say whose cards they are.
   const cardsRevealedEvent = cardsRevealedEventRaw
     ? {
         ...cardsRevealedEventRaw,
@@ -636,7 +639,8 @@ function processStateUpdate(
   const coinFlipEvents = msg.events.filter((e) => e.type === 'coinFlipped') as {
     type: 'coinFlipped'
     playerId: EntityId
-    won: boolean
+    heads: boolean
+    won: boolean | null
     sourceId: EntityId
     sourceName: string
     ignored?: boolean
@@ -650,7 +654,8 @@ function processStateUpdate(
     newCoinFlipAnimations.push({
       id: `coin-${event.sourceId}-${Date.now()}-${index}`,
       sourceName: event.sourceName,
-      won: isOpponent ? !event.won : event.won,
+      heads: event.heads,
+      won: event.won,
       isOpponent,
       startTime: Date.now() + index * 200,
       ignored: event.ignored ?? false,
@@ -746,6 +751,8 @@ function processStateUpdate(
     interactionEpoch: msg.interactionEpoch ?? null,
     legalActions: msg.legalActions.map((action) => ({ ...action, interactionEpoch: msg.interactionEpoch ?? null })),
     pendingDecision: autoAnswer ? null : msg.pendingDecision ?? null,
+    // An open card menu sits above the decision UI, so a new question closes it.
+    ...(msg.pendingDecision && msg.pendingDecision.id !== state.pendingDecision?.id ? { selectedCardId: null } : {}),
     autoAnswerPending: autoAnswer != null,
     opponentDecisionStatus: msg.opponentDecisionStatus ?? null,
     nextStopPoint: msg.nextStopPoint ?? null,
@@ -805,7 +812,7 @@ function processStateUpdate(
            msg.pendingDecision.nonSelectableOptions ?? []
          )
           ? null
-          : { cardIds: filteredReveal.cardIds, cardNames: filteredReveal.cardNames, imageUris: filteredReveal.imageUris, source: filteredReveal.source, isYourReveal: filteredReveal.revealingPlayerId === playerId, revealingPlayerId: filteredReveal.revealingPlayerId, fromZone: filteredReveal.fromZone ?? null, toZone: filteredReveal.toZone ?? null, ...(filteredReveal.cardOwnerIsYours ? { cardOwnerIsYours: filteredReveal.cardOwnerIsYours } : {}), ...(filteredReveal.cardOwnerIds ? { cardOwnerIds: filteredReveal.cardOwnerIds } : {}) })
+          : { cardIds: filteredReveal.cardIds, cardNames: filteredReveal.cardNames, imageUris: filteredReveal.imageUris, source: filteredReveal.source, isYourReveal: filteredReveal.revealingPlayerId === playerId, revealingPlayerId: filteredReveal.revealingPlayerId, ...(filteredReveal.multipleRevealers ? { multipleRevealers: true } : {}), fromZone: filteredReveal.fromZone ?? null, toZone: filteredReveal.toZone ?? null, ...(filteredReveal.cardOwnerIsYours ? { cardOwnerIsYours: filteredReveal.cardOwnerIsYours } : {}), ...(filteredReveal.cardOwnerIds ? { cardOwnerIds: filteredReveal.cardOwnerIds } : {}) })
       : cardsRevealedEvent ? null : state.revealedCardsInfo,
     // The opponent's streamed declaration previews expire with their own declaration step.
     opponentAttackerTargets: keepAttackerPreview(resolvedState.currentStep, resolvedState.combat != null)
@@ -1033,6 +1040,7 @@ export function createGameplayHandlers(set: SetState, get: GetState): Pick<Messa
           phase: 'deciding',
           hand: msg.hand,
           mulliganCount: msg.mulliganCount,
+          canExileAndRedraw: msg.canExileAndRedraw ?? false,
           cardsToPutOnBottom: msg.cardsToPutOnBottom,
           selectedCards: [],
           cards: msg.cards || {},
@@ -1048,8 +1056,9 @@ export function createGameplayHandlers(set: SetState, get: GetState): Pick<Messa
           hand: msg.hand,
           mulliganCount: 0,
           cardsToPutOnBottom: msg.cardsToPutOnBottom,
+          beforeKeeping: msg.beforeKeeping ?? false,
           selectedCards: [],
-          cards: state.mulliganState?.cards || {},
+          cards: msg.cards ?? state.mulliganState?.cards ?? {},
           isOnThePlay: state.mulliganState?.isOnThePlay ?? false,
         },
       }))

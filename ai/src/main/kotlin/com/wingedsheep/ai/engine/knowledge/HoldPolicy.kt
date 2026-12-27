@@ -172,6 +172,12 @@ class HoldPolicy(
      */
     private val tapToPingAtTheirEndStep: Boolean = false,
     /**
+     * [AiProfile.vigilantTapRemovalAttacksFirst][com.wingedsheep.ai.engine.AiProfile.vigilantTapRemovalAttacksFirst]
+     * — hold a vigilant creature's "{T}: destroy target creature" until it has attacked. See
+     * [VigilantTapWindow].
+     */
+    private val vigilantTapRemovalAttacksFirst: Boolean = false,
+    /**
      * [AiProfile.borrowedCreaturesGoHome][com.wingedsheep.ai.engine.AiProfile.borrowedCreaturesGoHome]
      * — refuse an until-end-of-turn steal once the turn has no fight left for the borrowed creature
      * ([ExpiringGrantWindow], `PayoffKind.BORROW`).
@@ -246,6 +252,9 @@ class HoldPolicy(
             .takeIf { it !is TimingVerdict.Neutral }
             ?.let { return it }
 
+        // The ability of a spell already on the stack: the card's own window is behind it.
+        if (activation != null && activation.sourceId in state.stack) return TimingVerdict.Neutral
+
         // A modal cast is read off the modes it chose, not the union the card carries in hand.
         val intent = (if (cast != null) intents.forCast(cardName, cast) else intents.forName(cardName))
             ?: return TimingVerdict.Neutral
@@ -269,6 +278,14 @@ class HoldPolicy(
                     UnmetAuraEntry.holds(state, playerId, definition, cast.cardId, cast.targets, predicates) ||
                     IdleBlockWatcher.holds(state, definition, cast.targets) ||
                     UnspendableManaGrant.holds(state, playerId, definition, leaf, legalActions))
+            ) {
+                return TimingVerdict.NoWindow
+            }
+            // A permanent flashed in outside a sorcery's window is sacrificed at the next cleanup
+            // (Parapet, Mystic Veil): only a fight, or an answer to something on the stack, repays the
+            // card. Any other time, waiting for our main phase keeps the permanent.
+            if (cast.useFlashSacrifice == true && state.stack.isEmpty() &&
+                state.step != Step.DECLARE_ATTACKERS && state.step != Step.DECLARE_BLOCKERS
             ) {
                 return TimingVerdict.NoWindow
             }
@@ -440,6 +457,10 @@ class HoldPolicy(
         activation: ActivateAbility?,
     ): TimingVerdict {
         if (activation == null) return TimingVerdict.Neutral
+        // A vigilant creature attacks first and is tapped for its removal after.
+        if (vigilantTapRemovalAttacksFirst && VigilantTapWindow.holds(state, playerId, activation, intents, legalActions)) {
+            return TimingVerdict.NoWindow
+        }
         if (!(holdExpiringGrantsForCombat || refuseUnspendableGrants || refuseDeadSearches ||
                 refuseEmptyPayoffs || drawWithIdleMana || refuseWastedPayoffs || tapToGrowAtTheirEndStep ||
                 tapToPingAtTheirEndStep || forcedAttacksOnTheirTurn)

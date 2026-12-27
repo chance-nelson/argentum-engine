@@ -1,6 +1,9 @@
 package com.wingedsheep.sdk.scripting
 
 import com.wingedsheep.sdk.scripting.conditions.ComparisonOperator
+import com.wingedsheep.sdk.scripting.text.TextReplaceable
+import com.wingedsheep.sdk.scripting.text.TextReplacer
+import com.wingedsheep.sdk.scripting.text.replaceColorWords
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -11,16 +14,26 @@ import kotlinx.serialization.Serializable
  * [KeywordAbility.Hexproof] share a single sealed cost shape (Rule 702.16, 702.11b).
  */
 @Serializable
-sealed interface ProtectionScope {
+sealed interface ProtectionScope : TextReplaceable<ProtectionScope> {
     /** Protection / hexproof from a single color. */
     @SerialName("ProtectionScope.Color")
     @Serializable
-    data class Color(val color: com.wingedsheep.sdk.core.Color) : ProtectionScope
+    data class Color(val color: com.wingedsheep.sdk.core.Color) : ProtectionScope {
+        override fun applyTextReplacement(replacer: TextReplacer): ProtectionScope {
+            val newColor = replacer.replaceColor(color)
+            return if (newColor != color) copy(color = newColor) else this
+        }
+    }
 
     /** Protection from multiple colors — "from white and from blue". */
     @SerialName("ProtectionScope.Colors")
     @Serializable
-    data class Colors(val colors: Set<com.wingedsheep.sdk.core.Color>) : ProtectionScope
+    data class Colors(val colors: Set<com.wingedsheep.sdk.core.Color>) : ProtectionScope {
+        override fun applyTextReplacement(replacer: TextReplacer): ProtectionScope {
+            val newColors = colors.replaceColorWords(replacer)
+            return if (newColors != colors) copy(colors = newColors) else this
+        }
+    }
 
     /**
      * The complement of a single color — "from nongreen". Matches every source that is **not**
@@ -33,7 +46,12 @@ sealed interface ProtectionScope {
      */
     @SerialName("ProtectionScope.NonColor")
     @Serializable
-    data class NonColor(val color: com.wingedsheep.sdk.core.Color) : ProtectionScope
+    data class NonColor(val color: com.wingedsheep.sdk.core.Color) : ProtectionScope {
+        override fun applyTextReplacement(replacer: TextReplacer): ProtectionScope {
+            val newColor = replacer.replaceColor(color)
+            return if (newColor != color) copy(color = newColor) else this
+        }
+    }
 
     /**
      * From multicolored — matches a source with two or more colors (CR 105.2b: a multicolored
@@ -46,9 +64,9 @@ sealed interface ProtectionScope {
 
     /**
      * From monocolored — matches a source with exactly one color (CR 105.2a), the twin of
-     * [Multicolored]. Engine-wired for *hexproof*, printed ([KeywordAbility.Hexproof]) or granted
-     * (Dragonfire Blade, via [GrantHexproofFromToGroup]), and for player protection; creature
-     * *protection* from monocolored is not projected, and [KeywordAbility.Protection] rejects it.
+     * [Multicolored], so neither a colorless nor a multicolored source has the quality. Protection
+     * from it covers damage, enchanting/equipping, blocking and targeting (Guardian of the
+     * Guildpact); hexproof from it is Dragonfire Blade's.
      */
     @SerialName("ProtectionScope.Monocolored")
     @Serializable
@@ -68,17 +86,23 @@ sealed interface ProtectionScope {
      * only (one-shot grants, `GrantProtectionFromToGroup`, player protection); a printed
      * [KeywordAbility.Protection] rejects it. On hexproof it is redundant (hexproof already ignores
      * its controller's own sources, CR 702.11d) and reads as the plain card type.
+     *
+     * @property spellsOnly "from instant spells" (Devoted Caretaker): only a spell of the type
+     *   matches, never an ability whose source is such a card (an instant's cycling trigger).
+     *   One-shot permanent grants only; the other protection and hexproof carriers reject it.
      */
     @SerialName("ProtectionScope.CardType")
     @Serializable
     data class CardType(
         val cardType: String,
-        val controller: com.wingedsheep.sdk.scripting.predicates.ControllerPredicate? = null
+        val controller: com.wingedsheep.sdk.scripting.predicates.ControllerPredicate? = null,
+        val spellsOnly: Boolean = false
     ) : ProtectionScope {
         init {
             require(controller == null ||
                 controller == com.wingedsheep.sdk.scripting.predicates.ControllerPredicate.ControlledByOpponent
             ) { "ProtectionScope.CardType supports only ControlledByOpponent as its controller, not $controller" }
+            require(!spellsOnly || controller == null) { "A spell-only quality cannot also specify a controller" }
         }
 
         /**
@@ -86,7 +110,8 @@ sealed interface ProtectionScope {
          * or `PROTECTION_FROM_OPPONENTS_CARDTYPE_<TYPE>` when scoped to opponents' objects.
          */
         fun protectionKeyword(): String =
-            (if (controller == null) KEYWORD_PREFIX else OPPONENTS_KEYWORD_PREFIX) + cardType.uppercase()
+            if (spellsOnly) "PROTECTION_FROM_${cardType.uppercase()}_SPELLS"
+            else (if (controller == null) KEYWORD_PREFIX else OPPONENTS_KEYWORD_PREFIX) + cardType.uppercase()
 
         companion object {
             const val KEYWORD_PREFIX = "PROTECTION_FROM_CARDTYPE_"
@@ -192,6 +217,11 @@ sealed interface ProtectionScope {
         fun describe(): String =
             (if (negated) "non-" else "") + subtype + (cardType?.let { " ${it.lowercase()}s" } ?: "s")
 
+        override fun applyTextReplacement(replacer: TextReplacer): ProtectionScope {
+            val newSubtype = replacer.replaceCreatureType(subtype)
+            return if (newSubtype != subtype) copy(subtype = newSubtype) else this
+        }
+
         companion object {
             const val KEYWORD_PREFIX = "PROTECTION_FROM_SUBTYPE_"
             const val NEGATION_MARK = '!'
@@ -208,7 +238,10 @@ sealed interface ProtectionScope {
     @Serializable
     data class Supertype(val supertype: String, val cardType: String? = null) : ProtectionScope
 
-    /** Protection from everything (Rule 702.16i). */
+    /**
+     * Protection from everything (CR 702.16j) — its own ability, not protection from each color, so
+     * losing protection from a color leaves it.
+     */
     @SerialName("ProtectionScope.Everything")
     @Serializable
     data object Everything : ProtectionScope

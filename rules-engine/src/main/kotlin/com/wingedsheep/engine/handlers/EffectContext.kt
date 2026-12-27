@@ -60,15 +60,6 @@ data class EffectContext(
      */
     val abilityIdentity: com.wingedsheep.sdk.scripting.AbilityIdentity? = null,
     /**
-     * The damage this leaf deals continues the damage instruction the previous leaf began: set by
-     * the effect program on a damage effect whose preceding sibling in the same sequence is a
-     * damage effect from the same source — "deals 4 damage to target creature and 2 damage to
-     * that creature's controller" authored as two steps is one "deals". Stamped onto the
-     * resulting [com.wingedsheep.engine.core.DamageDealtEvent.continuesInstruction]; read only by
-     * per-instruction damage triggers.
-     */
-    val continuesDamageInstruction: Boolean = false,
-    /**
      * The concrete ability captured at activation. Resolution must not rediscover it from a
      * source or grant that can change before resolving (including "retain this ability" copies).
      * Null for spells, triggers, and synthesized activations without an ActivatedAbility.
@@ -203,11 +194,21 @@ data class EffectContext(
      */
     val discardedAsCostCards: List<EntityId> = emptyList(),
     /**
+     * Mana costs of the cards milled to pay this activation's cost, captured as it was paid so a
+     * later move of the card changes nothing (Charmed Pendant). Read by `ManaColorSource.MilledSymbols`.
+     */
+    val milledAsCostManaCosts: List<com.wingedsheep.sdk.core.ManaCost> = emptyList(),
+    /**
      * Cards revealed from hand to pay this spell's additional reveal cost, captured as the cost was
      * paid. [EffectTarget.RevealedAsCost] resolves to the card's id; a value read uses the captured
      * in-hand characteristics (the card's last-known information once it has left the hand).
      */
     val revealedAsCostSnapshots: List<EntitySnapshot> = emptyList(),
+    /**
+     * Cards put from exile into a graveyard to pay this spell's or ability's cost, captured once
+     * the cost had moved them — what [EffectTarget.PutIntoGraveyardAsCost] reads.
+     */
+    val putIntoGraveyardAsCostSnapshots: List<EntitySnapshot> = emptyList(),
     /**
      * How many counters the resolving activated ability's costs removed — read by
      * [com.wingedsheep.sdk.scripting.values.DynamicAmount.CountersRemovedAsCost] ("the number of
@@ -495,6 +496,14 @@ data class EffectContext(
      */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val withinReplacedEvent: Boolean = false,
+    /**
+     * While a permanent's "as this enters" effect runs, the other permanents that entered in the
+     * same event. They are already in place for the engine but not for that effect, which happens
+     * before any of them is on the battlefield (CR 614.12a) and can't choose them (CR 614.13a), so
+     * no filter matches them ([PredicateEvaluator.matches]).
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val simultaneousEntrants: Set<EntityId> = emptySet(),
     /**
      * Where the effect tree now running came from — the label an
      * [com.wingedsheep.engine.core.EffectProgram] started under this context records as its
@@ -793,6 +802,7 @@ data class EffectContext(
             sacrificedPermanents = spell.sacrificedPermanents,
             discardedAsCostCards = spell.discardedAsCostCards,
             revealedAsCostSnapshots = spell.revealedAsCostSnapshots,
+            putIntoGraveyardAsCostSnapshots = spell.putIntoGraveyardAsCostSnapshots,
             exiledAsCostCards = spell.exiledAsCostCards,
             exiledAsCostSnapshots = spell.exiledAsCostSnapshots,
             tappedPermanents = spell.tappedPermanents,

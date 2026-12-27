@@ -19,6 +19,7 @@ import com.wingedsheep.engine.state.components.battlefield.LastKnownPermanentCom
 import com.wingedsheep.engine.state.components.battlefield.EnteredViaAbilityComponent
 import com.wingedsheep.engine.state.components.battlefield.chosenOpponent
 import com.wingedsheep.engine.state.components.battlefield.chosenPlayer
+import com.wingedsheep.engine.state.components.battlefield.playerModes
 import com.wingedsheep.engine.state.components.battlefield.CastRecordComponent
 import com.wingedsheep.engine.state.components.battlefield.TappedComponent
 import com.wingedsheep.engine.state.components.battlefield.ChoiceValue
@@ -58,7 +59,7 @@ import com.wingedsheep.sdk.scripting.conditions.IsDay
 import com.wingedsheep.sdk.scripting.conditions.IsNight
 import com.wingedsheep.sdk.scripting.conditions.PermanentEnteredFaceDownThisTurn
 import com.wingedsheep.sdk.scripting.conditions.PlayerActivatedExhaustAbilitiesThisTurn
-import com.wingedsheep.sdk.scripting.conditions.PlayerAttackedPlayerThisTurn
+import com.wingedsheep.sdk.scripting.conditions.PlayerAttackedPlayer
 import com.wingedsheep.sdk.scripting.conditions.PlayerDrewCardsThisTurn
 import com.wingedsheep.sdk.scripting.conditions.PlayerPlayedLandThisTurn
 import com.wingedsheep.sdk.scripting.conditions.PlayerTurnedPermanentFaceUpThisTurn
@@ -69,6 +70,7 @@ import com.wingedsheep.sdk.scripting.conditions.TriggeringSpellCastWithoutPaying
 import com.wingedsheep.sdk.scripting.conditions.TriggeringSpellManaSpentAtLeast
 import com.wingedsheep.sdk.scripting.conditions.YouWonTheClash
 import com.wingedsheep.sdk.scripting.conditions.YouControlMostOfChosenType
+import com.wingedsheep.sdk.scripting.predicates.StatePredicate
 import com.wingedsheep.sdk.scripting.conditions.AllConditions
 import com.wingedsheep.sdk.scripting.conditions.AnyCondition
 import com.wingedsheep.sdk.scripting.conditions.ExiledAsCostHadSubtype
@@ -107,9 +109,6 @@ import com.wingedsheep.engine.state.components.battlefield.CastForImpendingCompo
 import com.wingedsheep.sdk.scripting.ChoiceSlot
 import com.wingedsheep.sdk.scripting.conditions.WasCast
 import com.wingedsheep.sdk.scripting.conditions.SourceInZone
-import com.wingedsheep.sdk.scripting.conditions.SacrificedPermanentHadSubtype
-import com.wingedsheep.sdk.scripting.conditions.SacrificedPermanentWasLegendary
-import com.wingedsheep.sdk.scripting.conditions.SacrificedPermanentWasSuspected
 import com.wingedsheep.sdk.scripting.conditions.YouSacrificedPermanentThisWay
 import com.wingedsheep.sdk.scripting.conditions.AnotherPermanentWithSameNameAsTarget
 import com.wingedsheep.sdk.scripting.conditions.TargetMarkedDamageExceedsToughness
@@ -341,7 +340,8 @@ class ConditionEvaluator(
             is com.wingedsheep.sdk.scripting.conditions.PermanentDestroyedThisTurn,
             is com.wingedsheep.sdk.scripting.conditions.SpellCounteredThisTurn,
             is PlayerActivatedExhaustAbilitiesThisTurn,
-            is PlayerAttackedPlayerThisTurn,
+            is PlayerAttackedPlayer,
+            is com.wingedsheep.sdk.scripting.conditions.PlayerCanGainLife,
             is PlayerCommittedCrimeThisTurn,
             is PlayerDrewCardsThisTurn,
             is PlayerHasCitysBlessing,
@@ -355,9 +355,6 @@ class ConditionEvaluator(
             is com.wingedsheep.sdk.scripting.conditions.CounterRemovedFromPermanentYouControlledThisTurn,
             is com.wingedsheep.sdk.scripting.conditions.PermanentWithCounterPutIntoGraveyardThisTurn,
             is RingHasTemptedPlayerAtLeast,
-            is SacrificedPermanentHadSubtype,
-            SacrificedPermanentWasLegendary,
-            SacrificedPermanentWasSuspected,
             SneakCostWasPaid,
             SourceCastForImpending,
             is SourceChosenModeIs,
@@ -365,8 +362,8 @@ class ConditionEvaluator(
             is SourceInZone,
             is SourceIsBlockingOrBlockedBySubtype,
             SourceIsModified,
-            is com.wingedsheep.sdk.scripting.conditions.SourceDealtDamageToPlayerThisTurn,
-            is com.wingedsheep.sdk.scripting.conditions.SourceAttackedPlayerThisTurn,
+            is com.wingedsheep.sdk.scripting.conditions.SourceDealtDamageToPlayer,
+            is com.wingedsheep.sdk.scripting.conditions.SourceAttackedPlayer,
             SourceIsRingBearer,
             SourcePlottedOnPriorTurn,
             SourceReturnedAsEnchantment,
@@ -388,6 +385,7 @@ class ConditionEvaluator(
             is PlayerIs,
             TriggeringSpellCastWithoutPayingMana,
             TriggeringSpellHasSingleTarget,
+            com.wingedsheep.sdk.scripting.conditions.TriggeringCardPlayedWithSourcePermission,
             is TriggeringSpellManaSpentAtLeast,
             VoidCondition,
             is WasCast,
@@ -589,20 +587,7 @@ class ConditionEvaluator(
             // currently has a Ring-bearer AND that bearer isn't the source. Reads the same
             // controller/projected-controller pair as SourceIsRingBearer so a designation that's
             // been suspended by a control change correctly fails to count as "a bearer".
-            is YouChoseOtherCreatureAsRingBearer -> {
-                val sourceId = ctx.sourceId
-                val controllerId = ctx.controllerId
-                if (sourceId == null || controllerId == null) {
-                    false
-                } else {
-                    val bearerId = state.getBattlefield().firstOrNull { id ->
-                        val bearer = state.getEntity(id)?.get<RingBearerComponent>() ?: return@firstOrNull false
-                        bearer.ownerId == controllerId &&
-                            ctx.projectedStateFor(state).getController(id) == controllerId
-                    }
-                    bearerId != null && bearerId != sourceId
-                }
-            }
+            is YouChoseOtherCreatureAsRingBearer -> evaluateYouChoseOtherCreatureAsRingBearer(state, ctx)
 
             // Aura-controller-aware modified check (CR 700.4) — distinct enough from the
             // generic StatePredicate.IsModified to warrant its own branch.
@@ -611,24 +596,41 @@ class ConditionEvaluator(
             // The source's per-recipient damage memory, stamped with the turn of its latest damage
             // (of each kind) to each player; stripped on a zone change, so a returned permanent has
             // no history.
-            is com.wingedsheep.sdk.scripting.conditions.SourceDealtDamageToPlayerThisTurn -> {
+            is com.wingedsheep.sdk.scripting.conditions.SourceDealtDamageToPlayer -> {
                 val playerId = resolvePlayer(state, condition.player, ctx)
                 val sourceId = ctx.sourceId
-                playerId != null && sourceId != null &&
-                    state.getEntity(sourceId)
-                        ?.get<com.wingedsheep.engine.state.components.battlefield.DealtDamageToThisGameComponent>()
-                        ?.dealtDamageToOnTurn(playerId, state.turnNumber, condition.damageType) == true
+                val damage = sourceId?.let { state.getEntity(it) }
+                    ?.get<com.wingedsheep.engine.state.components.battlefield.DealtDamageToThisGameComponent>()
+                if (condition.creatureName != null) {
+                    playerId != null && condition.creatureName in state.getEntity(playerId)
+                        ?.get<com.wingedsheep.engine.state.components.player.CombatDamageCreatureNamesComponent>()
+                        ?.names.orEmpty()
+                } else playerId != null && damage != null && when {
+                    condition.thisTurnOnly -> damage.dealtDamageToOnTurn(playerId, state.turnNumber, condition.damageType)
+                    condition.damageType == com.wingedsheep.sdk.scripting.events.DamageType.Combat ->
+                        playerId in damage.lastCombatDamageTurnByRecipient
+                    condition.damageType == com.wingedsheep.sdk.scripting.events.DamageType.NonCombat ->
+                        playerId in damage.lastNoncombatDamageTurnByRecipient
+                    else -> playerId in damage.recipientIds
+                }
             }
 
             // The source's per-turn attack record. On the battlefield it must describe the current
             // object (CR 400.7); off it, the record re-attached as the source left is its last
             // known information (CR 608.2h) and is dropped on any further zone change.
-            is com.wingedsheep.sdk.scripting.conditions.SourceAttackedPlayerThisTurn -> {
+            is com.wingedsheep.sdk.scripting.conditions.SourceAttackedPlayer -> {
                 val playerId = resolvePlayer(state, condition.player, ctx)
                 val sourceId = ctx.sourceId
                 val record = sourceId?.let { state.getEntity(it) }
                     ?.get<com.wingedsheep.engine.state.components.combat.TimesAttackedThisTurnComponent>()
                 val attacked = when {
+                    condition.lastCombatOf != null -> {
+                        val attacker = resolvePlayer(state, checkNotNull(condition.lastCombatOf), ctx)
+                        val ref = sourceId?.let(state::objectRef)
+                        attacker?.let { state.getEntity(it) }
+                            ?.get<com.wingedsheep.engine.state.components.combat.LastCombatAttacksComponent>()
+                            ?.directAttacks?.filter { it.first == ref }?.map { it.second }?.toSet().orEmpty()
+                    }
                     sourceId == null || record == null -> emptySet()
                     sourceId in state.getBattlefield() ->
                         record.attackedPlayersFor(state.turnNumber, state.objectRef(sourceId))
@@ -642,7 +644,7 @@ class ConditionEvaluator(
 
             // Player-relative trackers (resolve [Player] against the current context).
             is PlayerAttackedWithCreaturesThisTurn -> evaluateAttackedWithCreaturesCtx(state, condition, ctx)
-            is com.wingedsheep.sdk.scripting.conditions.PlayerAttackedPlayerThisTurn ->
+            is com.wingedsheep.sdk.scripting.conditions.PlayerAttackedPlayer ->
                 evaluateAttackedPlayerThisTurnCtx(state, condition, ctx)
             is PlayerCastSpellsThisTurn -> evaluateCastSpellsThisTurnCtx(state, condition, ctx)
             is com.wingedsheep.sdk.scripting.conditions.PlayerDrewCardsThisTurn -> {
@@ -690,19 +692,7 @@ class ConditionEvaluator(
                 val playerId = resolvePlayer(state, condition.player, ctx)
                 playerId != null && playerId in state.playersWhoCommittedCrimeThisTurn
             }
-            is com.wingedsheep.sdk.scripting.conditions.PlayerPlayedLandThisTurn -> {
-                val playerId = resolvePlayer(state, condition.player, ctx)
-                val zones = playerId?.let {
-                    state.getEntity(it)
-                        ?.get<com.wingedsheep.engine.state.components.player.LandsPlayedThisTurnComponent>()
-                        ?.fromZones
-                } ?: emptyList()
-                when {
-                    condition.fromZone != null -> zones.any { it == condition.fromZone }
-                    condition.fromZoneOtherThan != null -> zones.any { it != condition.fromZoneOtherThan }
-                    else -> zones.isNotEmpty()
-                }
-            }
+            is com.wingedsheep.sdk.scripting.conditions.PlayerPlayedLandThisTurn -> evaluatePlayerPlayedLandThisTurn(state, condition, ctx)
             // "you've put one or more <kind> counters on a creature this turn" — turn history off
             // the placing player, never a board scan: the counters, the creature, and even its
             // creature-ness may all be gone by now and the answer is still yes.
@@ -776,8 +766,10 @@ class ConditionEvaluator(
             // CR 725.3 / 726.3 — one holder at most; "an opponent" is existential over every opponent.
             is PlayerHasDesignation -> {
                 val holder = when (condition.designation) {
-                    com.wingedsheep.sdk.core.PlayerDesignation.MONARCH -> state.monarch
-                    com.wingedsheep.sdk.core.PlayerDesignation.INITIATIVE -> state.initiative
+                    com.wingedsheep.sdk.core.PlayerDesignation.MONARCH ->
+                        if (condition.atTurnStart) state.monarchAtTurnStart else state.monarch
+                    com.wingedsheep.sdk.core.PlayerDesignation.INITIATIVE ->
+                        if (condition.atTurnStart) state.initiativeAtTurnStart else state.initiative
                 }
                 if (holder == null) false else when (condition.player) {
                     Player.AnOpponent, Player.EachOpponent -> {
@@ -785,6 +777,14 @@ class ConditionEvaluator(
                         controller != null && holder in state.getOpponents(controller)
                     }
                     else -> resolvePlayer(state, condition.player, ctx) == holder
+                }
+            }
+            // Resolution only: the check reads the projected state, so projection can't ask it.
+            is com.wingedsheep.sdk.scripting.conditions.PlayerCanGainLife -> ifResolution {
+                playersInScope(state, condition.player, ctx).any {
+                    it in state.activePlayers &&
+                        !com.wingedsheep.engine.handlers.effects.DamageUtils
+                            .isLifeGainPrevented(state, it, prohibitionsOnly = true)
                 }
             }
             is PlayerHasEnduringStory -> evaluateHasEnduringStoryCtx(state, condition, ctx)
@@ -797,7 +797,8 @@ class ConditionEvaluator(
                     }
                     else -> {
                         val expectedId = resolvePlayer(state, expected, ctx)
-                        subject != null && expectedId != null && subject == expectedId
+                        subject != null && expectedId != null &&
+                            if (condition.opponentOf) state.areOpponents(subject, expectedId) else subject == expectedId
                     }
                 }
             }
@@ -815,7 +816,10 @@ class ConditionEvaluator(
                 evaluatePermanentTypeEnteredBattlefieldThisTurnCtx(state, condition, ctx)
             is PermanentPutIntoZoneFromBattlefieldThisTurn -> {
                 val player = resolvePlayer(state, condition.player, ctx)?.let { state.getEntity(it) }
-                val types = when (condition.toZone) {
+                val types = if (condition.byController) player
+                    ?.get<com.wingedsheep.engine.state.components.player.ControlledCardTypesPutIntoGraveyardThisTurnComponent>()
+                    ?.types.orEmpty()
+                else when (condition.toZone) {
                     Zone.HAND -> player
                         ?.get<com.wingedsheep.engine.state.components.player.CardTypesReturnedToHandFromBattlefieldThisTurnComponent>()
                         ?.types
@@ -850,27 +854,26 @@ class ConditionEvaluator(
                 evaluatePermanentDestroyedThisTurnCtx(state, condition, ctx)
             is com.wingedsheep.sdk.scripting.conditions.SpellCounteredThisTurn ->
                 evaluateSpellCounteredThisTurnCtx(state, condition, ctx)
-            is CreatureDiedThisTurnMatching -> {
-                val players = when (condition.player) {
-                    Player.Each, Player.Any -> state.turnOrder
-                    else -> listOfNotNull(resolvePlayer(state, condition.player, ctx))
-                }
-                val deaths = players.flatMap { playerId ->
-                    state.getEntity(playerId)?.get<CreatureDeathsThisTurnComponent>()?.deaths.orEmpty()
-                }
-                if (deaths.isEmpty()) false else {
-                    val predicateContext = when (ctx) {
-                        is Resolution -> PredicateContext.fromEffectContext(ctx.effectContext)
-                        is Projection -> PredicateContext(controllerId = ctx.controllerId ?: ctx.sourceId, sourceId = ctx.sourceId)
-                    }
-                    deaths.any { predicates.matchesSnapshot(state, it, condition.filter, predicateContext) }
-                }
-            }
+            is CreatureDiedThisTurnMatching -> evaluateCreatureDiedThisTurnMatching(state, condition, ctx)
 
             // Board-derived only — no targets/triggering/kicker — so it works identically in
             // resolution and projection (required for the djinn `ConditionalStaticAbility` gate).
-            is ColorIsMostCommon ->
-                condition.color.name in mostCommonColors(state, ctx.projectedStateFor(state))
+            is ColorIsMostCommon -> {
+                val color = condition.color ?: ctx.sourceId?.let { state.getEntity(it)?.chosenColor() }
+                val projected = ctx.projectedStateFor(state)
+                val counted = if (condition.player == Player.Each && condition.filter == GameObjectFilter.Permanent) {
+                    state.getBattlefield()
+                } else {
+                    val controllers = playersInScope(state, condition.player, ctx)
+                    val predicateContext = PredicateContext(controllerId = ctx.controllerId ?: ctx.sourceId ?: return false, sourceId = ctx.sourceId)
+                    state.getBattlefield().filter { id ->
+                        projected.getController(id) in controllers &&
+                            predicates.matches(state, projected, id, condition.filter, predicateContext)
+                    }
+                }
+                val leaders = mostCommonColors(state, projected, counted)
+                color != null && color.name in leaders && (condition.includeTies || leaders.size == 1)
+            }
 
             // Composites recurse with the same ctx.
             is AllConditions -> condition.conditions.all { evaluate(state, it, ctx) }
@@ -909,66 +912,16 @@ class ConditionEvaluator(
                 // source permanent, readable both at resolution (gating triggered abilities) and
                 // during projection (gating mode-dependent continuous static abilities, e.g.
                 // Frostcliff/Windcrag Sieges' lord and static modes).
-                val sourceId = ctx.sourceId
-                sourceId != null &&
-                    state.getEntity(sourceId)?.chosenModeId() == condition.modeId
+                val source = ctx.sourceId?.let(state::getEntity)
+                val chooser = condition.player
+                if (chooser == null) source?.chosenModeId() == condition.modeId
+                else resolvePlayer(state, chooser, ctx)?.let { source?.playerModes()?.get(it) } == condition.modeId
             }
-            is CastChoiceMade -> {
-                // Generic "was this choice made" guard over the durable cast-choices bag; works at
-                // both resolution and projection. An optional-additional-cost declaration
-                // (kicker/bargain) also answers from the context, so a still-on-the-stack spell's
-                // own rider ("If this spell was bargained, …") and a cost gate priced before the
-                // spell exists both read true — the bag only exists once it resolves.
-                val sourceId = ctx.sourceId
-                val declaredThisCast = (ctx as? Resolution)?.effectContext?.declaredCostSlot
-                val selfCastChoice = (ctx as? Resolution)?.effectContext
-                    ?.let(::selfCastCostChoices)?.get(condition.slot)
-                val branchSnapshot = (ctx as? Resolution)?.effectContext?.triggerContext
-                    ?.takeIf { it.triggeringEntityId == sourceId }?.selfCastAdditionalCostChoices
-                if (branchSnapshot != null && (condition.slot == ChoiceSlot.ADDITIONAL_COST_BRANCH || condition.slot in branchSnapshot)) {
-                    condition.slot in branchSnapshot
-                } else if (sourceId?.let { state.getEntity(it) }?.get<com.wingedsheep.engine.state.components.stack.SpellOnStackComponent>()
-                    ?.additionalCostChoices?.containsKey(condition.slot) == true) {
-                    true
-                } else if (ALTERNATIVE_COST_SLOTS[condition.slot]?.let { paid ->
-                        sourceId?.let { state.getEntity(it) }?.get<com.wingedsheep.engine.state.components.stack.SpellOnStackComponent>()
-                            ?.alternativeCost == paid
-                    } == true) {
-                    // A spell still on the stack (its own resolving rider) answers from the
-                    // alternative cost it was cast for; a copy inherited it (CR 707.10).
-                    true
-                } else if (selfCastChoice != null) {
-                    selfCastChoice
-                } else if (declaredThisCast == condition.slot) {
-                    true
-                } else if (condition.slot == ChoiceSlot.MADNESS_CAST && sourceId != null &&
-                    com.wingedsheep.engine.mechanics.MadnessGrants.castPaysMadnessCost(state, sourceId)) {
-                    // Still being cast: X, the target count and a division are announced before
-                    // the spell's choice rail exists (CR 601.2b–d) — Avacyn's Judgment's madness
-                    // total and target cap are read here.
-                    true
-                } else {
-                    sourceId != null &&
-                        state.getEntity(sourceId)?.get<CastChoicesComponent>()
-                            ?.chosen?.containsKey(condition.slot) == true
-                }
-            }
-            is CastChoiceIs -> {
-                val sourceId = ctx.sourceId
-                val snapshot = (ctx as? Resolution)?.effectContext?.triggerContext
-                    ?.takeIf { it.triggeringEntityId == sourceId }?.selfCastAdditionalCostChoices
-                if (snapshot != null && (condition.slot == ChoiceSlot.ADDITIONAL_COST_BRANCH || condition.slot in snapshot)) {
-                    snapshot[condition.slot]?.toString() == condition.value
-                } else {
-                    sourceId != null && castChoiceMatches(state.getEntity(sourceId), condition.slot, condition.value)
-                }
-            }
-            is SacrificedPermanentHadSubtype -> ifResolution { evaluateSacrificedPermanentHadSubtype(condition, it) }
+            is CastChoiceMade -> evaluateCastChoiceMade(state, condition, ctx)
+            is CastChoiceIs -> evaluateCastChoiceIs(state, condition, ctx)
             is ExiledAsCostHadSubtype -> ifResolution { evaluateExiledAsCostHadSubtype(state, condition, it) }
             is ThisAbilityActivatedThisTurnAtLeast ->
                 ifResolution { evaluateThisAbilityActivatedThisTurnAtLeast(state, condition, it) }
-            is SacrificedPermanentWasLegendary -> ifResolution { evaluateSacrificedPermanentWasLegendary(it) }
-            is SacrificedPermanentWasSuspected -> ifResolution { evaluateSacrificedPermanentWasSuspected(it) }
             is YouSacrificedPermanentThisWay -> ifResolution { evaluateYouSacrificedPermanentThisWay(it) }
             is TriggeringEntityWasHistoric -> ifResolution { evaluateTriggeringEntityWasHistoric(state, it) }
             is TriggeringEntityWasCast -> ifResolution { evaluateTriggeringEntityWasCast(state, it, condition, ctx) }
@@ -996,6 +949,11 @@ class ConditionEvaluator(
                 ifResolution { it.triggerContext?.clashWon == true }
             is TriggeringEntityWasNotPutByThisSource ->
                 ifResolution { evaluateTriggeringEntityWasNotPutByThisSource(state, it) }
+            is com.wingedsheep.sdk.scripting.conditions.TriggeringCardPlayedWithSourcePermission -> ifResolution { context ->
+                context.triggeringEntityId != null && context.sourceId?.let { state.getEntity(it) }
+                    ?.get<com.wingedsheep.engine.state.components.battlefield.CastFromTopOfLibraryUsesThisTurnComponent>()
+                    ?.lastPlayed == context.triggeringEntityId
+            }
             is TriggeringSpellHasSingleTarget -> ifResolution { evaluateTriggeringSpellHasSingleTarget(state, it) }
             is TargetIsPlayer -> ifResolution { evaluateTargetIsPlayer(condition, it) }
             is TargetIsCreatureCard -> ifResolution { evaluateTargetIsCreatureCard(state, condition, it) }
@@ -1028,6 +986,139 @@ class ConditionEvaluator(
                 ifResolution { CreatureDiedThisTurnConditionEvaluator().evaluate(state, condition, it) }
             is ControlledCreatureDiedThisTurnCondition ->
                 ifResolution { CreatureDiedThisTurnConditionEvaluator().evaluateControlled(state, it) }
+        }
+    }
+
+    // Branches of [evaluate], kept out of its body so it stays below HotSpot's 8000-byte limit for JIT
+    // compilation (see MethodSizeTest).
+
+    private fun evaluateYouChoseOtherCreatureAsRingBearer(
+        state: GameState,
+        ctx: ConditionEvaluationContext,
+    ): Boolean {
+        val sourceId = ctx.sourceId
+        val controllerId = ctx.controllerId
+        return if (sourceId == null || controllerId == null) {
+            false
+        } else {
+            val bearerId = state.getBattlefield().firstOrNull { id ->
+                val bearer = state.getEntity(id)?.get<RingBearerComponent>() ?: return@firstOrNull false
+                bearer.ownerId == controllerId &&
+                    ctx.projectedStateFor(state).getController(id) == controllerId
+            }
+            bearerId != null && bearerId != sourceId
+        }
+    }
+
+    private fun evaluatePlayerPlayedLandThisTurn(
+        state: GameState,
+        condition: com.wingedsheep.sdk.scripting.conditions.PlayerPlayedLandThisTurn,
+        ctx: ConditionEvaluationContext,
+    ): Boolean {
+        val playerId = resolvePlayer(state, condition.player, ctx)
+        val zones = playerId?.let {
+            state.getEntity(it)
+                ?.get<com.wingedsheep.engine.state.components.player.LandsPlayedThisTurnComponent>()
+                ?.fromZones
+        } ?: emptyList()
+        return when {
+            condition.fromZone != null -> zones.any { it == condition.fromZone }
+            condition.fromZoneOtherThan != null -> zones.any { it != condition.fromZoneOtherThan }
+            else -> zones.isNotEmpty()
+        }
+    }
+
+    private fun evaluateCreatureDiedThisTurnMatching(
+        state: GameState,
+        condition: CreatureDiedThisTurnMatching,
+        ctx: ConditionEvaluationContext,
+    ): Boolean {
+        val players = when (condition.player) {
+            Player.Each, Player.Any -> state.turnOrder
+            else -> listOfNotNull(resolvePlayer(state, condition.player, ctx))
+        }
+        val deaths = players.flatMap { playerId ->
+            state.getEntity(playerId)?.get<CreatureDeathsThisTurnComponent>()?.deaths.orEmpty()
+        }
+        return if (deaths.isEmpty()) false else {
+            val predicateContext = when (ctx) {
+                is Resolution -> PredicateContext.fromEffectContext(ctx.effectContext)
+                is Projection -> PredicateContext(controllerId = ctx.controllerId ?: ctx.sourceId, sourceId = ctx.sourceId)
+            }
+            deaths.any { predicates.matchesSnapshot(state, it, condition.filter, predicateContext) }
+        }
+    }
+
+    private fun evaluateCastChoiceMade(
+        state: GameState,
+        condition: CastChoiceMade,
+        ctx: ConditionEvaluationContext,
+    ): Boolean {
+        condition.spell?.let { reference ->
+            val context = (ctx as? Resolution)?.effectContext ?: return false
+            val id = TargetResolutionUtils.resolveEntity(reference, context, state) ?: return false
+            val entity = state.getEntity(id) ?: return false
+            val spell = entity.get<SpellOnStackComponent>() ?: return false
+            // Printed offspring uses KICKED for its own rider, but it isn't a kicker ability.
+            if (condition.slot == ChoiceSlot.KICKED) {
+                return spell.declaredCostSlot == ChoiceSlot.KICKED && entity.get<CardComponent>()?.hasKicker == true
+            }
+            return spell.declaredCostSlot == condition.slot ||
+                condition.slot in spell.additionalCostChoices ||
+                ALTERNATIVE_COST_SLOTS[condition.slot]?.let { it == spell.alternativeCost } == true
+        }
+        // Generic "was this choice made" guard over the durable cast-choices bag; works at
+        // both resolution and projection. An optional-additional-cost declaration
+        // (kicker/bargain) also answers from the context, so a still-on-the-stack spell's
+        // own rider ("If this spell was bargained, …") and a cost gate priced before the
+        // spell exists both read true — the bag only exists once it resolves.
+        val sourceId = ctx.sourceId
+        val declaredThisCast = (ctx as? Resolution)?.effectContext?.declaredCostSlot
+        val selfCastChoice = (ctx as? Resolution)?.effectContext
+            ?.let(::selfCastCostChoices)?.get(condition.slot)
+        val branchSnapshot = (ctx as? Resolution)?.effectContext?.triggerContext
+            ?.takeIf { it.triggeringEntityId == sourceId }?.selfCastAdditionalCostChoices
+        return if (branchSnapshot != null && (condition.slot == ChoiceSlot.ADDITIONAL_COST_BRANCH || condition.slot in branchSnapshot)) {
+            condition.slot in branchSnapshot
+        } else if (sourceId?.let { state.getEntity(it) }?.get<com.wingedsheep.engine.state.components.stack.SpellOnStackComponent>()
+            ?.additionalCostChoices?.containsKey(condition.slot) == true) {
+            true
+        } else if (ALTERNATIVE_COST_SLOTS[condition.slot]?.let { paid ->
+                sourceId?.let { state.getEntity(it) }?.get<com.wingedsheep.engine.state.components.stack.SpellOnStackComponent>()
+                    ?.alternativeCost == paid
+            } == true) {
+            // A spell still on the stack (its own resolving rider) answers from the
+            // alternative cost it was cast for; a copy inherited it (CR 707.10).
+            true
+        } else if (selfCastChoice != null) {
+            selfCastChoice
+        } else if (declaredThisCast == condition.slot) {
+            true
+        } else if (condition.slot == ChoiceSlot.MADNESS_CAST && sourceId != null &&
+            com.wingedsheep.engine.mechanics.MadnessGrants.castPaysMadnessCost(state, sourceId)) {
+            // Still being cast: X, the target count and a division are announced before
+            // the spell's choice rail exists (CR 601.2b–d) — Avacyn's Judgment's madness
+            // total and target cap are read here.
+            true
+        } else {
+            sourceId != null &&
+                state.getEntity(sourceId)?.get<CastChoicesComponent>()
+                    ?.chosen?.containsKey(condition.slot) == true
+        }
+    }
+
+    private fun evaluateCastChoiceIs(
+        state: GameState,
+        condition: CastChoiceIs,
+        ctx: ConditionEvaluationContext,
+    ): Boolean {
+        val sourceId = ctx.sourceId
+        val snapshot = (ctx as? Resolution)?.effectContext?.triggerContext
+            ?.takeIf { it.triggeringEntityId == sourceId }?.selfCastAdditionalCostChoices
+        return if (snapshot != null && (condition.slot == ChoiceSlot.ADDITIONAL_COST_BRANCH || condition.slot in snapshot)) {
+            snapshot[condition.slot]?.toString() == condition.value
+        } else {
+            sourceId != null && castChoiceMatches(state.getEntity(sourceId), condition.slot, condition.value)
         }
     }
 
@@ -1111,6 +1202,8 @@ class ConditionEvaluator(
      *   match live.
      * - [EffectTarget.TriggeringEntity]: resolution-only; match the triggering spell by its static
      *   cast characteristics so the answer survives the spell leaving the stack (CR 603.4).
+     * - [EffectTarget.SacrificedAsCost]: resolution-only; match the snapshot taken as the permanent was
+     *   sacrificed.
      *
      * Other entity roles are unsupported: the `CardLinter` rejects them at card load
      * (`UnsupportedEntityMatchesRole` — its supported-role set must extend in lockstep with this
@@ -1144,7 +1237,14 @@ class ConditionEvaluator(
         is EffectTarget.TriggeringEntity ->
             (ctx as? Resolution)?.let {
                 val triggeringId = it.effectContext.triggeringEntityId
-                if (triggeringId != null && state.getBattlefield().contains(triggeringId)) {
+                val departed = it.effectContext.triggerContext?.triggeringLastKnownSnapshot
+                // The card may already have returned as a new object before a dies trigger resolves.
+                // Combat history belongs to the object that actually died.
+                if (departed != null && departed.entityId == triggeringId &&
+                    condition.filter.statePredicates.any { p -> p is StatePredicate.BlockPairedWithMatchingThisTurn }
+                ) {
+                    predicates.matchesSnapshot(state, departed, condition.filter, PredicateContext.fromEffectContext(it.effectContext))
+                } else if (triggeringId != null && state.getBattlefield().contains(triggeringId)) {
                     // The triggering object is a battlefield permanent (e.g. a delayed trigger
                     // watching "that Equipment"). Match against projected state so state predicates
                     // (attachment) and the controller predicate ("a creature you control") resolve;
@@ -1181,6 +1281,18 @@ class ConditionEvaluator(
         is EffectTarget.DiscardedAsCost ->
             (ctx as? Resolution)?.let {
                 evaluateDiscardedCardFilterMatch(state, condition.filter, entity.index, it.effectContext)
+            } ?: false
+        // The permanent is gone, and may have been a token: only what it was as it was sacrificed
+        // answers (CR 608.2h). Predicates that record can't answer never get here — the CardLinter
+        // rejects them (`predicatesAnsweredByLastKnownInformation`).
+        is EffectTarget.SacrificedAsCost ->
+            (ctx as? Resolution)?.let {
+                val sacrificed = it.effectContext.sacrificedPermanents.getOrNull(entity.index)
+                sacrificed != null && predicates.matchesSnapshot(
+                    state, sacrificed, condition.filter,
+                    PredicateContext.fromEffectContext(it.effectContext),
+                    zone = com.wingedsheep.sdk.core.Zone.BATTLEFIELD
+                )
             } ?: false
         is EffectTarget.RevealedAsCost ->
             (ctx as? Resolution)?.let {
@@ -1230,9 +1342,22 @@ class ConditionEvaluator(
                     PredicateContext.fromEffectContext(it.effectContext)
                 )
             } ?: false
-        // The permanent an ability on the stack came from ("if an ability of an artifact,
-        // creature, or planeswalker is countered this way"): its projected characteristics.
-        is EffectTarget.SourceOfAbility ->
+        // What dealt the damage ("if damage from a red source is prevented this way"): live while it
+        // is still where it dealt the damage from, and as it last existed once it isn't (CR 608.2h).
+        EffectTarget.DamageSource ->
+            (ctx as? Resolution)?.let {
+                val sourceId = it.effectContext.triggerContext?.damageSourceId ?: return@let false
+                val snapshot = it.effectContext.triggerContext.damageSourceSnapshot
+                val context = PredicateContext.fromEffectContext(it.effectContext)
+                val live = !it.effectContext.objectReferences.isDamageSourceLost(state) &&
+                    (sourceId in state.getBattlefield() || sourceId in state.stack)
+                if (snapshot != null && !live) predicates.matchesSnapshot(
+                    state, snapshot, condition.filter, context, zone = com.wingedsheep.sdk.core.Zone.BATTLEFIELD
+                ) else predicates.matches(state, state.projectedState, sourceId, condition.filter, context)
+            } ?: false
+        // The permanent an ability came from, or the defender an attacker is attacking.
+        // Both are live references at the time a trigger restriction is checked.
+        is EffectTarget.AttackedBy, is EffectTarget.SourceOfAbility ->
             (ctx as? Resolution)?.let {
                 val sourceId = com.wingedsheep.engine.handlers.effects.TargetResolutionUtils
                     .resolveEntity(entity, it.effectContext, state)
@@ -1246,25 +1371,23 @@ class ConditionEvaluator(
         EffectTarget.AffectedEntity,
         EffectTarget.AmassedArmy,
         EffectTarget.AttachedToTriggeringPermanent,
-        is EffectTarget.AttackedBy,
         EffectTarget.ChosenCreature,
         EffectTarget.TokenCreator,
         EffectTarget.Controller,
         EffectTarget.ControllerOfDamageSource,
-        EffectTarget.DamageSource,
+        is EffectTarget.LastDamageSourceController,
         EffectTarget.DamageRecipient,
         is EffectTarget.ControllerOfPipelineTarget,
         EffectTarget.ControllerOfTriggeringEntity,
         EffectTarget.EachDamagedBySourceThisGame,
-        is EffectTarget.FilteredTarget,
         EffectTarget.GrantingSource,
         is EffectTarget.GroupRef,
         is EffectTarget.PipelineTarget,
         is EffectTarget.PlayerRef,
         is EffectTarget.RingBearer,
-        is EffectTarget.SacrificedAsCost,
         is EffectTarget.TappedAsCost,
         is EffectTarget.ExiledAsCost,
+        is EffectTarget.PutIntoGraveyardAsCost,
         EffectTarget.TargetController,
         EffectTarget.TargetingSource -> false
     }
@@ -1330,6 +1453,19 @@ class ConditionEvaluator(
             is Projection -> ctx.controllerId?.let { PredicateContext(controllerId = it) }
                 ?: PredicateContext(controllerId = sourceId)
         }
+        // Once the permanent has left, "it" is that permanent as it last existed (CR 608.2h): a Totem
+        // killed by the damage was still a creature. An ability that functions only off the
+        // battlefield reads its source where it is, and so does anything the snapshot can't answer —
+        // which includes "on the battlefield", asked about where the source is now.
+        if (ctx is Resolution) {
+            val effectContext = ctx.effectContext
+            val departed = effectContext.lastKnownSourceSnapshot?.takeIf {
+                it.entityId == sourceId &&
+                    (effectContext.sourceReferenceLost || sourceId !in state.getBattlefield()) &&
+                    effectContext.resolvingTriggeredAbility?.activeZones?.let { zones -> Zone.BATTLEFIELD in zones } != false
+            }
+            departed?.let { predicates.matchesSnapshotOrNull(state, it, filter, predicateContext) }?.let { return it }
+        }
         return predicates.matches(state, projected, sourceId, filter, predicateContext)
     }
 
@@ -1338,9 +1474,25 @@ class ConditionEvaluator(
         condition: Exists,
         ctx: ConditionEvaluationContext
     ): Boolean {
+        // "Only if defending player controls …" on an ability whose source isn't attacking: with several
+        // defending players the ability's controller chooses which one is meant (CR 802.2a), so the
+        // condition holds if it holds for any of them — asked per player, since "controls no …" isn't
+        // "nobody controls …".
+        if (condition.player is Player.DefendingPlayer && boundDefendingPlayer(state, ctx) == null) {
+            return com.wingedsheep.engine.mechanics.combat.CombatDefenders.allDefendingPlayersInApnapOrder(state)
+                .ifEmpty { listOf(null) }
+                .any { defender ->
+                    (countExistsCtx(state, condition, ctx, cap = 1, unboundDefender = defender) > 0) != condition.negate
+                }
+        }
         val found = countExistsCtx(state, condition, ctx, cap = 1) > 0
         return if (condition.negate) !found else found
     }
+
+    /** The defending player bound by the context (an attack check, a trigger) or by the attacking source. */
+    private fun boundDefendingPlayer(state: GameState, ctx: ConditionEvaluationContext): EntityId? =
+        (ctx as? Resolution)?.effectContext?.let { TargetResolutionUtils.resolveDefendingPlayer(it, state) }
+            ?: TargetResolutionUtils.defendingPlayerOfTriggerOrSource(state, null, ctx.sourceId)
 
     /**
      * How many objects match [condition]'s zone + filter, stopping once [cap] of them are found.
@@ -1352,7 +1504,8 @@ class ConditionEvaluator(
         state: GameState,
         condition: Exists,
         ctx: ConditionEvaluationContext,
-        cap: Int
+        cap: Int,
+        unboundDefender: EntityId? = null
     ): Int {
         if (cap <= 0) return 0
         val controllerId = ctx.controllerId
@@ -1385,13 +1538,9 @@ class ConditionEvaluator(
             is Player.ChosenPlayer -> listOfNotNull(ctx.sourceId?.let { state.getEntity(it)?.chosenPlayer() })
             // Defender-relative conditions (CantAttackUnless "defending player controls…"):
             // the defender is bound into the EffectContext by the attack legality check, or
-            // read from the source's attack assignment once combat is underway. No defender
-            // in scope -> empty (the condition fails rather than leaking to other players).
-            is Player.DefendingPlayer -> listOfNotNull(
-                (ctx as? Resolution)?.effectContext?.let {
-                    TargetResolutionUtils.resolveDefendingPlayer(it, state)
-                }
-            )
+            // read from the source's attack assignment once combat is underway. For a nonattacker
+            // [evaluateExistsCtx] asks about each defending player in turn.
+            is Player.DefendingPlayer -> listOfNotNull(boundDefendingPlayer(state, ctx) ?: unboundDefender)
             // Everything else — "target player", "that player" (ContextPlayer), a bound or
             // triggering player — goes through the shared resolver at resolution time. Falling
             // back to the controller here made "until that player's hand is empty" read *your*
@@ -1418,7 +1567,7 @@ class ConditionEvaluator(
                 entities = entities.filter { it != ctx.sourceId }
             }
             for (entityId in entities) {
-                if (condition.filter == GameObjectFilter.Any ||
+                if (condition.filter.matchesEverything ||
                     predicates.matches(state, projected, entityId, condition.filter, predicateContext)
                 ) {
                     matches++
@@ -1567,6 +1716,7 @@ class ConditionEvaluator(
      * - [Player.TriggeringPlayer]: only resolvable in resolution mode — the bound triggering
      *   player, else the triggering entity when that entity is a player.
      * - [Player.ActivePlayer]: the active player, in both modes.
+     * - [Player.DefendingPlayer]: the bound defender or the source's attack assignment.
      * - [Player.Any] ("any player") has no single answer and returns `null`.
      * - Every other single-player reference resolves at resolution exactly as an effect's does
      *   ([TargetResolutionUtils.resolvePlayerRef]); under projection it returns `null`.
@@ -1587,16 +1737,13 @@ class ConditionEvaluator(
             }
             is Player.ActivePlayer -> state.activePlayerId
             is Player.Any -> null
-            // The attacked player for the source's attack assignment (read from its
-            // AttackingComponent by resolveDefendingPlayer) — Preacher of the Schism's "attacks the
-            // player with the most life".
-            is Player.DefendingPlayer -> (ctx as? Resolution)?.effectContext?.let {
-                TargetResolutionUtils.resolveDefendingPlayer(it, state)
-            }
+            is Player.DefendingPlayer -> boundDefendingPlayer(state, ctx)
             is Player.Candidate -> (ctx as? Resolution)?.effectContext?.candidatePlayerId
-            is Player.ChosenOpponent -> ctx.sourceId?.let { sourceId ->
-                state.getEntity(sourceId)?.chosenOpponent()
-            }
+            // A conditional stat bonus is read during projection after control changes.
+            is Player.ControllerOfAffectedEntity -> (ctx as? Resolution)?.effectContext?.affectedEntityId
+                ?.let { ctx.projectedStateFor(state).getController(it) }
+            is Player.ChosenOpponent -> if (ctx is Resolution) ctx.effectContext.chosenOpponent(state)
+                else ctx.sourceId?.let { sourceId -> state.getEntity(sourceId)?.chosenOpponent() }
             is Player.ChosenPlayer -> ctx.sourceId?.let { state.getEntity(it)?.chosenPlayer() }
             // The player the source Curse is attached to — "any number of target players other than
             // that player" (Curse of Surveillance) restricts its targets against it.
@@ -1774,16 +1921,40 @@ class ConditionEvaluator(
 
     private fun evaluateAttackedPlayerThisTurnCtx(
         state: GameState,
-        condition: com.wingedsheep.sdk.scripting.conditions.PlayerAttackedPlayerThisTurn,
+        condition: com.wingedsheep.sdk.scripting.conditions.PlayerAttackedPlayer,
         ctx: ConditionEvaluationContext
     ): Boolean {
-        val attackerId = resolvePlayer(state, condition.attacker, ctx) ?: return false
         val defenderId = resolvePlayer(state, condition.defender, ctx) ?: return false
-        val attackedPlayers = state.getEntity(attackerId)
-            ?.get<com.wingedsheep.engine.state.components.combat.PlayerAttackedPlayersThisTurnComponent>()
-            ?.defendingPlayerIds
-            ?: emptySet()
-        return defenderId in attackedPlayers
+        fun attacked(attackerId: EntityId): Boolean {
+            val player = state.getEntity(attackerId) ?: return false
+            val filter = condition.attackerFilter
+            if (filter != null) {
+                val attacks = if (condition.lastOwnTurn) {
+                    player.get<com.wingedsheep.engine.state.components.combat.PlayerAttackersLastTurnComponent>()
+                        ?.attackersByDefender
+                } else {
+                    player.get<com.wingedsheep.engine.state.components.combat.PlayerAttackedPlayersThisTurnComponent>()
+                        ?.attackersByDefender
+                }
+                val predicateContext = when (ctx) {
+                    is Resolution -> PredicateContext.fromEffectContext(ctx.effectContext)
+                    is Projection -> PredicateContext(controllerId = resolvePlayer(state, Player.You, ctx) ?: attackerId)
+                }
+                return attacks?.get(defenderId).orEmpty().any {
+                    predicates.matchesSnapshot(state, it, filter, predicateContext, zone = com.wingedsheep.sdk.core.Zone.BATTLEFIELD)
+                }
+            }
+            val defenders = if (condition.lastOwnTurn) {
+                player.get<com.wingedsheep.engine.state.components.combat.PlayerAttackersLastTurnComponent>()
+                    ?.defendingPlayerIds
+            } else {
+                player.get<com.wingedsheep.engine.state.components.combat.PlayerAttackedPlayersThisTurnComponent>()
+                    ?.defendingPlayerIds
+            }
+            return defenderId in defenders.orEmpty()
+        }
+        if (condition.attacker == Player.Any) return state.turnOrder.any(::attacked)
+        return attacked(resolvePlayer(state, condition.attacker, ctx) ?: return false)
     }
 
     private fun evaluateCastSpellsThisTurnCtx(
@@ -1824,7 +1995,7 @@ class ConditionEvaluator(
             // "…from anywhere other than your hand" (Spider-Man 2099): exclude that one zone.
             if (condition.fromZoneOtherThan != null && record.castFromZone == condition.fromZoneOtherThan) continue
             if (condition.filter != GameObjectFilter.Any &&
-                !evaluator.matchesFilter(record, condition.filter, predicateContext)
+                !evaluator.matchesFilter(record, condition.filter, predicateContext, state)
             ) continue
             matches++
             if (matches >= cap) return matches
@@ -1895,7 +2066,12 @@ class ConditionEvaluator(
             ?.takeIf { it.entityId == sourceId }
 
     /** How an object was cast: where from (null when not recorded), by whom, and whose card it is. */
-    private data class CastOrigin(val zone: Zone?, val castBy: EntityId?, val ownerId: EntityId?)
+    private data class CastOrigin(
+        val zone: Zone?,
+        val castBy: EntityId?,
+        val ownerId: EntityId?,
+        val castUsing: Keyword? = null
+    )
 
     /** How the source was cast, or null if it wasn't. */
     private fun sourceCastOrigin(state: GameState, ctx: ConditionEvaluationContext): CastOrigin? {
@@ -1922,11 +2098,11 @@ class ConditionEvaluator(
         departed: com.wingedsheep.engine.state.components.stack.EntitySnapshot?
     ): CastOrigin? {
         if (departed != null) {
-            return if (departed.wasCast) CastOrigin(departed.castFromZone, departed.castBy, departed.ownerId) else null
+            return if (departed.wasCast) CastOrigin(departed.castFromZone, departed.castBy, departed.ownerId, departed.castUsing) else null
         }
         val entity = entityId?.let(state::getEntity) ?: return null
         val marker = entity.get<WasCastComponent>() ?: return null
-        return CastOrigin(castFromZoneOf(entity), marker.castBy, entity.get<CardComponent>()?.ownerId)
+        return CastOrigin(castFromZoneOf(entity), marker.castBy, entity.get<CardComponent>()?.ownerId, marker.castUsing)
     }
 
     /** Whether [origin] fits the axes [WasCast] and [TriggeringEntityWasCast] share; null is "wasn't cast". */
@@ -1966,7 +2142,22 @@ class ConditionEvaluator(
     ): Boolean {
         val sourceId = ctx.sourceId ?: return false
         if ((ctx as? Resolution)?.effectContext?.sourceReferenceLost == true) return false
-        return state.zones.any { (key, ids) -> key.zoneType in condition.zones && sourceId in ids }
+        if (Zone.STACK in condition.zones && sourceId in state.stack) return true
+        val filter = condition.directlyAbove
+            ?: return state.zones.any { (key, ids) -> key.zoneType in condition.zones && sourceId in ids }
+        // GameState.addToZone appends, so newer cards are at higher indices.
+        for ((key, cards) in state.zones) {
+            if (key.zoneType != Zone.GRAVEYARD) continue
+            val index = cards.indexOf(sourceId)
+            if (index < 0) continue
+            val above = cards.getOrNull(index + 1) ?: return false
+            val context = when (ctx) {
+                is Resolution -> PredicateContext.fromEffectContext(ctx.effectContext)
+                is Projection -> PredicateContext(controllerId = ctx.controllerId ?: sourceId)
+            }
+            return predicates.matches(state, ctx.projectedStateFor(state), above, filter, context)
+        }
+        return false
     }
 
     /**
@@ -2135,6 +2326,7 @@ class ConditionEvaluator(
             is ChoiceValue.NumberChoice -> cv.amount.toString()
             is ChoiceValue.EntityChoice -> cv.entityId.toString()
             is ChoiceValue.EntitiesChoice -> cv.entityIds.size.toString()
+            is ChoiceValue.ModesByPlayer -> return false // Use SourceChosenModeIs to specify a player.
             ChoiceValue.Flag -> "true"
         }
         return actual.equals(value, ignoreCase = true)
@@ -2169,15 +2361,6 @@ class ConditionEvaluator(
     private fun evaluateIsInPhase(state: GameState, condition: IsInPhase, context: EffectContext): Boolean {
         if (condition.yoursOnly && !state.isActiveTurnFor(context.controllerId)) return false
         return state.phase in condition.phases
-    }
-
-    private fun evaluateSacrificedPermanentHadSubtype(
-        condition: SacrificedPermanentHadSubtype,
-        context: EffectContext
-    ): Boolean {
-        return context.sacrificedPermanents.any { snapshot ->
-            snapshot.subtypes.contains(condition.subtype)
-        }
     }
 
     /**
@@ -2230,16 +2413,6 @@ class ConditionEvaluator(
         return tracker.activationCount(abilityId) >= condition.count
     }
 
-    private fun evaluateSacrificedPermanentWasLegendary(context: EffectContext): Boolean {
-        return context.sacrificedPermanents.any { snapshot ->
-            "LEGENDARY" in snapshot.supertypes
-        }
-    }
-
-    private fun evaluateSacrificedPermanentWasSuspected(context: EffectContext): Boolean {
-        return context.sacrificedPermanents.any { snapshot -> snapshot.wasSuspected }
-    }
-
     private fun evaluateYouSacrificedPermanentThisWay(context: EffectContext): Boolean {
         return context.sacrificedPermanents.any { snapshot ->
             snapshot.controllerId == context.controllerId
@@ -2265,10 +2438,10 @@ class ConditionEvaluator(
         state: GameState,
         condition: APlayerControlsMostOfSubtype
     ): Boolean {
+        val projected = state.projectedState
         val counts = state.turnOrder.associateWith { playerId ->
-            state.entities.count { (_, container) ->
-                container.get<ControllerComponent>()?.playerId == playerId &&
-                container.get<CardComponent>()?.typeLine?.hasSubtype(condition.subtype) == true
+            projected.getBattlefieldControlledBy(playerId).count { entityId ->
+                projected.hasSubtype(entityId, condition.subtype.value)
             }
         }
         val maxCount = counts.values.maxOrNull() ?: return false
@@ -2315,6 +2488,7 @@ class ConditionEvaluator(
     ): Boolean {
         val entityId = context.triggeringEntityId ?: return false
         val origin = permanentCastOrigin(state, entityId, departedTriggeringSnapshot(context, entityId))
+        if (condition.castUsing != null && condition.castUsing != origin?.castUsing) return false
         return castOriginMatches(state, origin, condition.zone, condition.caster, condition.zoneOwner, ctx)
     }
 
@@ -2541,9 +2715,13 @@ class ConditionEvaluator(
      * projected-state color strings (`Color.name`); a multicolored permanent contributes to each
      * of its colors. Empty when no permanent has a color.
      */
-    private fun mostCommonColors(state: GameState, projected: ProjectedState): Set<String> {
+    private fun mostCommonColors(
+        state: GameState,
+        projected: ProjectedState,
+        permanents: Iterable<EntityId> = state.getBattlefield()
+    ): Set<String> {
         val colorCounts = mutableMapOf<String, Int>()
-        for (permanentId in state.getBattlefield()) {
+        for (permanentId in permanents) {
             for (color in projected.getColors(permanentId)) {
                 colorCounts[color] = (colorCounts[color] ?: 0) + 1
             }
@@ -2566,6 +2744,7 @@ class ConditionEvaluator(
         val entity = state.getEntity(triggeringId) ?: return false
         val card = entity.get<CardComponent>() ?: return false
         val triggeringRecord = CastSpellRecord(
+            manaCost = card.manaCost,
             typeLine = card.typeLine,
             // On the stack an {X} counts as its chosen X (CR 202.3e), matching the SpellCastEvent.
             manaValue = ManaValues.of(state, triggeringId, card),

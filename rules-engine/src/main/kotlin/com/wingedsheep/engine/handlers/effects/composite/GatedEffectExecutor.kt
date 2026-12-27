@@ -1,11 +1,14 @@
 package com.wingedsheep.engine.handlers.effects.composite
 
+import com.wingedsheep.engine.mechanics.mana.pickOptions
 import com.wingedsheep.engine.mechanics.mana.SpellPaymentContext
-import com.wingedsheep.engine.mechanics.mana.isSatisfiedBy
+import com.wingedsheep.engine.mechanics.mana.sourcesForPicking
 import com.wingedsheep.engine.state.LifePaymentPurpose
 
 import com.wingedsheep.engine.core.*
 import com.wingedsheep.engine.handlers.EffectContext
+import com.wingedsheep.engine.handlers.mergeOutputs
+import com.wingedsheep.engine.handlers.pipelineOutputs
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.handlers.effects.BattlefieldFilterUtils
@@ -44,6 +47,7 @@ import com.wingedsheep.sdk.scripting.effects.GatedEffect
 import com.wingedsheep.sdk.scripting.effects.GatherCardsEffect
 import com.wingedsheep.sdk.scripting.effects.MoveCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.RemoveCountersEffect
+import com.wingedsheep.sdk.scripting.effects.ForceSacrificeEffect
 import com.wingedsheep.sdk.scripting.effects.SacrificeEffect
 import com.wingedsheep.sdk.scripting.effects.SacrificeSelfEffect
 import com.wingedsheep.sdk.scripting.effects.MoveToZoneEffect
@@ -97,6 +101,24 @@ class GatedEffectExecutor(
         context: EffectContext
     ): EffectResult {
         val gate = effect.gate
+        // Compute once, before checking affordability or suspending for payment. The ordinary
+        // fixed-cost gate then handles the prompt, mana abilities, payment and decline branches.
+        val payment = (gate as? Gate.MayPay)?.cost as? PayManaCostEffect
+        payment?.manaCostOf?.let { reference ->
+            val id = context.resolveTarget(reference, state) ?: return EffectResult.success(state)
+            val card = state.getEntity(id)?.get<CardComponent>() ?: return EffectResult.success(state)
+            // An object with no mana cost has an unpayable one, not a free one (CR 118.6) — Dryad Arbor.
+            val definition = cardRegistry.getCard(card.cardDefinitionId)
+            // Ordinary creature tokens lack a definition, but still have no mana cost.
+            // Check before reductions: a printed {0} has a symbol, an absent cost does not.
+            // Nor does a face-down permanent (CR 708.2a), whatever the card under it costs.
+            val faceDown = state.projectedState.getProjectedValues(id)?.isFaceDown == true
+            if (faceDown || card.manaCost.isEmpty() || definition?.hasNoManaCost == true || definition?.typeLine?.isLand == true) {
+                return effect.otherwise?.let { effectExecutor(state, it, context) } ?: EffectResult.success(state)
+            }
+            val cost = card.manaCost.withXAs(0).reduceGeneric(payment.genericReduction)
+            return execute(state, effect.copy(gate = Gate.MayPay(PayManaCostEffect(cost))), context)
+        }
 
         // Gate.WhenCondition: a synchronous state test, not a decision — no prompt, no pause.
         // Evaluate through the same ConditionEvaluationContext used everywhere else (so it reads
@@ -325,7 +347,9 @@ class GatedEffectExecutor(
         val decision = { decisionId: String -> YesNoDecision(
             id = decisionId,
             playerId = playerId,
-            prompt = labels?.prompt ?: SourceReferenceText.sentence(effect, SourceReferenceText.referenceFor(state, context.sourceId)),
+            prompt = labels?.prompt ?: namingReturnedCard(
+                SourceReferenceText.sentence(effect, SourceReferenceText.referenceFor(state, context.sourceId)), effect, context, state
+            ),
             context = decisionContext(
                 state,
                 effect,
@@ -407,13 +431,21 @@ class GatedEffectExecutor(
         playerId: EntityId,
         cost: SacrificeEffect,
         context: EffectContext
+    ): List<EntityId> = sacrificeFodder(state, playerId, cost.filter, context, cost.excludeSource)
+
+    private fun sacrificeFodder(
+        state: GameState,
+        playerId: EntityId,
+        filter: GameObjectFilter,
+        context: EffectContext,
+        excludeSource: Boolean = false
     ): List<EntityId> =
         BattlefieldFilterUtils.findMatchingOnBattlefield(
-            state, cost.filter.youControl(), context.copy(controllerId = playerId),
+            state, filter.youControl(), context.copy(controllerId = playerId),
             predicateEvaluator = predicateEvaluator
         ).filterNot {
-            (cost.excludeSource && it == context.sourceId) ||
-                !com.wingedsheep.engine.mechanics.cost.SacrificeCostLegality.canBeSacrificed(state, it)
+            (excludeSource && it == context.sourceId) ||
+                !com.wingedsheep.engine.mechanics.cost.SacrificeCostLegality.canBeSacrificed(state, it, context)
         }
 
     /**
@@ -487,19 +519,8 @@ class GatedEffectExecutor(
         val sourceName = context.sourceId?.let { state.getEntity(it)?.get<CardComponent>()?.name }
 
         val paymentContext = SpellPaymentContext.forResolutionCost(manaCost)
-        val sources = manaSolver.findAvailableManaSources(state, playerId, paymentContext)
-            .filter { it.restriction?.isSatisfiedBy(paymentContext) != false }
-        val sourceOptions = sources.map { source ->
-            ManaSourceOption(
-                entityId = source.entityId,
-                name = source.name,
-                producesColors = source.producesColors,
-                producesColorless = source.producesColorless,
-                requiresSacrifice = source.requiresSacrifice,
-                manaAmount = source.manaAmount,
-                requiresTappingAnotherPermanent = source.tapPermanentsSubCost != null
-            )
-        }
+        val sources = manaSolver.sourcesForPicking(state, playerId, paymentContext)
+        val sourceOptions = sources.pickOptions()
         val solution = manaSolver.solve(state, playerId, manaCost, spellContext = paymentContext)
         val autoPaySuggestion = solution?.sources?.map { it.entityId } ?: emptyList()
         val waterbendOptions = waterbendPermanents.map {
@@ -581,6 +602,11 @@ class GatedEffectExecutor(
         if (!gate.spend) {
             return effectExecutor(state, effect.then, context)
         }
+        // A mana grant for zero never produces mana, so it leaves a later main phase eligible.
+        val mana = effect.then as? com.wingedsheep.sdk.scripting.effects.AddManaOfChoiceEffect
+        if (mana != null && dynamicAmountEvaluator.evaluate(state, mana.amount, context) <= 0) {
+            return EffectResult.success(state)
+        }
 
         val stamped = if (sourceId != null && state.getEntity(sourceId) != null) {
             state.updateEntity(sourceId) { container ->
@@ -611,12 +637,13 @@ class GatedEffectExecutor(
         effect: GatedEffect,
         context: EffectContext
     ): EffectResult {
-        val playerId = effect.decisionMaker
+        val payers = if (gate.eachPlayer) state.apnapOrder else null
+        val playerId = payers?.firstOrNull() ?: effect.decisionMaker
             ?.let { TargetResolutionUtils.resolvePlayerTarget(it, context, state) }
             ?: context.controllerId
 
         if (!gate.additionalManaCost.isEmpty() && !manaSolver.canPay(
-                state, playerId, gate.additionalManaCost, allowPhyrexianLife = false,
+                state, playerId, gate.additionalManaCost.withXAs(0), allowPhyrexianLife = false,
                 spellContext = SpellPaymentContext.forResolutionXCost(gate.additionalManaCost),
             )) {
             return effect.otherwise
@@ -641,6 +668,8 @@ class GatedEffectExecutor(
 
         val continuation = MayPayXContinuation(
             playerId = playerId,
+            remainingPayers = payers?.drop(1),
+            paymentPrompt = if (payers != null) effect.description else null,
             additionalManaCost = gate.additionalManaCost,
             sourceName = sourceName,
             effect = effect.then,
@@ -697,6 +726,26 @@ class GatedEffectExecutor(
         )
 
         return EffectResult.from(state.suspendForDecision(decision, continuation))
+    }
+
+    /**
+     * "… return that creature to its owner's hand" → "… return Fiery Temper from the graveyard to its
+     * owner's hand": the triggering object is a card in a graveyard by now, any kind of card if it was
+     * discarded (Pitchstone Wall), and its name says which one the answer is about. When that card can't
+     * be returned anymore (CR 400.7), the offer says that paying gets nothing.
+     */
+    private fun namingReturnedCard(prompt: String, effect: GatedEffect, context: EffectContext, state: GameState): String {
+        val returned = effect.then as? MoveToZoneEffect ?: return prompt
+        if (effect.gate !is Gate.MayPay || returned.target != EffectTarget.TriggeringEntity || returned.fromZone != Zone.GRAVEYARD) return prompt
+        val cardId = context.triggeringEntityId ?: return prompt
+        val card = state.getEntity(cardId)?.get<CardComponent>()?.name ?: return prompt
+        val clause = SourceReferenceText.clause(returned, reference = null)
+        val offer = when {
+            state.turnOrder.none { cardId in state.getGraveyard(it) } -> "nothing returns, because that card isn't in the graveyard"
+            TargetResolutionUtils.isLostObject(returned.target, context, state) -> "nothing returns, because $card has changed zones since"
+            else -> clause.replaceFirst(EffectTarget.TriggeringEntity.description, "$card from the graveyard")
+        }
+        return prompt.replace(clause, offer, ignoreCase = true)
     }
 
     /**
@@ -765,7 +814,7 @@ class GatedEffectExecutor(
                 // before building a ManaCost: a non-positive amount pays nothing, and guarding here
                 // also avoids `"{G}".repeat(negative)` throwing from inside label rendering.
                 val amount = dynamicAmountEvaluator.evaluate(state, cost.amount, context).coerceAtLeast(0)
-                "Pay ${PayDynamicManaCostExecutor.dynamicManaCost(amount, cost.color)}"
+                "Pay ${PayDynamicManaCostExecutor.dynamicManaCost(amount, cost)}"
             }
             is PayExactCountersEffect -> {
                 val amount = dynamicAmountEvaluator.evaluate(state, cost.amount, context).coerceAtLeast(0)
@@ -804,8 +853,8 @@ class GatedEffectExecutor(
                 val payerId = TargetResolutionUtils
                     .resolvePlayerTarget(EffectTarget.PlayerRef(cost.payer), context, state)
                     ?: playerId
-                amount <= 0 || PayDynamicManaCostExecutor.dynamicManaCost(amount, cost.color).let { dynamicCost ->
-                    manaSolver.canPay(state, payerId, dynamicCost, spellContext = SpellPaymentContext.forResolutionCost(dynamicCost))
+                amount <= 0 || PayDynamicManaCostExecutor.dynamicManaCost(amount, cost).let { dynamicCost ->
+                    manaSolver.canPay(state, payerId, dynamicCost, spellContext = SpellPaymentContext.forResolutionCost(dynamicCost, cost.cumulativeUpkeep))
                 }
             }
             is PayExactCountersEffect -> {
@@ -856,6 +905,10 @@ class GatedEffectExecutor(
             // Without this the gate fails open and offers an impossible "yes": Pippin's Bravery with
             // no Food still lets you choose "Sacrifice a Food" and wrongly take the +4/+4 branch.
             is SacrificeEffect -> cost.any || sacrificeFodder(state, playerId, cost, context).size >= cost.count
+            // The counted form, "sacrifice a creature for each age counter on it".
+            is ForceSacrificeEffect -> cost.target != EffectTarget.Controller ||
+                sacrificeFodder(state, playerId, cost.filter, context).size >=
+                (cost.dynamicCount?.let { dynamicAmountEvaluator.evaluate(state, it, context) } ?: cost.count)
             // "You may sacrifice this [permanent]. If you do, …" — payable only while the ability's
             // controller can still sacrifice the source (the same test SacrificeSelfExecutor applies). Without this the gate fails open once the source has left: Angelic Renewal's second
             // trigger, when two creatures die at once, was still offered the "yes" and returned a second
@@ -976,23 +1029,18 @@ class GatedEffectExecutor(
         }
 
         // Action ran synchronously (success or recoverable error). Pop our pre-pushed
-        // continuation and evaluate the outcome inline. Collections the action produced
-        // are merged into the context so a CollectionNonEmpty criterion (and the chosen
-        // branch) can read them — the paused path gets the same data via
+        // continuation and evaluate the outcome inline. What the action produced (collections,
+        // the permanents it sacrificed, …) is merged into the context so the criterion and the
+        // chosen branch can read it — the paused path gets the same data via
         // exposeCollectionsToNextFrame updating the pre-pushed frame.
         val (_, stateWithoutCont) = result.state.popContinuation()
-        val contextWithCollections = if (result.updatedCollections.isEmpty()) context else context.copy(
-            pipeline = context.pipeline.copy(
-                storedCollections = context.pipeline.storedCollections + result.updatedCollections
-            )
-        )
         return evaluateAndDispatch(
             state = stateWithoutCont,
             then = effect.then,
             otherwise = effect.otherwise,
             criterion = gate.successCriterion,
             snapshot = snapshot,
-            effectContext = contextWithCollections,
+            effectContext = context.mergeOutputs(result.pipelineOutputs, dedupSnapshots = false),
             priorEvents = result.events,
             effectExecutor = effectExecutor
         )
@@ -1101,6 +1149,17 @@ class GatedEffectExecutor(
             priorEvents: List<GameEvent>
         ): Boolean = when (criterion) {
             is SuccessCriterion.Always -> true
+            is SuccessCriterion.Performed -> priorEvents.any { event ->
+                when (criterion.action) {
+                    SuccessCriterion.Action.DREW_CARD -> event is CardsDrawnEvent && event.count > 0
+                    SuccessCriterion.Action.COUNTERED_ABILITY -> event is AbilityCounteredEvent
+                    SuccessCriterion.Action.FOUGHT -> event is CreatureFoughtEvent
+                    SuccessCriterion.Action.DESTROYED -> event is ZoneChangeEvent && event.isBattlefieldDeparture
+                    SuccessCriterion.Action.EXILED -> event is ZoneChangeEvent && event.toZone == Zone.EXILE
+                    SuccessCriterion.Action.RETURNED_TO_HAND -> event is ZoneChangeEvent && event.toZone == Zone.HAND
+                    SuccessCriterion.Action.MOVED_TO_LIBRARY -> event is ZoneChangeEvent && event.toZone == Zone.LIBRARY
+                }
+            }
             is SuccessCriterion.Auto -> evaluateAuto(state, snapshot)
             is SuccessCriterion.CollectionNonEmpty ->
                 (effectContext.pipeline.storedCollections[criterion.name]?.size ?: 0) >= criterion.min

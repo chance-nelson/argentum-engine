@@ -1,12 +1,19 @@
 package com.wingedsheep.engine.handlers.effects
 
+import com.wingedsheep.engine.state.components.identity.entryReplacements
 import com.wingedsheep.engine.state.components.battlefield.chosenOpponent
+import com.wingedsheep.engine.state.components.battlefield.chosenCreatureOf
+import com.wingedsheep.engine.state.components.battlefield.entitiesChoice
 import com.wingedsheep.engine.core.CountersAddedEvent
 import com.wingedsheep.engine.state.components.stack.AdditionalEntryCounters
 import com.wingedsheep.engine.state.components.stack.SpellOnStackComponent
 import com.wingedsheep.engine.core.GameEvent
 import com.wingedsheep.engine.core.KeywordGrantedEvent
 import com.wingedsheep.engine.handlers.EffectContext
+import com.wingedsheep.engine.handlers.effects.permanent.abilities.GrantActivatedAbilityExecutor
+import com.wingedsheep.engine.handlers.effects.permanent.abilities.GrantTriggeredAbilityExecutor
+import com.wingedsheep.sdk.scripting.effects.GrantActivatedAbilityEffect
+import com.wingedsheep.sdk.scripting.effects.GrantTriggeredAbilityEffect
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.mechanics.layers.Layer
@@ -22,7 +29,6 @@ import com.wingedsheep.engine.state.components.battlefield.ReplacementEffectSour
 import com.wingedsheep.engine.state.components.battlefield.withCastChoice
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.engine.state.components.identity.ControllerComponent
-import com.wingedsheep.engine.state.components.identity.TextChanges
 import com.wingedsheep.sdk.core.CounterType
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Zone
@@ -32,11 +38,17 @@ import com.wingedsheep.sdk.model.CardDefinition
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.ChoiceSlot
 import com.wingedsheep.sdk.scripting.Duration
+import com.wingedsheep.engine.core.CountersRemovedEvent
+import com.wingedsheep.engine.core.GameLimits
+import com.wingedsheep.engine.handlers.effects.permanent.counters.RemoveAllCountersExecutor
+import com.wingedsheep.sdk.scripting.effects.RemoveAllCountersEffect
+import com.wingedsheep.sdk.scripting.targets.EffectTarget
+import com.wingedsheep.sdk.scripting.EntersRemovingCounters
 import com.wingedsheep.sdk.scripting.EntersWithChoice
 import com.wingedsheep.sdk.scripting.EntersWithCounters
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.EntersWithDynamicCounters
-import com.wingedsheep.sdk.scripting.EntersWithKeywords
+import com.wingedsheep.sdk.scripting.EntersWithAbilities
 import com.wingedsheep.sdk.scripting.EntersAs
 import com.wingedsheep.engine.handlers.effects.zones.CharacteristicsEntry
 import com.wingedsheep.sdk.scripting.Vanishing
@@ -44,7 +56,7 @@ import com.wingedsheep.sdk.scripting.conditions.SourceChosenModeIs
 
 /**
  * Applies "enters with …" replacement effects (CR 614.1c) — counters
- * ([EntersWithCounters] / [EntersWithDynamicCounters]), keywords ([EntersWithKeywords]) and added
+ * ([EntersWithCounters] / [EntersWithDynamicCounters]), abilities ([EntersWithAbilities]) and added
  * characteristics ([EntersAs]) —
  * both the entering permanent's own effects and global ones sourced from *other* battlefield
  * permanents (e.g., Gev, Scaled Scorch granting +1/+1 counters to creatures you control that
@@ -70,6 +82,8 @@ object EntersWithReplacements {
      * to fire. The chosen branch is therefore assembled here from the same primitives the printed
      * path uses ([ReplacementEffectUtils.applyCounterPlacementModifiers] for the counter,
      * `addFloatingEffect(GrantKeyword(HASTE))` for haste), so the two paths stay behaviorally aligned.
+     *
+     * [replacementSourceState]: see [ZoneMovementUtils.applySagaEntryIfNeeded].
      */
     fun applyGrantedRiotBranch(
         state: GameState,
@@ -77,22 +91,24 @@ object EntersWithReplacements {
         controllerId: EntityId,
         modeId: String,
         entityName: String,
-        predicateEvaluator: PredicateEvaluator
+        predicateEvaluator: PredicateEvaluator,
+        replacementSourceState: GameState? = null,
     ): Pair<GameState, List<GameEvent>> {
         val context = EffectContext(sourceId = entityId, controllerId = controllerId)
         val events = mutableListOf<GameEvent>()
         return when (modeId) {
-            com.wingedsheep.sdk.dsl.RIOT_MODE_COUNTER -> {
+            com.wingedsheep.sdk.dsl.RIOT_MODE_COUNTER, com.wingedsheep.sdk.dsl.UNLEASH_MODE_COUNTER -> {
                 val counterType = com.wingedsheep.sdk.core.CounterType.PLUS_ONE_PLUS_ONE
                 val count = ReplacementEffectUtils.applyCounterPlacementModifiers(
-                    state, entityId, counterType, 1, placerId = controllerId,
-                    predicateEvaluator = predicateEvaluator, byEffect = true
+                    prospectiveEntryView(state, entityId, replacementSourceState), entityId, counterType, 1, placerId = controllerId,
+                    predicateEvaluator = predicateEvaluator, replacementSourceState = replacementSourceState, byEffect = true
                 )
                 // "If a creature entering the battlefield has riot but can't have a +1/+1 counter put
                 // onto it, it gains haste" (Rhythm of the Wild ruling, 2019-01-25).
                 if (count <= 0) {
+                    if (modeId == com.wingedsheep.sdk.dsl.UNLEASH_MODE_COUNTER) return state to events
                     return applyGrantedRiotBranch(
-                        state, entityId, controllerId, com.wingedsheep.sdk.dsl.RIOT_MODE_HASTE, entityName, predicateEvaluator
+                        state, entityId, controllerId, com.wingedsheep.sdk.dsl.RIOT_MODE_HASTE, entityName, predicateEvaluator, replacementSourceState
                     )
                 }
                 val current = state.getEntity(entityId)?.get<CountersComponent>() ?: CountersComponent()
@@ -175,8 +191,7 @@ object EntersWithReplacements {
         newState = globalState
         events.addAll(globalEvents)
 
-        // Evaluation excludes other simultaneous entrants; preserve the actual moved zones.
-        if (replacementSourceState != null) newState = newState.copy(zones = state.zones)
+        newState = withBattlefieldOf(state, newState, replacementSourceState, enteringEntityId)
         if (counterTotals != null) {
             for ((kind, amount) in counterTotals) {
                 val (placed, placementEvents) = placeEntryCounters(
@@ -200,6 +215,30 @@ object EntersWithReplacements {
     }
 
     /**
+     * The entrant's own [EntersWithCounters] that depend on an as-enters choice it has only now made:
+     * those whose condition holds, but didn't before anything was chosen.
+     */
+    fun applyChosenCounters(
+        state: GameState,
+        entityId: EntityId,
+        cardDef: CardDefinition,
+        controllerId: EntityId,
+        predicateEvaluator: PredicateEvaluator,
+        replacementSourceState: GameState? = null,
+    ): Pair<GameState, List<GameEvent>> {
+        val view = prospectiveEntryView(state, entityId, replacementSourceState)
+        val unchosen = view.updateEntity(entityId) {
+            it.without<com.wingedsheep.engine.state.components.battlefield.CastChoicesComponent>()
+        }
+        val context = EffectContext(sourceId = entityId, controllerId = controllerId)
+        val (countered, events) = applyFromDefinition(view, entityId, cardDef, controllerId, predicateEvaluator = predicateEvaluator, only = { effect ->
+            effect is EntersWithCounters && effect.condition != null &&
+                !predicateEvaluator.conditions.evaluate(unchosen, effect.condition!!, context)
+        })
+        return withBattlefieldOf(state, countered, replacementSourceState, entityId) to events
+    }
+
+    /**
      * Apply the entering entity's *own* enters-with replacement effects from [cardDef].
      * Shared by [applyOnEntry] and the stack-resolution path (which has the resolving
      * spell's definition and cast context — [xValue] / [totalManaSpent] — at hand).
@@ -215,29 +254,34 @@ object EntersWithReplacements {
         predicateEvaluator: PredicateEvaluator,
         preEntryZone: ZoneKey? = null,
         counterTotals: MutableMap<CounterType, Int>? = null,
-        grantedReplacements: List<com.wingedsheep.sdk.scripting.ReplacementEffect> = emptyList()
+        grantedReplacements: List<com.wingedsheep.sdk.scripting.ReplacementEffect> = emptyList(),
+        discardedAsCostCards: List<EntityId> = emptyList(),
+        only: (com.wingedsheep.sdk.scripting.ReplacementEffect) -> Boolean = { true },
     ): Pair<GameState, List<GameEvent>> {
         var newState = state
         val events = mutableListOf<GameEvent>()
         val entityName = newState.getEntity(entityId)?.get<CardComponent>()?.name ?: ""
 
-        // Vanishing N (CR 702.63a) — "this permanent enters with N time counters on it" is an
+        // Vanishing N (CR 702.63a), and fading N (CR 702.32a) with fade counters — "this permanent enters with N time counters on it" is an
         // ability of the keyword, not a line any vanishing card prints, so synthesize the
         // replacement from the printed `Vanishing N` and run it through the same path as an
         // authored one. Same `printed + listOfNotNull(synthetic)` shape as granted Riot's
         // enters-with choice in StackResolver.
-        val vanishingEntry = Vanishing.printedCount(cardDef)?.let { Vanishing.entersWithCounters(it) }
+        val vanishingEntry = (Vanishing.printedCount(cardDef)
+            ?: state.getEntity(entityId)?.get<CardComponent>()?.copyNumericKeywords
+                ?.firstOrNull { it.keyword == com.wingedsheep.sdk.core.Keyword.VANISHING }?.n)
+            ?.let { Vanishing.entersWithCounters(it) }
         // [grantedReplacements]: enters-with effects the resolving spell gained on the stack
         // (CR 400.7a — Bloodlord of Vaasgoth's "it gains bloodthirst 3"), applied as its own.
-        val replacementEffects = cardDef.script.replacementEffects + listOfNotNull(vanishingEntry) +
+        val replacementEffects = cardDef.entryReplacements(state, entityId) + listOfNotNull(vanishingEntry, com.wingedsheep.sdk.scripting.Fading.printedEntry(cardDef)) +
             grantedReplacements
 
-        for ((index, effect) in replacementEffects.withIndex()) {
+        for (effect in replacementEffects) {
             // A replacement effect that functions only from another zone (Dearly Departed's
             // graveyard-scoped grant, CR 113.6) is not live as its own card enters the battlefield —
             // entering *is* leaving the zone it works from. Guarded here as well as in the
             // [applyGlobal] sweeps so no entry path can fire it against the source itself.
-            if (Zone.BATTLEFIELD !in effect.activeZones) continue
+            if (Zone.BATTLEFIELD !in effect.activeZones || !only(effect)) continue
             when (effect) {
                 // "Choose a number at random" (Haktos the Unscarred): no player decides, so no entry
                 // path prompts for it — the number is drawn here, on the path every entry shares,
@@ -285,6 +329,42 @@ object EntersWithReplacements {
                         newState = fallBackToRiotHaste(newState, entityId)
                     }
                 }
+                is EntersRemovingCounters -> {
+                    // Match once, before removing any counters. The prospective view already
+                    // omits simultaneous entrants, but can include the entering object.
+                    val prior = preEntryView(newState, entityId, preEntryZone)
+                    val context = EffectContext(sourceId = entityId, controllerId = controllerId)
+                    val predicate = PredicateContext.fromEffectContext(context)
+                    val remove = RemoveAllCountersExecutor()
+                    val chosen = if (effect.chosenOnly) {
+                        newState.getEntity(entityId)?.entitiesChoice(ChoiceSlot.CREATURE)?.entityIds
+                            ?: setOfNotNull(newState.chosenCreatureOf(entityId))
+                    } else null
+                    var count = 0
+                    for (id in prior.getBattlefield()) {
+                        if (chosen != null && id !in chosen) continue
+                        if (id == entityId || prior.getEntity(id)?.get<CountersComponent>() == null) continue
+                        if (!predicateEvaluator.matches(prior, prior.projectedState, id, effect.filter, predicate)) continue
+                        val result = remove.execute(newState, RemoveAllCountersEffect(EffectTarget.SpecificEntity(id)), context)
+                        newState = result.state
+                        events += result.events
+                        for (event in result.events) {
+                            if (event is CountersRemovedEvent) count = GameLimits.addClamped(count, event.amount)
+                        }
+                    }
+                    if (count == 0) continue
+                    count = GameLimits.mulClamped(count, effect.multiplier)
+                    val kind = effect.counterType
+                    if (counterTotals != null) {
+                        counterTotals[kind] = GameLimits.addClamped(counterTotals[kind] ?: 0, count)
+                    } else {
+                        val (placed, added) = placeEntryCounters(
+                            newState, entityId, kind, count, controllerId, entityName, predicateEvaluator
+                        )
+                        newState = placed
+                        events += added
+                    }
+                }
                 is EntersWithDynamicCounters -> {
                     // Skip "other only" effects when applying to self (e.g., Gev)
                     if (effect.otherOnly) continue
@@ -292,11 +372,28 @@ object EntersWithReplacements {
                         sourceId = entityId,
                         controllerId = controllerId,
                         xValue = xValue,
-                        totalManaSpent = totalManaSpent
+                        totalManaSpent = totalManaSpent,
+                        discardedAsCostCards = discardedAsCostCards
                     )
-                    val count = predicateEvaluator.amounts.evaluate(
+                    val quantity = predicateEvaluator.amounts.evaluate(
                         preEntryView(newState, entityId, preEntryZone), effect.count, context
                     )
+                    val sides = effect.rollSides
+                    val count = if (sides == null || quantity <= 0) quantity else {
+                        val roll = com.wingedsheep.engine.handlers.effects.composite.RollDiceExecutor(
+                            predicateEvaluator.amounts, requireNotNull(predicateEvaluator.cardRegistry)
+                        ).execute(
+                            newState,
+                            com.wingedsheep.sdk.scripting.effects.RollDiceEffect(
+                                count = com.wingedsheep.sdk.scripting.values.DynamicAmount.Fixed(quantity),
+                                sides = sides, storeTotalAs = "entryTotal"
+                            ),
+                            context
+                        )
+                        newState = roll.state
+                        events += roll.events
+                        roll.updatedStoredNumbers.getValue("entryTotal")
+                    }
                     if (counterTotals != null) {
                         counterTotals[effect.counterType] = (counterTotals[effect.counterType] ?: 0) + count
                         continue
@@ -308,7 +405,7 @@ object EntersWithReplacements {
                     newState = afterCounters
                     events.addAll(counterEvents)
                 }
-                is EntersWithKeywords -> {
+                is EntersWithAbilities -> {
                     val context = EffectContext(
                         sourceId = entityId,
                         controllerId = controllerId,
@@ -316,13 +413,12 @@ object EntersWithReplacements {
                     if (effect.condition != null &&
                         !predicateEvaluator.conditions.evaluate(newState, effect.condition!!, context)
                     ) continue
-                    val (grantState, grantEvents) = grantKeywords(newState, effect, entityId, entityName, context)
+                    val (grantState, grantEvents) = grantEntryAbilities(newState, effect, entityId, entityName, context)
                     newState = grantState
                     events.addAll(grantEvents)
                 }
                 is EntersAs -> {
-                    val entry = if (index < cardDef.script.replacementEffects.size) effect.printedOn(state, entityId) else effect
-                    newState = entry.applyToSelf(newState, entityId, controllerId, predicateEvaluator)
+                    newState = effect.applyToSelf(newState, entityId, controllerId, predicateEvaluator)
                 }
                 else -> { /* Other replacement effects handled elsewhere */ }
             }
@@ -355,12 +451,15 @@ object EntersWithReplacements {
      * additional +1/+1 counter on it" (Runadi, Behemoth Caller; Jade Orb of Dragonkind) — aren't
      * placed on the stack object. They're owed to the permanent the spell becomes and placed as it
      * enters (CR 122.6), which is when counter-placement replacements such as Hardened Scales see
-     * them. Returns the updated state, or null when [entityId] isn't a spell on the stack. Nothing
-     * is announced now; the entry placement emits the [CountersAddedEvent].
+     * them. Returns the updated state, or null when [entityId] isn't a permanent spell on the stack:
+     * an instant or sorcery has the counters itself (Lightning Storm). Nothing is announced now; the
+     * entry placement emits the [CountersAddedEvent].
      */
     fun oweToSpell(state: GameState, entityId: EntityId, counterType: CounterType, count: Int): GameState? {
         if (entityId !in state.stack) return null
-        val spell = state.getEntity(entityId)?.get<SpellOnStackComponent>() ?: return null
+        val container = state.getEntity(entityId) ?: return null
+        val spell = container.get<SpellOnStackComponent>() ?: return null
+        if (container.get<CardComponent>()?.isPermanent != true && !spell.castFaceDown) return null
         if (count <= 0) return state
         return state.updateEntity(entityId) { c ->
             c.with(spell.copy(additionalEntryCounters = spell.additionalEntryCounters + AdditionalEntryCounters(counterType, count)))
@@ -470,14 +569,58 @@ object EntersWithReplacements {
         return predicateEvaluator.amounts.evaluate(state, rider.count, context)
     }
 
-    /** The current entrant's own prospective statics plus only pre-event battlefield sources. */
+    /**
+     * [state] as [entityId] sees it while it enters: what was on the battlefield [beforeEntry] and
+     * itself. The others entering at the same time aren't there yet, and what left since — devoured by
+     * one of them — still is, with the effects that ended as it left.
+     */
     fun prospectiveEntryView(state: GameState, entityId: EntityId, beforeEntry: GameState?): GameState {
         if (beforeEntry == null) return state
         val priorPermanents = beforeEntry.getBattlefield().toSet()
-        return state.copy(zones = state.zones.mapValues { (zone, ids) ->
-            if (zone.zoneType == Zone.BATTLEFIELD) ids.filter { it == entityId || it in priorPermanents }
-            else ids
-        })
+        // Nothing entered alongside: keep the instance, and with it the projection already computed.
+        val current = state.getBattlefield()
+        val departed = departedSince(beforeEntry, state, entityId)
+        if (departed.isEmpty() && current.all { it == entityId || it in priorPermanents }) return state
+        var view = state.copy(
+            zones = (beforeEntry.zones.keys.filter { it.zoneType == Zone.BATTLEFIELD } + state.zones.keys).distinct().associateWith { zone ->
+                val ids = state.zones[zone].orEmpty()
+                if (zone.zoneType != Zone.BATTLEFIELD) ids.filterNot { it in departed }
+                else ids.filter { it == entityId || it in priorPermanents } + beforeEntry.zones[zone].orEmpty().filter { it in departed }
+            },
+        )
+        if (departed.isEmpty()) return view
+        view = view.copy(
+            floatingEffects = endedSince(beforeEntry.floatingEffects, state.floatingEffects) + state.floatingEffects,
+            grantedStaticAbilities = endedSince(beforeEntry.grantedStaticAbilities, state.grantedStaticAbilities) + state.grantedStaticAbilities,
+            objectIdentities = view.objectIdentities + departed.mapNotNull { id -> beforeEntry.objectIdentities[id]?.let { id to it } },
+        )
+        return departed.fold(view) { acc, id -> beforeEntry.getEntity(id)?.let { acc.withEntity(id, it) } ?: acc }
+    }
+
+    private fun departedSince(beforeEntry: GameState, state: GameState, entrant: EntityId): Set<EntityId> {
+        val current = state.getBattlefield().toHashSet()
+        return beforeEntry.getBattlefield().filterTo(HashSet()) { it != entrant && it !in current }
+    }
+
+    private fun <T> endedSince(before: List<T>, now: List<T>): List<T> = before - now.toSet()
+
+    /**
+     * [changed], worked out from the [prospectiveEntryView] of [state], with everything but the entrant
+     * where it really is again.
+     */
+    private fun withBattlefieldOf(state: GameState, changed: GameState, beforeEntry: GameState?, entrant: EntityId): GameState {
+        if (beforeEntry == null) return changed
+        val standing = changed.copy(zones = state.zones)
+        val departed = departedSince(beforeEntry, state, entrant)
+        if (departed.isEmpty()) return standing
+        val floating = endedSince(beforeEntry.floatingEffects, state.floatingEffects).toSet()
+        val statics = endedSince(beforeEntry.grantedStaticAbilities, state.grantedStaticAbilities).toSet()
+        val settled = standing.copy(
+            floatingEffects = changed.floatingEffects.filterNot { it in floating },
+            grantedStaticAbilities = changed.grantedStaticAbilities.filterNot { it in statics },
+            objectIdentities = changed.objectIdentities - departed + state.objectIdentities.filterKeys { it in departed },
+        )
+        return departed.fold(settled) { acc, id -> state.getEntity(id)?.let { acc.withEntity(id, it) } ?: acc.withoutEntity(id) }
     }
 
     /**
@@ -517,7 +660,9 @@ object EntersWithReplacements {
         counterTotals: MutableMap<CounterType, Int>? = null,
         replacementSourceState: GameState? = null
     ): Pair<GameState, List<GameEvent>> {
-        var newState = state
+        // The permanents entering alongside it aren't there yet, so no count or condition sees them;
+        // the battlefield they stand on is restored at the end.
+        var newState = prospectiveEntryView(state, enteringEntityId, replacementSourceState)
         val events = mutableListOf<GameEvent>()
         // A face-down entrant (CR 708.2a) is named as it will be once it stands on the battlefield.
         val entityName = newState.getEntity(enteringEntityId)?.get<CardComponent>()?.name.orEmpty().let { name ->
@@ -605,7 +750,7 @@ object EntersWithReplacements {
                         }
                         count > 0
                     }
-                    is EntersWithKeywords -> {
+                    is EntersWithAbilities -> {
                         if (effect.selfOnly) continue
                         if (!matchesEnterFilter(effect.appliesTo, enteringEntityId, sourceId, sourceControllerId, entrant(), predicateEvaluator = predicateEvaluator)) continue
                         // Like the counters branch above: the condition describes the ENTERING
@@ -624,7 +769,7 @@ object EntersWithReplacements {
                             controllerId = sourceControllerId,
                             affectedEntityId = enteringEntityId,
                         )
-                        val (grantState, grantEvents) = grantKeywords(newState, effect, enteringEntityId, entityName, grantContext)
+                        val (grantState, grantEvents) = grantEntryAbilities(newState, effect, enteringEntityId, entityName, grantContext)
                         newState = grantState
                         events.addAll(grantEvents)
                         true
@@ -640,7 +785,7 @@ object EntersWithReplacements {
                 if (applied) newState = spendGrant(newState, source)
             }
         }
-        return newState to events
+        return withBattlefieldOf(state, newState, replacementSourceState, enteringEntityId) to events
     }
 
     /**
@@ -661,8 +806,8 @@ object EntersWithReplacements {
         var newState = scratch
         val cardDef = scratch.getEntity(entityId)?.get<CardComponent>()
             ?.let { cardRegistry.getCard(it.cardDefinitionId) }
-        cardDef?.script?.replacementEffects?.filterIsInstance<EntersAs>()?.forEach { effect ->
-            newState = effect.printedOn(scratch, entityId).applyToSelf(newState, entityId, controllerId, predicateEvaluator)
+        cardDef.entryReplacements(scratch, entityId).filterIsInstance<EntersAs>().forEach { effect ->
+            newState = effect.applyToSelf(newState, entityId, controllerId, predicateEvaluator)
         }
         for (source in globalSources(scratch, entityId, cardRegistry = null)) {
             for (effect in source.effects) {
@@ -674,9 +819,6 @@ object EntersWithReplacements {
         }
         return newState
     }
-
-    private fun EntersAs.printedOn(state: GameState, source: EntityId): EntersAs =
-        TextChanges.of(state, source)?.let { applyTextReplacement(it) } ?: this
 
     private fun EntersAs.applyToSelf(
         state: GameState,
@@ -719,13 +861,7 @@ object EntersWithReplacements {
             val container = sourceState.getEntity(sourceId) ?: continue
             val replacementComponent = sourceState.activeReplacementSource(sourceId) ?: continue
             val sourceControllerId = container.get<ControllerComponent>()?.playerId ?: continue
-            val effects = replacementComponent.replacementEffects.mapNotNull { effect ->
-                when {
-                    Zone.BATTLEFIELD !in effect.activeZones -> null
-                    effect is EntersAs -> effect.printedOn(sourceState, sourceId)
-                    else -> effect
-                }
-            }
+            val effects = replacementComponent.replacementEffects.filter { Zone.BATTLEFIELD in it.activeZones }
             if (effects.isEmpty()) continue
             sources.add(GlobalReplacementSource(sourceId, sourceControllerId, effects))
         }
@@ -803,14 +939,14 @@ object EntersWithReplacements {
     }
 
     /**
-     * Grant [effect]'s keywords to [enteringEntityId] as permanent floating effects. The grant
+     * Grant [effect]'s abilities to [enteringEntityId] for its time on the battlefield. The grant
      * is entry-timestamped (Rule 613 layer ordering: a later "loses all abilities" removes it)
      * and cleaned up when the permanent leaves the battlefield
      * ([ZoneMovementUtils.removeFloatingEffectsTargeting], CR 400.7).
      */
-    private fun grantKeywords(
+    private fun grantEntryAbilities(
         state: GameState,
-        effect: EntersWithKeywords,
+        effect: EntersWithAbilities,
         enteringEntityId: EntityId,
         enteringEntityName: String,
         context: EffectContext,
@@ -820,6 +956,16 @@ object EntersWithReplacements {
         val sourceName = context.sourceId
             ?.let { newState.getEntity(it)?.get<CardComponent>()?.name }
             ?: enteringEntityName
+        // Entry precedes the battlefield-zone check made on ordinary resolution. Use the
+        // same grant records and timestamping so ability removal and zone changes apply.
+        for (ability in effect.activatedAbilities) {
+            val grant = GrantActivatedAbilityEffect(ability, EffectTarget.SpecificEntity(enteringEntityId), Duration.Permanent)
+            newState = GrantActivatedAbilityExecutor().grant(newState, enteringEntityId, grant, context).state
+        }
+        for (ability in effect.triggeredAbilities) {
+            val grant = GrantTriggeredAbilityEffect(ability, EffectTarget.SpecificEntity(enteringEntityId), Duration.Permanent)
+            newState = GrantTriggeredAbilityExecutor().grant(newState, enteringEntityId, grant, context).state
+        }
         for (keyword in effect.keywords) {
             newState = newState.addFloatingEffect(
                 layer = Layer.ABILITY,
@@ -908,9 +1054,15 @@ object EntersWithReplacements {
         counter: CounterType?,
         addedSubtype: String?,
         grantedAbility: com.wingedsheep.sdk.scripting.TriggeredAbility? = null,
-        predicateEvaluator: PredicateEvaluator
+        predicateEvaluator: PredicateEvaluator,
+        exileOnLeave: Boolean = false
     ): Pair<GameState, List<GameEvent>> {
         var newState = state
+        if (exileOnLeave) {
+            newState = newState.updateEntity(entityId) {
+                it.with(com.wingedsheep.engine.state.components.battlefield.ExileOnLeaveBattlefieldComponent)
+            }
+        }
         val events = mutableListOf<GameEvent>()
         if (counter != null) {
             // An entry counter like any other — the placement replacements see it (CR 122.6).

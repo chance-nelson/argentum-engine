@@ -1,5 +1,7 @@
 package com.wingedsheep.engine.mechanics.sba.permanent
 
+import com.wingedsheep.engine.state.components.identity.withTextChangesOf
+import com.wingedsheep.engine.state.components.identity.functioningCardDefinition
 import com.wingedsheep.engine.core.DecisionPhase
 import com.wingedsheep.engine.core.ExecutionResult
 import com.wingedsheep.engine.core.LegendRuleContinuation
@@ -13,7 +15,6 @@ import com.wingedsheep.engine.mechanics.sba.StateBasedActionCheck
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.identity.CardComponent
-import com.wingedsheep.engine.state.components.identity.faceUpCardDefinition
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.ConditionalStaticAbility
 import com.wingedsheep.sdk.scripting.GameObjectFilter
@@ -60,8 +61,9 @@ class LegendRuleCheck(
             // A face-down permanent has none of its card's abilities (CR 708.2), nor does one that
             // has lost all abilities: a face-down Spider-Verse exempts nothing.
             if (projected.hasLostAllAbilities(permId)) continue
-            val cardDef = state.faceUpCardDefinition(permId, cardRegistry) ?: continue
-            for (ability in cardDef.script.staticAbilities) {
+            val cardDef = state.functioningCardDefinition(permId, cardRegistry) ?: continue
+            val added = state.getEntity(permId)?.get<CardComponent>()?.copyStaticAbilities.orEmpty()
+            for (ability in (cardDef.script.staticAbilities + added).withTextChangesOf(state, permId)) {
                 activeExemption(state, ability, permId, playerId)?.let { filters.add(it.filter) }
             }
         }
@@ -118,8 +120,9 @@ class LegendRuleCheck(
     }
 
     override fun check(state: GameState): ExecutionResult {
+        if (!state.projectedState.anyHasType("LEGENDARY")) return ExecutionResult.success(state)
         val projected = state.projectedState
-        for (playerId in state.turnOrder) {
+        for (playerId in state.apnapOrder) {
             // The rule counts the legends a player *controls* (CR 704.5j), not the ones they own.
             val permanents = state.controlledBattlefield(playerId)
 
