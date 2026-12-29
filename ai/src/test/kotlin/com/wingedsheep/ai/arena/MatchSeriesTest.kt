@@ -6,8 +6,10 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.nio.file.Files
+import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -163,6 +165,62 @@ class MatchSeriesTest : FunSpec({
         // The pair appears twice (seats mirrored) and once reversed — three distinct games.
         rows.map { it.split(',')[0] }.toSortedSet().size shouldBe 2
         rows.map { it.split(',')[4] }.toSet().size shouldBe 3
+    }
+
+    test("playFeed plays games fed while it runs, and an invalid one fails alone").config(timeout = 30.minutes) {
+        val aggro = deckDir.resolve("aggro.dck").let { DeckFiles.load(registry.value, it) }
+        val control = deckDir.resolve("control.dck").let { DeckFiles.load(registry.value, it) }
+        fun game(id: String) = MatchSeries.BatchGame(id, aggro, control, id.hashCode().toLong(), "v0", 25, null)
+
+        val feed = runDir("feed-in").apply { mkdirs() }
+        val out = runDir("feed-out")
+        // The feed files' content is the reader's business; here each just lists game ids.
+        fun drop(name: String, vararg ids: String) {
+            val tmp = File(feed, "$name.tmp").apply { writeText(ids.joinToString("\n")) }
+            tmp.renameTo(File(feed, "$name.json")) shouldBe true
+        }
+        fun finished() = File(out, MatchSeries.FINISHED).takeIf { it.exists() }?.readLines().orEmpty()
+            .map { json.parseToJsonElement(it).jsonObject }
+
+        drop("1", "feed-a", "feed-bad")
+        var played = -1
+        val run = thread {
+            played = MatchSeries.playFeed(feed, registry.value, out, threads = 2, readFeed = { file ->
+                file.readLines().map { id ->
+                    MatchSeries.FeedEntry(id, runCatching { require(id != "feed-bad") { "bad deck" }; game(id) })
+                }
+            })
+        }
+        // The second drop only happens once the first has been played: same run, no restart.
+        while (finished().size < 2) { run.isAlive shouldBe true; Thread.sleep(50) }
+        drop("2", "feed-b")
+        File(feed, MatchSeries.FEED_CLOSE).writeText("")
+        run.join()
+
+        played shouldBe 3
+        val byId = finished().associateBy { it["gameId"]!!.jsonPrimitive.content }
+        byId.keys shouldBe setOf("feed-a", "feed-bad", "feed-b")
+        byId["feed-bad"]!!["error"]!!.jsonPrimitive.content shouldBe "bad deck"
+        for (id in listOf("feed-a", "feed-b")) {
+            byId[id]!!["row"]!!.jsonPrimitive.content.split(',').size shouldBe 17
+            File(out, MatchSeries.GAMES_DIR).resolve("$id.jsonl").exists() shouldBe true
+        }
+        feed.listFiles()!!.map { it.name } shouldBe listOf(MatchSeries.FEED_CLOSE)
+    }
+
+    test("playFeed stops when its client is gone") {
+        MatchSeries.playFeed(
+            runDir("orphan-in"), registry.value, runDir("orphan-out"), threads = 1,
+            readFeed = { emptyList() }, clientAlive = { false },
+        ) shouldBe 0
+    }
+
+    test("a runaway game is judged by its own hard cap when it has one") {
+        val running = mapOf(
+            Thread() to MatchSeries.RunningGame("long cap", 0L, hardCapNanos = 1_000L),
+            Thread() to MatchSeries.RunningGame("run-wide cap", 0L),
+        )
+        MatchSeries.runawayGames(running, 500L, 100L).map { it.label } shouldBe listOf("run-wide cap")
     }
 
     test("the same seed replays the same games — logs byte-identical, rows identical but for duration").config(
