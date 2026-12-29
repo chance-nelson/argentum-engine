@@ -101,7 +101,7 @@ class ZoneActivatedAbilityEnumerator(
             // graveyard-activated ability at runtime (Cursecloth Wrappings granting embalm), and
             // that grant is keyed to the card entity, not to its definition — so a card whose
             // definition has no zone ability at all must still be considered.
-            val grantedZoneAbilities = state.grantedActivatedAbilities
+            val grantedZoneAbilities = state.activeActivatedGrants
                 .filter { it.entityId == entityId && it.ability.activateFromZone == zone }
                 .filterNot { state.projectedState.graveyardGrantLost(entityId, it.timestamp) }
                 .map { it.abilityIn(state) }
@@ -265,6 +265,7 @@ class ZoneActivatedAbilityEnumerator(
                                 xConstrainsTargetManaValue = targetInfos.size == 1 && firstInfo.xConstrainsManaValue,
                                 xConstrainsTargetManaValueExactly = targetInfos.size == 1 && firstInfo.xConstrainsManaValueExactly,
                                 xConstrainsTargetPower = targetInfos.size == 1 && firstInfo.xConstrainsPower,
+                                xConstrainsTargetPowerAtMost = targetInfos.size == 1 && firstInfo.xConstrainsPowerAtMost,
                                 xConstrainsTargetCount = targetInfos.size == 1 && firstInfo.xConstrainsCount,
                                 xConstrainsTargetCountExactly = targetInfos.size == 1 && firstInfo.xConstrainsCountExactly,
                                 additionalCostInfo = costInfo,
@@ -377,6 +378,7 @@ class ZoneActivatedAbilityEnumerator(
                                 costType = "DiscardCard",
                                 validDiscardTargets = candidates,
                                 discardCount = atom.count,
+                                discardDistinctNames = atom.distinctNames,
                                 discardSameName = atom.sameName,
                             )
                         )

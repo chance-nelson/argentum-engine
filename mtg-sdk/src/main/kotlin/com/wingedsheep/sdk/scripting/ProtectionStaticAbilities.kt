@@ -190,6 +190,7 @@ data class GrantHexproofFromToGroup(
         fun isSupported(scope: ProtectionScope): Boolean = when (scope) {
             is ProtectionScope.Color, is ProtectionScope.Colors, is ProtectionScope.NonColor,
             ProtectionScope.Monocolored, ProtectionScope.Multicolored,
+            ProtectionScope.NoncreaturePermanents, ProtectionScope.MultipleCreatureTypes,
             ProtectionScope.Spells, ProtectionScope.ColoredSpells, ProtectionScope.PermanentsCastThisTurn, ProtectionScope.RingBearers,
             ProtectionScope.ActivatedAbilities, ProtectionScope.TriggeredAbilities,
             is ProtectionScope.ManaValueParity -> true
@@ -197,6 +198,7 @@ data class GrantHexproofFromToGroup(
             is ProtectionScope.Subtype, is ProtectionScope.Supertype, is ProtectionScope.ChosenCardType,
             is ProtectionScope.ChosenSubtype,
             is ProtectionScope.ChosenCardName, ProtectionScope.Everything, ProtectionScope.EachOpponent,
+            is ProtectionScope.WithCounter -> false
             is ProtectionScope.ManaValue -> false
         }
     }
@@ -251,9 +253,10 @@ data class GrantProtectionFromToGroup(
             is ProtectionScope.Colors, ProtectionScope.Monocolored, ProtectionScope.Multicolored,
             is ProtectionScope.Subtype, is ProtectionScope.Supertype,
             ProtectionScope.EachOpponent, is ProtectionScope.ChosenCardType, is ProtectionScope.ChosenSubtype,
+            ProtectionScope.NoncreaturePermanents, ProtectionScope.MultipleCreatureTypes,
             ProtectionScope.Spells, ProtectionScope.ColoredSpells, ProtectionScope.PermanentsCastThisTurn, ProtectionScope.RingBearers,
             ProtectionScope.ActivatedAbilities, ProtectionScope.TriggeredAbilities, ProtectionScope.Everything,
-            is ProtectionScope.ManaValueParity, is ProtectionScope.ManaValue -> true
+            is ProtectionScope.WithCounter, is ProtectionScope.ManaValueParity, is ProtectionScope.ManaValue -> true
             // A plain card type keeps its older spelling; one scoped to opponents has none.
             is ProtectionScope.CardType -> scope.controller != null
             is ProtectionScope.Color,
@@ -627,10 +630,13 @@ data class GrantProtectionToController(
             ProtectionScope.Spells -> "spells"
             ProtectionScope.ColoredSpells -> "colored spells"
             ProtectionScope.PermanentsCastThisTurn -> "permanents that were cast this turn"
+            ProtectionScope.NoncreaturePermanents -> "noncreature permanents"
+            ProtectionScope.MultipleCreatureTypes -> "creatures with two or more creature types"
             ProtectionScope.RingBearers -> "Ring-bearers"
             ProtectionScope.ActivatedAbilities -> "activated abilities"
             ProtectionScope.TriggeredAbilities -> "triggered abilities"
             is ProtectionScope.ManaValueParity -> "each ${s.parity.displayName} mana value"
+            is ProtectionScope.WithCounter -> s.describe()
             is ProtectionScope.ManaValue -> s.describe()
         }
 

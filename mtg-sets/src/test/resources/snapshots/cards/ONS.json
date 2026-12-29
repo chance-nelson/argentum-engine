@@ -12589,25 +12589,46 @@
                 "id": "Risky Move:2",
                 "trigger": "ControlChangeEvent",
                 "effect": {
-                    "type": "FlipCoin",
-                    "lostEffect": {
-                        "type": "GiveControlToTargetPlayer",
-                        "permanent": {
-                            "type": "BoundVariable",
-                            "name": "t0"
+                    "type": "Composite",
+                    "effects": [
+                        {
+                            "type": "GatherCards",
+                            "source": {
+                                "type": "ControlledPermanents",
+                                "filter": "creature"
+                            },
+                            "storeAs": "gathered0"
                         },
-                        "newController": {
-                            "type": "PlayerRef",
-                            "player": "AnOpponent"
+                        {
+                            "type": "SelectFromCollection",
+                            "from": "gathered0",
+                            "selection": {
+                                "type": "ChooseExactly",
+                                "count": {
+                                    "type": "Fixed",
+                                    "amount": 1
+                                }
+                            },
+                            "storeSelected": "selected1",
+                            "prompt": "Choose a creature an opponent gains control of if you lose the flip",
+                            "useTargetingUI": true
+                        },
+                        "ChooseOpponentForSource",
+                        {
+                            "type": "FlipCoin",
+                            "lostEffect": {
+                                "type": "GiveControlToTargetPlayer",
+                                "permanent": {
+                                    "type": "PipelineTarget",
+                                    "collectionName": "selected1"
+                                },
+                                "newController": {
+                                    "type": "PlayerRef",
+                                    "player": "ChosenOpponent"
+                                }
+                            }
                         }
-                    }
-                },
-                "targetRequirement": {
-                    "type": "TargetObject",
-                    "filter": {
-                        "baseFilter": "creature ctrl:you"
-                    },
-                    "id": "t0"
+                    ]
                 }
             }
         ]
@@ -12939,7 +12960,7 @@
     "name": "Screaming Seahawk",
     "manaCost": "{4}{U}",
     "typeLine": "Creature — Bird",
-    "oracleText": "Flying\nWhen Screaming Seahawk enters the battlefield, you may search your library for a card named Screaming Seahawk, reveal it, put it into your hand, then shuffle.",
+    "oracleText": "Flying\nWhen this creature enters, you may search your library for a card named Screaming Seahawk, reveal it, put it into your hand, then shuffle.",
     "creatureStats": {
         "power": 2,
         "toughness": 2

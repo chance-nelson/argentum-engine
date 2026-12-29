@@ -36,9 +36,15 @@ fun ComponentContainer.copiableCardComponent(): CardComponent? {
             manaCost = ManaCost.ZERO,
             typeLine = typeLine,
             baseStats = if (typeLine.isCreature) CreatureStats(specified?.power ?: 2, specified?.toughness ?: 2) else null,
-            colors = specified?.addedColors.orEmpty(),
+            colors = specified?.overrideColors.orEmpty() + specified?.addedColors.orEmpty(),
             baseKeywords = if (ward == null) emptySet() else setOf(Keyword.WARD),
             copyWardCosts = listOfNotNull(ward),
+            copyTriggeredAbilities = specified?.faceDownTriggers.orEmpty(),
+            exileOnLeave = specified?.faceDownExileOnLeave == true,
+            oracleText = buildList {
+                specified?.faceDownTriggers?.forEach { add(it.description) }
+                if (specified?.faceDownExileOnLeave == true) add("If this permanent would leave the battlefield, exile it instead.")
+            }.joinToString("\n"),
             ownerId = card.ownerId,
             imageUri = mode?.helperCardImageUri,
         )

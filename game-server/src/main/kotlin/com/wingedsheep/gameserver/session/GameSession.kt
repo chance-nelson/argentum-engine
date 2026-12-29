@@ -1,5 +1,10 @@
 package com.wingedsheep.gameserver.session
 
+import com.wingedsheep.gameserver.deck.SupplementaryDecks
+import com.wingedsheep.engine.state.components.player.DraftNotesComponent
+import com.wingedsheep.sdk.model.DraftSetup
+import com.wingedsheep.gameserver.lobby.CommanderVariant
+import com.wingedsheep.engine.legalactions.MeaningfulActionFilter
 import com.wingedsheep.engine.legalactions.OwnStackStop
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.view.ClientEvent
@@ -95,6 +100,11 @@ class GameSession(
     @Volatile
     private var gameState: GameState? = null
         set(value) {
+            if (field?.turnNumber != value?.turnNumber || field?.subgameDepth != value?.subgameDepth ||
+                value?.gameOver == true) {
+                nextResponses.clear()
+                clearPrompt()
+            }
             val previousDepth = field?.subgameDepth
             field = value
             if (value != null) recordEliminations(value)
@@ -206,7 +216,9 @@ class GameSession(
      * copy. Empty for almost every game. Seeds [com.wingedsheep.sdk.core.Zone.SIDEBOARD] at game
      * start so wish effects (Burning Wish, …) can fetch from it.
      */
+    private val draftSetups = mutableMapOf<EntityId, DraftSetup>()
     private val sideboards = mutableMapOf<EntityId, List<String>>()
+    private val supplementaryDecks = mutableMapOf<EntityId, SupplementaryDecks>()
     /**
      * Per-player commander card names for commander-shape formats — one, or two for a partner pair
      * (CR 702.124). Absent = no commander.
@@ -251,6 +263,8 @@ class GameSession(
      */
     @Volatile
     var playingForAnte: Boolean = false
+
+    var commanderVariant: CommanderVariant = CommanderVariant.NONE
 
     /**
      * Who takes the first turn, when the server already knows (CR 103.1): in games 2+ of a
@@ -351,7 +365,17 @@ class GameSession(
     /** Accumulated game log per player (player-specific due to masking) */
     private val gameLogs = java.util.concurrent.ConcurrentHashMap<EntityId, MutableList<ClientEvent>>()
 
-    /** Per-player priority mode setting (AUTO = smart auto-pass, STOPS = stop on opponent stack + combat damage, FULL_CONTROL = never auto-pass) */
+    // Live preferences are private to each input actor. A one-shot belongs to this turn
+    // only. Keep a delivered prompt open across settings broadcasts and reconnects.
+    private val nextResponses = mutableSetOf<EntityId>()
+    private var presentedTo: EntityId? = null
+    private var fastPromptOpen = false
+
+    private fun clearPrompt() {
+        presentedTo = null
+        fastPromptOpen = false
+    }
+
     private val priorityModes = java.util.concurrent.ConcurrentHashMap<EntityId, PriorityMode>()
 
     /** Players whose preference is to order their own triggers; Full Control asks them regardless. */
@@ -428,6 +452,7 @@ class GameSession(
 
     enum class PriorityMode {
         AUTO,
+        FAST,
         STOPS,
         FULL_CONTROL
     }
@@ -478,6 +503,8 @@ class GameSession(
         sideboard: Map<String, Int> = emptyMap(),
         companion: String? = null,
         commanderPrintings: Map<String, PrintingRef> = emptyMap(),
+        draftSetup: DraftSetup = DraftSetup(),
+        supplementary: SupplementaryDecks = SupplementaryDecks(),
     ): EntityId {
         require(!isFull) { "Game session is full" }
 
@@ -487,7 +514,7 @@ class GameSession(
 
         // Convert deck list map to flat list of card names
         val cards = deckList.flatMap { (cardName, count) ->
-            List(count) { cardName }
+            List(count.coerceAtLeast(0)) { cardName }
         }
         deckLists[playerId] = cards
         // A companion is a sideboard card (CR 702.139a); a deck whose sideboard doesn't list it
@@ -495,7 +522,9 @@ class GameSession(
         val companionName = companion?.takeIf { it.isNotBlank() }
         val effectiveSideboard = if (companionName == null || sideboard.keys.any { it.substringBeforeLast('#') == companionName }) sideboard
         else sideboard + (companionName to 1)
-        sideboards[playerId] = effectiveSideboard.flatMap { (cardName, count) -> List(count) { cardName } }
+        draftSetups[playerId] = draftSetup
+        supplementaryDecks[playerId] = supplementary
+        sideboards[playerId] = effectiveSideboard.flatMap { (cardName, count) -> List(count.coerceAtLeast(0)) { cardName } }
         if (companionName != null) companions[playerId] = companionName else companions.remove(playerId)
         if (commanderCardNames.isNotEmpty()) {
             this.commanderCardNames[playerId] = commanderCardNames
@@ -524,7 +553,9 @@ class GameSession(
         players.remove(playerId)
         if (!isStarted) {
             deckLists.remove(playerId)
+            draftSetups.remove(playerId)
             sideboards.remove(playerId)
+            supplementaryDecks.remove(playerId)
             companions.remove(playerId)
         }
     }
@@ -742,22 +773,28 @@ class GameSession(
                     cardEntries = deckLists[playerId]!!.map(::cardEntryFromIdentifier),
                     sideboard = sideboards[playerId].orEmpty().map(::cardEntryFromIdentifier),
                     companion = companions[playerId],
+                    attractions = supplementaryDecks[playerId]?.attractions.orEmpty(),
+                    stickerSheets = supplementaryDecks[playerId]?.stickerSheets.orEmpty(),
                     commander = commanders.getOrNull(0),
                     commanderPrinting = commanders.getOrNull(0)?.let(printings::get),
                     secondCommander = commanders.getOrNull(1),
                     secondCommanderPrinting = commanders.getOrNull(1)?.let(printings::get),
                 ),
                 playerId = playerId,  // Pass existing player ID to the engine
+                draftSetup = draftSetups[playerId] ?: DraftSetup(),
                 commanderCardNames = commanders,
             )
         }
 
+        val supplement = commanderVariant.deck(cardRegistry)
         val config = GameConfig(
             players = playerConfigs,
             useHandSmoother = useHandSmoother,
             format = engineFormat,
             attackMode = attackMode,
             playingForAnte = playingForAnte,
+            planarDeck = supplement.takeIf { commanderVariant.isPlanar }.orEmpty(),
+            schemeDeck = supplement.takeIf { commanderVariant == CommanderVariant.ARCHENEMY }.orEmpty(),
             startingPlayerIndex = startingPlayerId?.let { id -> players.keys.indexOf(id).takeIf { it >= 0 } },
             // Team partitioning for Two-Headed Giant (CR 810); null for non-team games. The seat
             // indices line up with playerConfigs, which preserves the join/turn order of `players`.
@@ -777,6 +814,8 @@ class GameSession(
             format = engineFormat,
             attackMode = attackMode,
             playingForAnte = config.playingForAnte,
+            planarDeck = config.planarDeck,
+            schemeDeck = config.schemeDeck,
             startingHandSize = config.startingHandSize,
             skipMulligans = config.skipMulligans,
             useHandSmoother = config.useHandSmoother,
@@ -788,6 +827,7 @@ class GameSession(
                     playerId = pc.playerId!!.value,
                     name = pc.name,
                     deck = pc.deck,
+                    draftSetup = pc.draftSetup,
                     startingLife = pc.startingLife,
                     commanderCardName = pc.commanderCardNames.firstOrNull(),
                     secondCommanderCardName = pc.commanderCardNames.getOrNull(1),
@@ -862,10 +902,10 @@ class GameSession(
      * Routes through the engine's action processor.
      * Synchronized to prevent lost updates when multiple players act simultaneously.
      */
-    fun keepHand(playerId: EntityId): MulliganActionResult = synchronized(stateLock) {
+    fun keepHand(playerId: EntityId, handIndex: Int = 0): MulliganActionResult = synchronized(stateLock) {
         val state = gameState ?: return MulliganActionResult.Failure("Game not started")
 
-        val action = KeepHand(playerId)
+        val action = KeepHand(playerId, handIndex)
         val result = actionProcessor.process(state, action).result
 
         val error = result.error
@@ -888,10 +928,10 @@ class GameSession(
      * Routes through the engine's action processor.
      * Synchronized to prevent lost updates when multiple players act simultaneously.
      */
-    fun takeMulligan(playerId: EntityId, exileAndRedraw: Boolean = false): MulliganActionResult = synchronized(stateLock) {
+    fun takeMulligan(playerId: EntityId, exileAndRedraw: Boolean = false, handIndex: Int = 0): MulliganActionResult = synchronized(stateLock) {
         val state = gameState ?: return MulliganActionResult.Failure("Game not started")
 
-        val action = TakeMulligan(playerId, exileAndRedraw)
+        val action = TakeMulligan(playerId, exileAndRedraw, handIndex)
         val result = actionProcessor.process(state, action).result
 
         val error = result.error
@@ -936,16 +976,21 @@ class GameSession(
         val state = gameState
         val cards = mulliganCardInfo(state, hand)
         val isOnThePlay = gameState?.activePlayerId == playerId
-        // Cards bottomed if this player keeps now. Reads the component's free-mulligan-aware
-        // cardsToBottom (CR 800.6) rather than the raw mulligan count, so a multiplayer first
-        // mulligan correctly shows "bottom 0".
-        val cardsToPutOnBottom = state?.getEntity(playerId)
-            ?.get<MulliganStateComponent>()?.cardsToBottom ?: count
+        val mulligans = state?.getEntity(playerId)?.get<MulliganStateComponent>()
         return toSeat(playerId, ServerMessage.MulliganDecision(
             hand = hand,
             mulliganCount = count,
+            freeMulligansRemaining = mulligans?.freeMulligansRemaining ?: 0,
+            canMulligan = mulligans?.canMulligan == true,
+            extraHands = mulligans?.extraHands ?: 0,
+            pregameReveals = state?.turnOrder.orEmpty().flatMap { seat ->
+                state?.getEntity(seat)?.get<DraftNotesComponent>()?.revealedBeforeShuffle.orEmpty().map {
+                    "${players[seat]?.playerName ?: "Player"} revealed $it"
+                }
+            },
+            startingHandSize = mulligans?.startingHandSize ?: 7,
             canExileAndRedraw = state != null && MulliganHandler.canExileAndRedraw(state, playerId),
-            cardsToPutOnBottom = cardsToPutOnBottom,
+            cardsToPutOnBottom = mulligans?.cardsToBottom ?: count,
             cards = cards,
             isOnThePlay = isOnThePlay
         ), ServerMessage.MulliganDecision.serializer())
@@ -1089,7 +1134,7 @@ class GameSession(
         val state = gameState ?: return ActionResult.Failure("Game not started")
 
         // Opening hands are decided through the mulligan messages, and nobody has priority until
-        // every seat has kept (a restarted game, CR 727, is back at that point mid-session).
+        // every seat has kept (a restarted game, CR 728, is back at that point mid-session).
         if (isMulliganPhase && action !is Concede) return ActionResult.Failure("Mulligan phase not complete")
 
         // Only the current input authority may submit a player's actions.
@@ -1139,6 +1184,12 @@ class GameSession(
 
         fun accept() {
             applyUndoPolicy(undoPolicy, action, state, playerId)
+            // Tapping a mana source to pay for a response does not give up that
+            // response. Keep the displayed window until priority or the stack changes.
+            if (action !is ActivateAbility || state.priorityPlayerId != result.state.priorityPlayerId ||
+                state.stack != result.state.stack || state.step != result.state.step) {
+                clearPrompt()
+            }
             gameState = result.state
             recordAction(action)
             if (messageId != null) lastProcessedMessageId[playerId] = messageId
@@ -1185,6 +1236,7 @@ class GameSession(
         val action = Concede(playerId, includingMainGames = !subgameOnly)
         val result = actionProcessor.process(state, action).result
 
+        if (result.error == null) clearPrompt()
         gameState = result.state
         if (result.error == null) recordAction(action)
         result.events
@@ -1310,6 +1362,18 @@ class GameSession(
         // "Can this connection act in the current priority window?" — the baton holder's seat, or
         // (CR 805.5) any seat on the baton holder's team under shared team turns.
         val isActorForPriority = state.priorityTeam.any { CombatDeclarationControl.inputActorFor(state, it) == playerId }
+        val seat = state.priorityPlayerId
+        val holdsBaton = seat != null && CombatDeclarationControl.inputActorFor(state, seat) == playerId
+        if (holdsBaton && !isMulliganPhase && state.pendingDecision == null && !state.gameOver) {
+            // Consume only as the actor is sent the new window. A second state update
+            // (including the arm command itself) must not spend a freshly armed stop.
+            if (presentedTo != playerId && playerId in nextResponses &&
+                MeaningfulActionFilter.opponentOnStack(state, seat)) {
+                nextResponses.remove(playerId)
+            }
+            presentedTo = playerId
+            if (playerMode == PriorityMode.FAST) fastPromptOpen = true
+        }
         val nextStopPoint = if (isActorForPriority && playerMode != PriorityMode.FULL_CONTROL) {
             // The same notion of "meaningful" the stop decision itself uses — otherwise the
             // button can promise a stop (say, at the opponent's end step for a spell we can't
@@ -1319,7 +1383,11 @@ class GameSession(
             // mustn't promise to skip past it ("To My Turn").
             val hasMeaningfulActions = autoPassManager.getMeaningfulActions(legalActions).isNotEmpty() ||
                 legalActions.any { it.inertReason != null }
-            autoPassManager.getNextStopPoint(state, playerId, hasMeaningfulActions, myTurnStops = playerOverrides.myTurnStops, opponentTurnStops = playerOverrides.opponentTurnStops, stopsMode = playerMode == PriorityMode.STOPS)
+            autoPassManager.getNextStopPoint(
+                state, if (holdsBaton) seat else playerId, hasMeaningfulActions,
+                myTurnStops = playerOverrides.myTurnStops, opponentTurnStops = playerOverrides.opponentTurnStops,
+                stopsMode = playerMode == PriorityMode.STOPS, fastMode = playerMode == PriorityMode.FAST,
+            )
         } else {
             null
         }
@@ -1334,13 +1402,13 @@ class GameSession(
         }
 
         val stateWithLog = clientState.copy(gameLog = playerLog.toList())
-        val stopOverrideInfo = if (playerOverrides != StopOverrideSettings()) {
-            ServerMessage.StopOverrideInfo(playerOverrides.myTurnStops, playerOverrides.opponentTurnStops, playerOverrides.ownStackStops)
-        } else {
-            null
-        }
+        // Echo even an empty set so clearing the last stop is acknowledged.
+        val stopOverrideInfo = ServerMessage.StopOverrideInfo(
+            playerOverrides.myTurnStops, playerOverrides.opponentTurnStops, playerOverrides.ownStackStops,
+        )
         val priorityModeStr = when (playerMode) {
             PriorityMode.AUTO -> "auto"
+            PriorityMode.FAST -> "fast"
             PriorityMode.STOPS -> "stops"
             PriorityMode.FULL_CONTROL -> "fullControl"
         }
@@ -1354,11 +1422,19 @@ class GameSession(
         if (previous != null) {
             // Compute delta and send smaller message
             val delta = StateDiffCalculator.computeDelta(previous, stateWithLog)
-            return ServerMessage.StateDeltaUpdate(delta, clientEvents, legalActions, pendingDecision, nextStopPoint, opponentDecisionStatus, stopOverrideInfo, isUndoAvailable(playerId), priorityModeStr, version, interactionEpoch, autoAnswer, autoAnswerPublic)
+            return ServerMessage.StateDeltaUpdate(
+                delta, clientEvents, legalActions, pendingDecision, nextStopPoint, opponentDecisionStatus,
+                stopOverrideInfo, isUndoAvailable(playerId), priorityModeStr, version, interactionEpoch,
+                autoAnswer, autoAnswerPublic, nextResponseArmed = playerId in nextResponses,
+            )
         }
 
         // First update — send full state
-        return ServerMessage.StateUpdate(stateWithLog, clientEvents, legalActions, pendingDecision, nextStopPoint, opponentDecisionStatus, stopOverrideInfo, isUndoAvailable(playerId), priorityModeStr, version, interactionEpoch, autoAnswer, autoAnswerPublic)
+        return ServerMessage.StateUpdate(
+            stateWithLog, clientEvents, legalActions, pendingDecision, nextStopPoint, opponentDecisionStatus,
+            stopOverrideInfo, isUndoAvailable(playerId), priorityModeStr, version, interactionEpoch,
+            autoAnswer, autoAnswerPublic, nextResponseArmed = playerId in nextResponses,
+        )
     }
 
     /** [value] with every card id in [playerId]'s own names; unchanged for a seat that has none. */
@@ -1391,13 +1467,29 @@ class GameSession(
     /**
      * Set priority mode for a player.
      * AUTO = Arena-style smart auto-passing
+     * FAST = Only deliberate stops, main phases and actual choices
      * STOPS = Stop on opponent stack items + combat damage
      * FULL_CONTROL = Never auto-pass
      */
-    fun setPriorityMode(playerId: EntityId, mode: PriorityMode) {
+    fun setPriorityMode(
+        playerId: EntityId,
+        mode: PriorityMode,
+        stops: StopOverrideSettings? = null,
+    ) = synchronized(stateLock) {
+        if (stops != null) stopOverrides[playerId] = stops
+        if (mode != PriorityMode.FAST) nextResponses.remove(playerId)
+        if (mode == PriorityMode.FAST && presentedTo == playerId) fastPromptOpen = true
         priorityModes[playerId] = mode
         logger.info("Player $playerId set priority mode to $mode")
         applyTriggerOrdering(playerId)
+    }
+
+    fun setNextResponse(playerId: EntityId, enabled: Boolean, turnNumber: Int) = synchronized(stateLock) {
+        val state = gameState ?: return@synchronized
+        if (state.turnNumber != turnNumber || state.gameOver || getPriorityMode(playerId) != PriorityMode.FAST) {
+            return@synchronized
+        }
+        if (enabled) nextResponses += playerId else nextResponses -= playerId
     }
 
     /**
@@ -1435,7 +1527,7 @@ class GameSession(
         myTurnStops: Set<Step>,
         opponentTurnStops: Set<Step>,
         ownStackStops: Set<OwnStackStop> = emptySet()
-    ) {
+    ) = synchronized(stateLock) {
         stopOverrides[playerId] = StopOverrideSettings(myTurnStops, opponentTurnStops, ownStackStops)
         logger.info("Player $playerId set stop overrides: myTurn=$myTurnStops, opponentTurn=$opponentTurnStops, ownStack=$ownStackStops")
     }
@@ -1516,6 +1608,15 @@ class GameSession(
     // Auto-Pass Management
     // =========================================================================
 
+    /** Do not let another socket change stops between the verdict and the pass. */
+    fun advanceAutomaticPriority(
+        aiNeedsInput: (EntityId, GameState) -> Boolean,
+    ): ActionResult? = synchronized(stateLock) {
+        val player = getAutoPassPlayer() ?: return null
+        if (aiNeedsInput(player, gameState ?: return null)) return null
+        executeAutoPass(player)
+    }
+
     /**
      * Check if the player with priority should automatically pass.
      * Returns the player ID that should auto-pass, or null if no auto-pass should occur.
@@ -1528,7 +1629,7 @@ class GameSession(
         // Can't auto-pass if game is over
         if (state.gameOver) return null
 
-        // Nor while opening hands are being decided — a restarted game (CR 727) is back there.
+        // Nor while opening hands are being decided — a restarted game (CR 728) is back there.
         if (isMulliganPhase) return null
 
         // Nobody may pass priority while the game is waiting on a decision. This used to be
@@ -1544,9 +1645,12 @@ class GameSession(
         // so consult the actor's preferences and the actor's legal-actions view.
         val actorPlayer = CombatDeclarationControl.inputActorFor(state, priorityPlayer)
 
-        // Check if player has full control enabled - never auto-pass
+        // Full Control and Fast prompts already delivered to the actor stay open.
         val playerMode = getPriorityMode(actorPlayer)
-        if (playerMode == PriorityMode.FULL_CONTROL) {
+        if (playerMode == PriorityMode.FULL_CONTROL || (fastPromptOpen && presentedTo == actorPlayer)) {
+            return null
+        }
+        if (actorPlayer in nextResponses && MeaningfulActionFilter.opponentOnStack(state, priorityPlayer)) {
             return null
         }
 
@@ -1556,10 +1660,10 @@ class GameSession(
         // Check if they should auto-pass
         val overrides = getStopOverrides(actorPlayer)
 
-        // Check for legal activated abilities from non-battlefield zones (e.g., graveyard).
+        // Auto and Stops synthesize stops for non-battlefield abilities. Fast uses only explicit stops.
         // These are often step-locked (like Undead Gladiator's upkeep-only ability) and the
         // player should always get a chance to use them rather than auto-passing through.
-        val hasNonBattlefieldAbility = legalActions.any { actionInfo ->
+        val hasNonBattlefieldAbility = playerMode != PriorityMode.FAST && legalActions.any { actionInfo ->
             actionInfo.actionType == "ActivateAbility" &&
                 !actionInfo.isManaAbility &&
                 (actionInfo.action as? ActivateAbility)?.let { action ->
@@ -1578,11 +1682,12 @@ class GameSession(
             overrides
         }
 
-        return if (autoPassManager.shouldAutoPass(state, priorityPlayer, legalActions, effectiveOverrides.myTurnStops, effectiveOverrides.opponentTurnStops, stopsMode = playerMode == PriorityMode.STOPS, ownStackStops = effectiveOverrides.ownStackStops)) {
-            priorityPlayer
-        } else {
-            null
-        }
+        val pass = autoPassManager.shouldAutoPass(
+            state, priorityPlayer, legalActions, effectiveOverrides.myTurnStops, effectiveOverrides.opponentTurnStops,
+            stopsMode = playerMode == PriorityMode.STOPS, ownStackStops = effectiveOverrides.ownStackStops,
+            fastMode = playerMode == PriorityMode.FAST,
+        )
+        priorityPlayer.takeIf { pass }
     }
 
     /**
@@ -1605,6 +1710,8 @@ class GameSession(
             return ActionResult.Failure("Not your action to undo")
         }
 
+        clearPrompt()
+        nextResponses.clear()
         gameState = checkpoint
         liveInteractionEpoch = UUID.randomUUID().toString()
         // Roll the replay log back to the actions that produced the restored state, so a later
@@ -1725,6 +1832,7 @@ class GameSession(
         // Apply the engine's undo policy
         applyUndoPolicy(undoPolicy, action, state, playerId)
 
+        clearPrompt()
         gameState = result.state
         recordAction(action)
         val pendingDecision = result.pendingDecision
@@ -2263,6 +2371,8 @@ class GameSession(
      */
     internal fun getSideboardsForPersistence(): Map<EntityId, List<String>> = sideboards.toMap()
 
+    internal fun getSupplementaryDecksForPersistence(): Map<EntityId, SupplementaryDecks> = supplementaryDecks.toMap()
+
     /**
      * Get the game logs for persistence.
      */
@@ -2293,6 +2403,7 @@ class GameSession(
         logs: Map<EntityId, MutableList<ClientEvent>>,
         lastIds: Map<EntityId, String>,
         sideboardLists: Map<EntityId, List<String>> = emptyMap(),
+        submittedSupplements: Map<EntityId, SupplementaryDecks> = emptyMap(),
         seatNames: Map<EntityId, PersistentSeatNames> = emptyMap(),
     ) {
         synchronized(stateLock) {
@@ -2301,6 +2412,8 @@ class GameSession(
             deckLists.putAll(decks)
             sideboards.clear()
             sideboards.putAll(sideboardLists)
+            supplementaryDecks.clear()
+            supplementaryDecks.putAll(submittedSupplements)
             gameLogs.clear()
             gameLogs.putAll(logs)
             lastProcessedMessageId.clear()

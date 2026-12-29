@@ -80,6 +80,7 @@ data class ContestedRetargetContinuation(
     val newTargets: List<ChosenTarget>,
     val currentSlot: Int,
     val sourceId: EntityId?,
+    val allOrNone: Boolean = false,
     val objectReferences: com.wingedsheep.engine.handlers.ObjectReferenceEnvironment = com.wingedsheep.engine.handlers.ObjectReferenceEnvironment(),
 ) : AnswerContinuation
 
@@ -541,12 +542,35 @@ data class ChangeSpellTargetContinuation(
  *
  * @property playerId The player who controls the duplicates
  * @property allDuplicates All entity IDs of the legendary permanents with the same name
+ * @property lookBack Each duplicate, of every set, as it was when the state-based-action pass that asks began. The
+ *   creatures that pass had already moved by the time it asked leave in the same event (CR 704.3), so
+ *   what they gave a duplicate still counts for it (CR 603.10a).
+ * @property discarded The legends not kept from the sets answered so far. They leave only after the last
+ *   answer, all at once.
+ * @property unasked The other sets the same pass found, still to be asked about.
  */
 @Serializable
 data class LegendRuleContinuation(
     val playerId: EntityId,
-    val allDuplicates: List<EntityId>
+    val allDuplicates: List<EntityId>,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val lookBack: Map<EntityId, com.wingedsheep.engine.event.LookBackGrants> = emptyMap(),
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val discarded: List<EntityId> = emptyList(),
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val unasked: List<LegendDuplicates> = emptyList(),
 ) : AnswerContinuation
+
+/** Legendary permanents named [name] that [playerId] controls, all but one of which have to go (704.5j). */
+@Serializable
+data class LegendDuplicates(
+    val playerId: EntityId,
+    val name: String,
+    val legendIds: List<EntityId>,
+)
 
 /**
  * Resume after the commander's owner answers the CR 903.9a state-based action prompt.
@@ -580,6 +604,16 @@ data class GameLossSourceChoiceContinuation(
     val subjectId: EntityId
 ) : AnswerContinuation
 
+/**
+ * The options remain on the queued loss until its affected player decides. [duringStateBasedActions]
+ * marks a loss found by a state-based-action pass, whose chosen source may be leaving in that same pass.
+ */
+@Serializable
+data class GameLossReplacementContinuation(
+    val subjectId: EntityId,
+    val duringStateBasedActions: Boolean = false,
+) : AnswerContinuation
+
 @Serializable
 data class CommanderZoneChoiceContinuation(
     val commanderId: EntityId,
@@ -602,6 +636,10 @@ data class BattleProtectorChoiceContinuation(
     val battleId: EntityId,
     val candidateIds: List<EntityId>
 ) : AnswerContinuation
+
+/** One creature awaiting its controller's sector designation (CR 704.5u). */
+@Serializable
+data class SectorChoiceContinuation(val creatureId: EntityId) : AnswerContinuation
 
 /**
  * Resume after a permanent's controller chooses the player its
@@ -669,8 +707,9 @@ data class ActivateAbilityChooseXContinuation(
 @Serializable
 data class ActivateAbilityChooseManaXContinuation(
     val action: ActivateAbility,
-    /** For a player-defined X the answer indexes this list instead of naming a number. */
-    val playerChoices: List<EntityId> = emptyList()
+    /** The answer indexes this list of players or exiled cards instead of naming a number. */
+    val entityChoices: List<EntityId> = emptyList(),
+    val choosingCard: Boolean = false
 ) : AnswerContinuation
 
 /**

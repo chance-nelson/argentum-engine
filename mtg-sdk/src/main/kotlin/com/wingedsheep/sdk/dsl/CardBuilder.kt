@@ -259,8 +259,25 @@ abstract class ScriptDeclarations internal constructor() : AbilityDeclarations()
     }
 }
 
+/** A conspiracy never leaves the command zone (CR 315.3), so an ability scoped anywhere else is dead text. */
+private fun requireFunctionsInCommandZone(script: CardScript) {
+    for (static in script.staticAbilities) {
+        val scoped = static as? ZoneScopedStaticAbility
+        val grant = (scoped?.ability ?: static).let { it is GrantActivatedAbility || it is GrantTriggeredAbility }
+        require(if (grant) scoped == null else scoped != null && Zone.COMMAND in scoped.activeZones) {
+            if (grant) "A conspiracy's '${static.description}' takes no activeZones"
+            else "A conspiracy's '${static.description}' needs activeZones = setOf(Zone.COMMAND)"
+        }
+    }
+    for (triggered in script.triggeredAbilities) require(Zone.COMMAND in triggered.activeZones) {
+        "A conspiracy's '${triggered.description}' needs triggerZones = setOf(Zone.COMMAND)"
+    }
+}
+
 @CardDsl
 class CardBuilder(private val name: String) : ScriptDeclarations() {
+    var conspiracy: com.wingedsheep.sdk.model.Conspiracy? = null
+    var draftAbility: com.wingedsheep.sdk.model.DraftAbility? = null
 
     // =========================================================================
     // Basic Properties
@@ -971,6 +988,8 @@ class CardBuilder(private val name: String) : ScriptDeclarations() {
         }
 
         val script = buildScript(name).copy(
+            conspiracy = conspiracy,
+            draftAbility = draftAbility,
             spellWaterbend = spellWaterbend,
             auraTarget = auraTarget,
             auraCastTarget = auraCastTarget,
@@ -1002,6 +1021,7 @@ class CardBuilder(private val name: String) : ScriptDeclarations() {
             openingHandReveal = openingHandReveal,
             castTimeCaptures = spellBuilder?.castTimeCaptures ?: emptyList()
         )
+        if (conspiracy != null) requireFunctionsInCommandZone(script)
 
         // Build metadata
         val metadata = metadataBuilder?.build() ?: ScryfallMetadata()
@@ -1780,10 +1800,9 @@ class TriggeredAbilityBuilder(declaredTargets: TargetList = TargetList()) : Card
 // =============================================================================
 
 @CardDsl
-class StateTriggeredAbilityBuilder {
+class StateTriggeredAbilityBuilder : CardEffectBuilder() {
     /** The state predicate. Evaluated against the source permanent's context. */
     var condition: Condition? = null
-    var effect: Effect? = null
     var activeZone: Zone = Zone.BATTLEFIELD
     /** Optional human-readable description that overrides the auto-generated one. */
     var description: String? = null
@@ -1794,6 +1813,7 @@ class StateTriggeredAbilityBuilder {
         return StateTriggeredAbility.create(
             condition = cond,
             effect = eff,
+            targetRequirements = targetRequirements,
             activeZone = activeZone,
             descriptionOverride = description
         )
@@ -1914,6 +1934,16 @@ class ActivatedAbilityBuilder(declaredTargets: TargetList = TargetList()) : Card
 
     /** Choose a player during announcement to define X. See [ActivatedAbility.xPlayerChoices]. */
     var xPlayerChoices: Player? = null
+
+    private var xExiledCardChoices: GameObjectFilter? = null
+
+    /** Choose an exiled card as X is announced and bind it for the effect (Caller of the Untamed). */
+    fun xFromExiledCard(filter: GameObjectFilter): EffectTarget.PipelineTarget {
+        val chosen = EffectTarget.PipelineTarget(ActivatedAbility.X_EXILED_CARD)
+        xExiledCardChoices = filter
+        xDefinedAs = DynamicAmounts.manaValueOf(chosen)
+        return chosen
+    }
     /** When true, this ability can't be copied by copy-ability effects (CR 707.10e). */
     var cantBeCopied: Boolean = false
 
@@ -1968,6 +1998,7 @@ class ActivatedAbilityBuilder(declaredTargets: TargetList = TargetList()) : Card
             rollForX = rollForX,
             xDefinedAs = xDefinedAs,
             xPlayerChoices = xPlayerChoices,
+            xExiledCardChoices = xExiledCardChoices,
             cantBeCopied = cantBeCopied
         )
     }
@@ -2162,6 +2193,7 @@ class MetadataBuilder {
     var flavorText: String? = null
     var imageUri: String? = null
     var imageUriByCreatureSubtype: Map<String, String> = emptyMap()
+    var attractionFaces: Map<String, com.wingedsheep.sdk.model.AttractionFace> = emptyMap()
     var inBooster: Boolean = true
 
     /**
@@ -2188,6 +2220,7 @@ class MetadataBuilder {
         flavorText = flavorText,
         imageUri = imageUri,
         imageUriByCreatureSubtype = imageUriByCreatureSubtype,
+        attractionFaces = attractionFaces,
         rulings = _rulings.toList(),
         inBooster = inBooster,
         imageRotation = imageRotation

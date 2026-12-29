@@ -1,5 +1,7 @@
 package com.wingedsheep.rules.game
 
+import com.wingedsheep.engine.legalactions.MeaningfulActionFilter
+import com.wingedsheep.engine.legalactions.OwnStackStop
 import com.wingedsheep.engine.core.*
 import com.wingedsheep.rules.support.*
 import com.wingedsheep.sdk.core.*
@@ -28,6 +30,26 @@ class StackTest : RulesTest({
     fun Filter.gains(times: Int = 1) = enchantment { triggeredAbility { trigger = Triggers.a(this@gains).enters(); effect = gainLife(times) } }
 
     section("Priority") {
+        fact("Fast keeps main phases and explicit stops, even when a spell can be answered") {
+            fun Seat.passesInFast(stops: Set<Step> = emptySet(), own: Set<OwnStackStop> = emptySet()) =
+                MeaningfulActionFilter.fastPassVerdict(
+                    state, id, driver.legalActions(id), opponentTurnStops = stops, ownStackStops = own,
+                ).autoPass
+
+            you.passesInFast() shouldBe false
+            you.holds(gain)
+            opponent.holds(gain)
+            you.casts(gain)
+            you.passesInFast() shouldBe true
+            you.passesInFast(own = OwnStackStop.entries.toSet()) shouldBe false
+            MeaningfulActionFilter.opponentOnStack(state, you.id) shouldBe false
+            pass()
+            MeaningfulActionFilter.opponentOnStack(state, opponent.id) shouldBe true
+            opponent.passesInFast() shouldBe true
+            opponent.passesInFast(stops = setOf(state.step)) shouldBe false
+            pass()
+            you.passesInFast() shouldBe false
+        }
         rule("117.4", "the top of the stack resolves once every player passes in a row", players = 3) {
             you.casts(gain)
             pass()
@@ -317,6 +339,25 @@ class StackTest : RulesTest({
             opponent.does(bear) { Effects.Destroy(it) }
             resolve()
             you.life shouldBe 20
+        }
+        fact("a bonus shared by attackers uses the source's power just before it left") {
+            val leader = you.controls(creature(1, 1) {
+                activatedAbility {
+                    cost = Costs.Tap
+                    effect = Effects.Pipeline {
+                        val x = storeNumber(DynamicAmounts.nonNegative(DynamicAmounts.sourcePower()))
+                        run(Patterns.Group.modifyStatsForAll(x.amount, DynamicAmounts.fixed(0), Group.AttackingCreatures))
+                    }
+                }
+            })
+            val attacker = you.controls(creature(2, 2))
+            advanceTo(Step.DECLARE_ATTACKERS)
+            attack(attacker)
+            you.activates(leader)
+            opponent.casts(destroySpell, leader)
+            you.does(leader) { Effects.ModifyStats(2, 0, it) }
+            leader.zone shouldBe Zone.GRAVEYARD
+            attacker.power shouldBe 5
         }
         rule("608.2h", "of a creature that no longer is one deal no damage by its power") {
             val giant = you.controls(creature(4, 4) { activatedAbility {

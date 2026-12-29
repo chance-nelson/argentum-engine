@@ -1,6 +1,8 @@
 /**
  * Shared types for store slices.
  */
+import type { SupplementaryDecks } from '@/types/supplementaryDecks'
+import type { DraftSelections } from '@/types'
 import type { StateCreator } from 'zustand'
 import type { ServerRestartState } from './serverRestart'
 import type {
@@ -30,6 +32,7 @@ import type {
   LobbyGameMode,
   SpectatorPlayerState,
   SealedCardInfo,
+  DraftTableView,
   Step,
   AvailableSet,
   QuickGameLobbyStateMessage,
@@ -76,7 +79,12 @@ export interface MulliganState {
   phase: 'deciding' | 'choosingBottomCards'
   hand: readonly EntityId[]
   mulliganCount: number
+  freeMulligansRemaining?: number
+  canMulligan?: boolean
   canExileAndRedraw?: boolean
+  startingHandSize?: number
+  extraHands?: number
+  pregameReveals?: readonly string[]
   cardsToPutOnBottom: number
   /** Bottoming comes first; keep or mulligan is asked afterwards. */
   beforeKeeping?: boolean
@@ -193,6 +201,8 @@ export interface TargetingState {
  */
 export interface CombatState {
   interactionEpoch: string | null
+  /** When this declaration came up (epoch ms), stamped by `startCombat`. */
+  openedAt?: number
   mode: 'declareAttackers' | 'declareBlockers'
   /**
    * The seat this declaration is being made for, from the legal action's
@@ -640,12 +650,15 @@ export interface DeckBuildingState {
    * limit. Sent by the server, which enforces the same cap on submit.
    */
   maxCopiesPerCard: number | null
+  /** Conspiracies and pregame exiles chosen so far; kept here so they outlive the overlay. */
+  draftSelections?: DraftSelections | undefined
 }
 
 /**
  * Draft state during the drafting phase.
  */
 export interface DraftState {
+  draftTable?: DraftTableView | undefined
   currentPack: readonly SealedCardInfo[]
   packNumber: number
   pickNumber: number
@@ -1161,8 +1174,8 @@ export type GameStore = {
   ) => void
   submitCancelDecision: (decisionId: string) => void
   submitSplitPilesDecision: (decisionId: string, piles: readonly (readonly EntityId[])[]) => void
-  keepHand: () => void
-  mulligan: (exileAndRedraw?: boolean) => void
+  keepHand: (handIndex?: number) => void
+  mulligan: (exileAndRedraw?: boolean, handIndex?: number) => void
   chooseBottomCards: (cardIds: readonly EntityId[]) => void
   toggleMulliganCard: (cardId: EntityId) => void
   /**
@@ -1174,7 +1187,10 @@ export type GameStore = {
   toggleAutoTap: () => void
   cancelGame: () => void
   setFullControl: (enabled: boolean) => void
-  cyclePriorityMode: () => void
+  setPriorityMode: (mode: import('../../types').PriorityModeValue) => void
+  toggleNextResponse: () => void
+  nextResponseArmed: boolean
+  stopsPending: boolean
   toggleStopOverride: (step: Step, isMyTurn: boolean) => void
   setAbilityYield: (cardDefinitionId: string, abilityId: string, kind: YieldKind) => void
   clearAbilityYield: (cardDefinitionId: string, abilityId: string) => void
@@ -1203,7 +1219,7 @@ export type GameStore = {
   disconnectedPlayers: Record<string, { playerName: string; secondsRemaining: number; disconnectedAt: number }>
   readyForNextRound: () => void
   /** Between games of a best-of-three: play `deck` for the rest of the match and ready up. */
-  submitMatchDeck: (deck: Readonly<Record<string, number>>, playFirst?: boolean) => void
+  submitMatchDeck: (deck: Readonly<Record<string, number>>, playFirst?: boolean, draftSelections?: DraftSelections) => void
   /** Between games: take back a ready to keep sideboarding. */
   editMatchDeck: () => void
   addExtraRound: () => void
@@ -1224,12 +1240,13 @@ export type GameStore = {
     companion?: string | null,
     /** The printings picked for the deck and its commanders, card name → printing. */
     printings?: Readonly<Record<string, PrintingRef>>,
+    supplements?: SupplementaryDecks,
   ) => void
   unsubmitLobbyDeck: () => void
 
   // Quick Game Lobby slice
   quickGameLobbyState: QuickGameLobbyStateMessage | null
-  createQuickGameLobby: (vsAi?: boolean, setCode?: string, isPublic?: boolean, format?: DeckFormat, momirBasic?: boolean, ranked?: boolean, playingForAnte?: boolean) => void
+  createQuickGameLobby: (vsAi?: boolean, setCode?: string, isPublic?: boolean, format?: DeckFormat, momirBasic?: boolean, ranked?: boolean, playingForAnte?: boolean, freeMulligans?: number) => void
   addQuickGameAi: () => void
   removeQuickGameAi: () => void
   joinQuickGameLobby: (lobbyId: string) => void
@@ -1246,11 +1263,14 @@ export type GameStore = {
     deckFormat?: string | null,
     /** The printings picked for the deck and its commanders, card name → printing. */
     printings?: Readonly<Record<string, PrintingRef>>,
+    supplements?: SupplementaryDecks,
   ) => void
   setQuickGameLobbyReady: (ready: boolean) => void
   setQuickGameLobbySetCode: (setCodes: readonly string[]) => void
   setQuickGameLobbyPublic: (isPublic: boolean) => void
   setQuickGameLobbyRanked: (ranked: boolean) => void
+  setQuickGameCommanderVariant: (variant: import('@/types/messages').CommanderVariant) => void
+  setQuickGameFreeMulligans: (count: number) => void
   setQuickGameLobbyAnte: (playingForAnte: boolean) => void
   setQuickGameLobbyFormat: (format: DeckFormat | null, momirBasic?: boolean) => void
   /** Host-only: choose what the AI opponent plays (auto / built from sets / an exact list). */
@@ -1283,9 +1303,10 @@ export type GameStore = {
    * pair (CR 702.124). Further names are ignored.
    */
   setCommanders: (cardNames: readonly string[]) => void
-  submitSealedDeck: () => void
+  setDraftSelections: (draftSelections: DraftSelections | undefined) => void
+  submitSealedDeck: (draftSelections?: DraftSelections) => void
   unsubmitDeck: () => void
-  makePick: (cardNames: string[]) => void
+  makePick: (cardNames: string[], draftAction?: number, revision?: number) => void
   winstonTakePile: () => void
   winstonSkipPile: () => void
   gridDraftPick: (selection: string) => void

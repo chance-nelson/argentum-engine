@@ -30,6 +30,349 @@ export interface Announcement {
 
 export const ANNOUNCEMENTS: readonly Announcement[] = [
   {
+    id: 'set-unf',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'UNF',
+    title: 'Unfinity is complete',
+    body: 'The format-legal, digitally playable cards from the Astrotorium are here. Choose Attractions and sticker sheets above the sideboard in the deckbuilder, then roll for visits and spend tickets on upgrades.',
+    tryIf: 'building a carnival of artifacts and making every die roll count',
+  },
+  {
+    id: 'fast-priority',
+    date: '2026-12-27',
+    kind: 'feature',
+    title: 'Fast priority and Next response',
+    body: 'Choose Fast beside Pass to skip optional responses, even with an instant ready. Set step stops to keep your windows or tap Next response to catch one opposing spell or ability this turn.',
+  },
+  {
+    id: 'set-clu',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'CLU',
+    title: 'Ravnica: Clue Edition is complete',
+    body:
+      'Build around Ravnica’s guilds and their detectives. Send attackers toward a different opponent with Portal Manipulator, or equip a mentor with Aegis of the Legion to shield its students.',
+    tryIf: 'multiplayer politics and surprise moves during combat',
+  },
+  {
+    id: 'set-spe',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'SPE',
+    title: 'Spider-Man Eternal is complete',
+    body:
+      'Gain life with Amateur Hero and let Peter Parker put a counter on a creature and protect it for the turn. Miles Morales can give the rest of your team trample.',
+    tryIf: 'building a team of Heroes and growing it with counters',
+  },
+  {
+    id: 'set-gs1',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'GS1',
+    title: 'Global Series is complete',
+    body:
+      'Jiang Yanggu brings his dog Mowu into battle. Across the table, Mu Yanling can slip a creature past the blockers or tap the opposing team and take another turn.',
+    tryIf: 'planeswalker duels and evasive creatures',
+  },
+  {
+    id: 'set-gn2',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'GN2',
+    title: 'Game Night 2019 is complete',
+    body:
+      'Highcliff Felidar destroys a strongest creature for each opponent. Earthshaker Giant turns a crowd of small creatures into a trampling attack.',
+    tryIf: 'big multiplayer swings',
+  },
+  {
+    id: 'set-gnt',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'GNT',
+    title: 'Game Night is complete',
+    body:
+      'Attack several opponents before casting Militant Angel to bring along a Knight for each one. Avatar of Growth gives every player a chance to find two lands.',
+    tryIf: 'multiplayer combat and shared rewards',
+  },
+  {
+    id: 'set-g18',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'G18',
+    title: 'M19 Gift Pack is complete',
+    body:
+      'Send Vengeant Vampire into combat to gain life. If it dies, its last strike can take down another creature and give you four more life.',
+    tryIf: 'large creatures and tough blocking choices',
+  },
+  {
+    id: 'set-pz2',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'PZ2',
+    title: 'Treasure Chest is complete',
+    body:
+      'Pair Firesong and Sunspeaker with red damage spells to gain life, then use a white healing spell to deal three damage to a creature or player.',
+    tryIf: 'building around spells and life gain',
+  },
+  {
+    id: 'set-pc2',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'PC2',
+    title: 'Planechase 2012 is complete',
+    body:
+      'Feed three creatures to Thromok the Insatiable for nine counters, or suit up Krond the Dawn-Clad and exile a permanent every time it attacks.',
+    tryIf: 'devour, Auras and enormous attackers',
+  },
+  {
+    id: 'set-hop',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'HOP',
+    title: 'Planechase is complete',
+    body:
+      'Build around artifact lands such as Ancient Den or take the slower route and clear the battlefield with Akroma’s Vengeance.',
+    tryIf: 'artifact synergies and sweeping resets',
+  },
+  {
+    id: 'set-arc',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'ARC',
+    title: 'Archenemy is complete',
+    body:
+      'Ramp into Artisan of Kozilek to bring a creature back from your graveyard as you cast it. Dragon Breath can give your new threat haste.',
+    tryIf: 'graveyard tricks and expensive finishers',
+  },
+  {
+    id: 'set-ddf',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'DDF',
+    title: 'Elspeth vs. Tezzeret is complete',
+    body:
+      'Tap Soldiers to exile creatures with Catapult Master, or keep mana open to bounce a threat with Aether Spellbomb.',
+    tryIf: 'creature armies against artifact engines',
+  },
+  {
+    id: 'set-ddl',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'DDL',
+    title: 'Heroes vs. Monsters is complete',
+    body:
+      'Put Bonds of Faith on Fencing Ace for a bigger double strike, or use the same Aura to keep a monster out of combat.',
+    tryIf: 'flexible Auras and combat tricks',
+  },
+  {
+    id: 'set-ddn',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'DDN',
+    title: 'Speed vs. Cunning is complete',
+    body:
+      'Kathari Bomber trades itself for Goblins after hitting a player. Unearth it for another attack and a second wave of tokens.',
+    tryIf: 'fast attacks and graveyard surprises',
+  },
+  {
+    id: 'set-ddp',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'DDP',
+    title: 'Zendikar vs. Eldrazi is complete',
+    body:
+      'Cast Harrow in combat to bring in two lands at once. Each one can trigger landfall on a different target with Affa Guard Hound.',
+    tryIf: 'instant-speed landfall and giant Eldrazi',
+  },
+  {
+    id: 'set-drb',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'DRB',
+    title: 'From the Vault: Dragons is complete',
+    body:
+      'All fifteen cards from this Dragon collection are ready for your decks. Cast a few cheap spells before Dragonstorm to fetch a Dragon for each one, or pump the whole flight with Bladewing the Risen.',
+    tryIf: 'big fliers, firebreathing and Dragon decks',
+  },
+  {
+    id: 'commander-free-mulligans',
+    date: '2026-12-27',
+    kind: 'feature',
+    title: 'Choose how many mulligans are free in Commander',
+    body: 'Hosting casual Commander? Open Rules and give each player a set number of free redraws. Choose 0 to count every mulligan or Unlimited to let everyone keep a full hand.',
+  },
+  {
+    id: 'set-tle',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'TLE',
+    title: 'Avatar: The Last Airbender Eternal is complete',
+    body:
+      'Pair Appa, the Vigilant with Aang and Katara. Each Ally token they create gives your team another +1/+1, flying and vigilance until end of turn.',
+    tryIf: 'Ally decks, bending and Spirit tokens',
+  },
+  {
+    id: 'set-anb',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'ANB',
+    title: 'Arena Beginner Set is complete',
+    body:
+      'Build a deck with all 118 cards to choose from. Try Goblin Gang Leader with Inspiring Commander to draw a card and gain a life for each Goblin token.',
+    tryIf: 'simple creature decks and learning combat tricks',
+  },
+  {
+    id: 'set-8ed',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: '8ED',
+    title: 'Eighth Edition is complete',
+    body:
+      'Hold the ground with Horned Turtle while Wind Drake does the damage, or ramp into Craw Wurm. The cards are simple, so games come down to good attacks and well-timed removal.',
+    tryIf: 'classic core sets and drafts that are easy to pick up',
+  },
+  {
+    id: 'set-bok',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'BOK',
+    title: 'Betrayers of Kamigawa is complete',
+    body:
+      'Send a flier past your opponent’s blockers, then swap it for Ninja of the Deep Hours to draw a card. Even with your lands tapped, a Shoal in hand can change the fight.',
+    tryIf: 'ninjutsu, surprise spells and tricky combat',
+  },
+  {
+    id: 'set-sok',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'SOK',
+    title: 'Saviors of Kamigawa is complete',
+    body:
+      'Return Mountains to your hand with Barrel Down Sokenzan and watch Kagemaro grow. Or commit to one epic spell and get a copy every upkeep for the rest of the game.',
+    tryIf: 'hand-size puzzles, legendary Spirits and epic spells',
+  },
+  {
+    id: 'set-ddj',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'DDJ',
+    title: 'Duel Decks: Izzet vs. Golgari is complete',
+    body:
+      'Two ready-made Ravnica decks built to face each other: Izzet instants and sorceries against Golgari creatures that come back from the graveyard.',
+    tryIf: 'an evenly matched duel with no deckbuilding',
+  },
+  {
+    id: 'set-bbd',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'BBD',
+    title: 'Battlebond is complete',
+    body:
+      'Bring a teammate to Valor’s Reach. Play Pir, let your teammate search for Toothy and watch each card they draw put two counters on their new friend.',
+    tryIf: 'Two-Headed Giant, partner creatures and sharing the cost of a spell',
+  },
+  {
+    id: 'set-jmp',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'JMP',
+    title: 'The original Jumpstart is complete',
+    body:
+      'Pick two themes in Jump In and shuffle up. All 121 pack variants are ready, from Above the Clouds to Wizards.',
+    tryIf: 'building a deck in two picks and finding new uses for familiar cards',
+  },
+  {
+    id: 'set-oana',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'OANA',
+    title: 'Arena New Player Experience Cards is complete',
+    body:
+      'All 14 Arena New Player Experience cards are available in the deck builder. Try Inspiring Commander with small creatures to fill your hand and gain life.',
+    tryIf: 'simple creature decks and a gentle start for a new player',
+  },
+  {
+    id: 'set-mh2',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'MH2',
+    title: 'Modern Horizons 2 is complete',
+    body:
+      'Draft artifact lands to cast Ethersworn Sphinx early, then cascade into a second spell. Each pack also includes a reprint that entered Modern with this set.',
+    tryIf: 'affinity, modular and finding new uses for old cards',
+  },
+  {
+    id: 'set-mh1',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'MH1',
+    title: 'Modern Horizons is complete',
+    body:
+      'Every pack includes a snow basic. Pick them up to grow Abominable Treefolk, or pass them along and sneak Ninjas through with cheap fliers.',
+    tryIf: 'snow decks, Slivers and surprise attackers',
+  },
+  {
+    id: 'set-dsc',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'DSC',
+    title: 'Play Archenemy with Duskmourn schemes',
+    body:
+      'Choose Duskmourn in a casual Commander quick game. Both players start at 60 life. The host sets a scheme in motion each turn, and the opponent has to survive all 40 possibilities.',
+    tryIf: 'playing the villain or beating the odds',
+  },
+  {
+    id: 'set-who',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'WHO',
+    title: 'Take the planar die through Doctor Who',
+    body:
+      'Pick Doctor Who in a casual Commander quick game to explore 36 planes and four phenomena. Roll for chaos on the Moonbase or try to escape Pompeii before it erupts.',
+    tryIf: 'time travel and a changing battlefield',
+  },
+  {
+    id: 'set-moc',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'MOC',
+    title: 'Planeswalk across March of the Machine',
+    body:
+      'Pick March of the Machine in a casual Commander quick game. Your first planar die roll each turn is free. Spatial Merging can even put you on two planes at once.',
+    tryIf: 'shared bonuses, risky rolls and unexpected combinations',
+  },
+  {
+    id: 'set-gpt',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'GPT',
+    title: 'Guildpact is complete',
+    body:
+      "Three more guilds take to the streets of Ravnica. Hit first to grow a Gruul bloodthirst creature, spend your spare mana to replicate an Izzet spell, or haunt a creature with an Orzhov ghost and collect again when it dies.",
+    tryIf: 'colourful guild decks and getting a second use out of a favourite spell',
+  },
+  {
+    id: 'set-5dn',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: '5DN',
+    title: 'Fifth Dawn is complete',
+    body:
+      'Draft or play Sealed with all 165 Fifth Dawn cards. Spend five colours on Skyreach Manta for a 5/5 flier, or turn four counters on Etched Oracle into three fresh cards.',
+    tryIf: 'sunburst, scry and artifact combos',
+  },
+  {
+    id: 'set-dis',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'DIS',
+    title: 'Dissension is complete',
+    body:
+      'Ravnica’s last three guilds are ready for Draft and Sealed play with all 180 cards. Pass +1/+1 counters around with Simic graft, empty your hand for Rakdos hellbent, or reveal Azorius forecast cards every upkeep and win in the air.',
+    tryIf: 'guild decks, +1/+1 counters and playing with an empty hand',
+  },
+  {
     id: 'set-tor',
     date: '2026-12-27',
     kind: 'set',
@@ -38,6 +381,26 @@ export const ANNOUNCEMENTS: readonly Announcement[] = [
     body:
       'Black takes over the second set of the Odyssey block. Discard Arrogant Wurm to Aquamoeba and cast it at a discount, exile a blocker with Faceless Butcher, or fill the table with Swamps for a huge Mind Sludge. All 143 cards are available for Draft and Sealed play.',
     tryIf: 'madness, Nightmares and heavy-black decks',
+  },
+  {
+    id: 'set-cn2',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'CN2',
+    title: 'Conspiracy: Take the Crown is complete',
+    body:
+      'Take the crown for an extra card each turn, then see how long you can keep it. Goad the most dangerous attacker into challenging someone else.',
+    tryIf: 'multiplayer politics and stealing the throne',
+  },
+  {
+    id: 'set-cns',
+    date: '2026-12-27',
+    kind: 'set',
+    setCode: 'CNS',
+    title: 'Conspiracy is complete',
+    body:
+      'Trade Cogwork Librarian for an extra pick, hide a bonus for your favourite common and vote on which threat leaves the battlefield.',
+    tryIf: 'secret agendas and a draft where the cards change the rules',
   },
   {
     id: 'set-dst',

@@ -49,6 +49,7 @@ class GameWebSocketHandler(
         gamePlayHandler.joinLobbyCallback = { session, msg -> lobbyHandler.handleJoinLobby(session, msg) }
         connectionHandler.handleGameOverCallback = { gameSession, reason -> gamePlayHandler.handleGameOver(gameSession, reason) }
         connectionHandler.handleAbandonCallback = { lobbyId, playerId -> lobbyHandler.handleAbandon(lobbyId, playerId) }
+        connectionHandler.vacateDraftSeatCallback = { lobby, playerId -> lobbyHandler.vacateDraftSeat(lobby, playerId) }
         connectionHandler.broadcastStateUpdateCallback = { gameSession, events -> gamePlayHandler.broadcastStateUpdate(gameSession, events) }
         connectionHandler.sendActiveMatchesToPlayerCallback = { identity, wsSession -> lobbyHandler.sendActiveMatchesToPlayer(identity, wsSession) }
         connectionHandler.restoreSpectatingCallback = { identity, playerSession, wsSession, gameSessionId ->
@@ -101,6 +102,7 @@ class GameWebSocketHandler(
                 is ClientMessage.UpdateAttackerTargets,
                 is ClientMessage.UpdateBlockerAssignments,
                 is ClientMessage.SetFullControl,
+                is ClientMessage.SetNextResponse,
                 is ClientMessage.SetPriorityMode,
                 is ClientMessage.SetStopOverrides,
                 is ClientMessage.SetAbilityYield,
@@ -164,6 +166,8 @@ class GameWebSocketHandler(
                 is ClientMessage.SetQuickGameLobbyPublic,
                 is ClientMessage.SetQuickGameLobbyRanked,
                 is ClientMessage.SetQuickGameLobbyAnte,
+                is ClientMessage.SetQuickGameCommanderVariant,
+                is ClientMessage.SetQuickGameFreeMulligans,
                 is ClientMessage.SetQuickGameAiDeck,
                 is ClientMessage.AddQuickGameAi,
                 is ClientMessage.RemoveQuickGameAi,

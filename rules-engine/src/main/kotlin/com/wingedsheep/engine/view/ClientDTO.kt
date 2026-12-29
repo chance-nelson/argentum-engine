@@ -277,6 +277,7 @@ data class ClientCard(
 
     /** Subtypes for display and filtering (e.g., "Human", "Warrior", "Forest") */
     val subtypes: Set<String>,
+    val attractionLights: Set<Int> = emptySet(),
 
     /** Card colors */
     val colors: Set<Color>,
@@ -413,7 +414,7 @@ data class ClientCard(
     /** What's attached to this card (auras, equipment on this permanent) */
     val attachments: List<EntityId>,
 
-    /** Cards exiled by this permanent via linked exile (e.g., Suspension Field, Oblivion Ring) */
+    /** Exiled cards displayed with this permanent, including cards haunting it. */
     val linkedExile: List<EntityId> = emptyList(),
 
     /** Whether this card is face-down (for morph, manifest, hidden info) */
@@ -952,12 +953,27 @@ data class ClientZone(
     val positions: List<Int>? = null
 )
 
+/** Chosen sheets are revealed to the whole table (CR 123.2c). Slot positions
+ * distinguish duplicates and do not expose the identity of any hidden object. */
+@Serializable
+data class ClientStickerSheet(
+    val number: Int,
+    val name: String,
+    val imageUri: String,
+    val labels: List<String>,
+    val used: Set<Int>,
+)
+
 /**
  * Player information for client display.
  */
 @Serializable
 data class ClientPlayer(
     val playerId: EntityId,
+    val draftNotes: List<String> = emptyList(),
+    val stickerSheets: List<ClientStickerSheet> = emptyList(),
+    /** Public size only. The order and identities in a supplementary deck are hidden. */
+    val attractionDeckSize: Int? = null,
     val name: String,
     val life: Int,
     val poisonCounters: Int,
@@ -1008,6 +1024,7 @@ data class ClientPlayer(
      * serializes it away and the field costs nothing.
      */
     val energyCounters: Int = 0,
+    val ticketCounters: Int = 0,
     val radCounters: Int = 0,
 
     /**

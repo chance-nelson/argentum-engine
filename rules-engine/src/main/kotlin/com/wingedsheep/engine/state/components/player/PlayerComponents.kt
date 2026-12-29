@@ -7,6 +7,7 @@ import com.wingedsheep.sdk.core.BendType
 import com.wingedsheep.sdk.core.CardType
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.CounterType
+import com.wingedsheep.sdk.core.Format
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Step
@@ -476,6 +477,8 @@ data class LandDropsComponent(
 data class MulliganStateComponent(
     /** Number of mulligans taken so far */
     val mulligansTaken: Int = 0,
+    val startingHandSize: Int = STARTING_HAND_SIZE,
+    val extraHands: Int = 0,
     /** Whether the player has decided to keep their current hand */
     val hasKept: Boolean = false,
     /**
@@ -494,17 +497,11 @@ data class MulliganStateComponent(
      * stays in hand). The leyline phase for this player is "complete" once the list is empty.
      */
     val pendingLeylineCardIds: List<EntityId> = emptyList(),
-    /**
-     * Whether this player's *first* mulligan is free (CR 800.6). In a multiplayer game (a game
-     * that began with more than two players) the first mulligan a player takes doesn't count
-     * toward the number of cards they put on the bottom or the number of mulligans they may take;
-     * subsequent mulligans count as normal. Set once at game setup from the table size and carried
-     * through bottoming — see [GameInitializer]. False for two-player games (London Mulligan as-is).
-     */
-    val freeMulligan: Boolean = false,
+    /** Per-player allowance fixed at setup, including [Format.UNLIMITED_MULLIGANS]. */
+    val freeMulligans: Int = 0,
     /**
      * The game was set up without a mulligan phase (`GameConfig.skipMulligans` — training and
-     * self-play drivers that can't answer one). A restarted game (CR 727) skips it too.
+     * self-play drivers that can't answer one). A restarted game (CR 728) skips it too.
      */
     val skipped: Boolean = false,
     /** This hand has already paid its London mulligan before a pre-keep action. */
@@ -514,29 +511,32 @@ data class MulliganStateComponent(
         const val STARTING_HAND_SIZE = 7
     }
 
-    /**
-     * The number of cards this player must put on the bottom after keeping. With [freeMulligan]
-     * (CR 800.6) the first mulligan is discounted, so an N-mulligan keep bottoms N−1 cards.
-     */
-    val cardsToBottom: Int get() = if (bottomedBeforeDecision) 0 else countedMulligans
-    private val countedMulligans: Int get() = if (freeMulligan) maxOf(0, mulligansTaken - 1) else mulligansTaken
+    init {
+        require(freeMulligans >= 0 || freeMulligans == Format.UNLIMITED_MULLIGANS)
+    }
 
-    /**
-     * Check if the player can still mulligan. A player can mulligan until keeping would force
-     * them to bottom their whole hand — so the cap is on [countedMulligans], not the raw mulligan
-     * count. With [freeMulligan] the free first mulligan grants one extra mulligan before that cap.
-     */
-    val canMulligan: Boolean get() = !hasKept && countedMulligans < STARTING_HAND_SIZE
+    val freeMulligansRemaining: Int get() = when (freeMulligans) {
+        Format.UNLIMITED_MULLIGANS -> Format.UNLIMITED_MULLIGANS
+        else -> (freeMulligans - mulligansTaken).coerceAtLeast(0)
+    }
+
+    // Only paid mulligans count toward either the hand-size limit or the London bottom.
+    private val countedMulligans: Int get() = when (freeMulligans) {
+        Format.UNLIMITED_MULLIGANS -> 0
+        else -> (mulligansTaken - freeMulligans).coerceAtLeast(0)
+    }
+    val cardsToBottom: Int get() = if (bottomedBeforeDecision) 0 else countedMulligans
+    val canMulligan: Boolean get() = !hasKept && countedMulligans < startingHandSize
 
     /**
      * Record a mulligan taken.
      */
-    fun takeMulligan(): MulliganStateComponent = copy(mulligansTaken = mulligansTaken + 1, bottomedBeforeDecision = false)
+    fun takeMulligan(): MulliganStateComponent = copy(extraHands = 0, mulligansTaken = mulligansTaken + 1, bottomedBeforeDecision = false)
 
     /**
      * Record that the player keeps their hand.
      */
-    fun keep(): MulliganStateComponent = copy(hasKept = true)
+    fun keep(): MulliganStateComponent = copy(hasKept = true, extraHands = 0)
 
     /**
      * Whether this player still has leyline cards awaiting a yes/no choice.
@@ -650,9 +650,9 @@ data class AnchoredAdditionalPhasesComponent(
     val entries: List<AnchoredPhase> = emptyList()
 ) : Component
 
-/** One held extra phase: [phase] goes into the queue as the [mainPhaseOrdinal]th main phase of the turn ends. */
+/** Release after the specified main phase, or after the first combat when no main phase is specified. */
 @Serializable
-data class AnchoredPhase(val mainPhaseOrdinal: Int, val phase: QueuedPhase)
+data class AnchoredPhase(val mainPhaseOrdinal: Int?, val phase: QueuedPhase)
 
 /**
  * How many main phases (precombat or postcombat, natural or inserted — CR 505.1a) have ended on the
@@ -1382,7 +1382,8 @@ data class SpellCastRestriction(
     val sourceId: EntityId? = null,
     val controllerId: EntityId? = null,
     val expiresAfterTurn: Int? = null,
-    val activeFromSpellCount: Int? = null
+    val activeFromSpellCount: Int? = null,
+    val includesLandPlays: Boolean = false
 ) {
     fun bindsNow(state: GameState, playerId: EntityId): Boolean =
         (activeFromSpellCount == null || (state.playerSpellsCastThisTurn[playerId] ?: 0) >= activeFromSpellCount) &&
@@ -1556,7 +1557,9 @@ data class MayCastCreaturesFromGraveyardWithForageComponent(
 data class CardsDrawnThisTurnComponent(
     val count: Int = 0,
     /** Excludes the first card actually drawn in each of this player's draw steps. */
-    val outsideNormalDrawCount: Int = 0
+    val outsideNormalDrawCount: Int = 0,
+    /** Snapshot from the immediately preceding turn, irrespective of whose turn it was. */
+    val lastTurnCount: Int = 0
 ) : Component
 
 /**
@@ -2763,11 +2766,19 @@ data class DamageReceivedSourcesThisTurnComponent(
      * How many distinct source objects matched [filter] when they dealt this player damage — combat
      * damage only when [combatOnly] — "you" being [youId]. A source recorded twice with different
      * snapshots (it changed between first-strike and regular damage) is one source, matching if
-     * either snapshot does.
+     * either snapshot does. [askingId] is the permanent whose ability asks ("by this creature"), and
+     * [asking] the object it was then.
      */
-    fun countMatching(filter: GameObjectFilter, youId: EntityId, combatOnly: Boolean, state: com.wingedsheep.engine.state.GameState): Int =
+    fun countMatching(
+        filter: GameObjectFilter,
+        youId: EntityId,
+        combatOnly: Boolean,
+        state: com.wingedsheep.engine.state.GameState,
+        askingId: EntityId? = null,
+        asking: com.wingedsheep.engine.state.ObjectRef? = null,
+    ): Int =
         (if (combatOnly) combatSources else combatSources + noncombatSources)
-            .filter { it.matches(filter, youId, state) }.distinctBy { it.sourceId ?: it }.size
+            .filter { it.matches(filter, youId, state, askingId, asking) }.distinctBy { it.sourceId ?: it }.size
 }
 
 

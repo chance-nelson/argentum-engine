@@ -189,6 +189,9 @@ fun GameObjectFilter.ofChosenCardTypeFromVariable(slot: ChosenSlot): GameObjectF
 /** Match cards whose name equals the name captured in [slot] (cross-namespace handle overload). */
 fun GameObjectFilter.namedFromVariable(slot: ChosenSlot): GameObjectFilter = namedFromVariable(slot.key)
 
+/** Remember the entering card's name for this face-down permanent's triggers. */
+fun EntersWithCharacteristics.notingNameAs(slot: ChosenSlot): EntersWithCharacteristics = copy(noteNameAs = slot.key)
+
 /**
  * Match cards whose name is **not** the name captured in [slot] — "a nonland card with a different
  * name than that spell" (Tibalt's Trickery). Nothing captured matches every card.
@@ -1156,6 +1159,19 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         return slot
     }
 
+    /** Choose and remember a name for this permanent. No choice is made once the list is exhausted. */
+    fun chooseUnusedCardName(names: List<String>, name: String? = null): ChosenSlot {
+        require(names.isNotEmpty())
+        val slot = ChosenSlot(slotKey("chosen", nextIndex(), name))
+        steps += ChooseOptionEffect(
+            optionType = OptionType.CARD_NAME,
+            storeAs = slot.key,
+            prompt = "Choose a card name that hasn't been chosen",
+            unusedCardNames = names.distinct()
+        )
+        return slot
+    }
+
     /** Each player chooses a creature type; the choices are stored as a list ([EachPlayerChoosesCreatureTypeEffect]). */
     fun eachPlayerChoosesCreatureType(name: String? = null): StringListSlot {
         val slot = StringListSlot(slotKey("chosenTypes", nextIndex(), name))
@@ -1222,6 +1238,20 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     fun copyCard(source: EffectTarget, name: String? = null): CollectionSlot {
         val slot = CollectionSlot(slotKey("copy", nextIndex(), name))
         steps += CopyCardIntoCollectionEffect(source = source, storeAs = slot.key)
+        return slot
+    }
+
+    /** Copy [spell] on the stack, keeping its targets, and store the copy ([CopyTargetSpellEffect.storeCopiesAs]). */
+    fun copySpell(spell: EffectTarget, name: String? = null): CollectionSlot {
+        val slot = CollectionSlot(slotKey("spellCopy", nextIndex(), name))
+        steps += Effects.CopyTargetSpell(spell, mayChooseNewTargets = false, storeCopiesAs = slot.key)
+        return slot
+    }
+
+    /** Create the named card's copy outside the game (CR 707.13), ready to cast. */
+    fun copyCardNamed(choice: ChosenSlot, name: String? = null): CollectionSlot {
+        val slot = CollectionSlot(slotKey("copy", nextIndex(), name))
+        steps += CopyCardIntoCollectionEffect(source = EffectTarget.Self, namedBy = choice.key, storeAs = slot.key)
         return slot
     }
 
@@ -1534,6 +1564,29 @@ class PipelineBuilder private constructor(private val shared: Shared) {
             includeEmpty = includeEmpty,
             effects = PipelineBuilder(shared).apply { block(count) }.steps.toList()
         )
+    }
+
+    /**
+     * Like [forEachCaptured], collecting one or more lists in controller order. All choices
+     * finish before a subsequent move acts on the cards together.
+     */
+    fun forEachCapturedCollecting(
+        collection: CollectionSlot,
+        original: CollectionSlot,
+        controllers: CollectionSlot,
+        block: PipelineBuilder.(count: NumberSlot) -> List<CollectionSlot>
+    ): List<CollectionSlot> {
+        val count = NumberSlot(slotKey("count", nextIndex(), null))
+        return collecting("forEachCapturedCollecting", { block(count) }) { body, outputs, _ ->
+            ForEachCapturedControllerEffect(
+                collection = collection.key,
+                originalCollection = original.key,
+                controllerSnapshot = controllers.key,
+                countVariable = count.key,
+                effects = listOf(body),
+                collectCollections = outputs,
+            )
+        }
     }
 
     /**
@@ -1911,7 +1964,8 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     }
 
     /**
-     * Roll one batch and return a numeric handle for each matching result set, in input order.
+     * Roll once. Return handles for [resultSets] in input order, then for [parities].
+     * Test parity on final values, including those outside the die's natural range.
      * All slots are fresh, so separate rolls cannot accidentally share a tally.
      */
     fun rollDice(
@@ -1919,9 +1973,14 @@ class PipelineBuilder private constructor(private val shared: Shared) {
         sides: Int = 6,
         player: EffectTarget = EffectTarget.Controller,
         resultSets: List<Set<Int>> = emptyList(),
+        parities: List<com.wingedsheep.sdk.scripting.Parity> = emptyList(),
     ): List<NumberSlot> {
-        val slots = resultSets.map { NumberSlot(slotKey("diceCount", nextIndex(), null)) }
-        steps += Effects.RollDice(count, sides, player, slots.zip(resultSets).associate { (slot, results) -> slot.key to results })
+        val slots = List(resultSets.size + parities.size) { NumberSlot(slotKey("diceCount", nextIndex(), null)) }
+        steps += Effects.RollDice(
+            count, sides, player,
+            resultCounts = resultSets.indices.associate { slots[it].key to resultSets[it] },
+            parityCounts = parities.indices.associate { slots[it + resultSets.size].key to parities[it] }
+        )
         return slots
     }
 
@@ -1933,6 +1992,13 @@ class PipelineBuilder private constructor(private val shared: Shared) {
     fun vote(vararg choices: String): List<NumberSlot> {
         val slots = choices.map { NumberSlot(slotKey("votes", nextIndex(), null)) }
         steps += Effects.Vote(choices.toList(), slots.zip(choices).associate { (slot, choice) -> slot.key to choice })
+        return slots
+    }
+
+    /** Public vote retaining every voter (in voting order, including duplicates) for each choice. */
+    fun recordVotes(vararg choices: String): List<CollectionSlot> {
+        val slots = choices.map { CollectionSlot(slotKey("voters", nextIndex(), null)) }
+        steps += Effects.Vote(choices.toList(), storeVoters = slots.zip(choices).associate { (slot, choice) -> slot.key to choice })
         return slots
     }
 

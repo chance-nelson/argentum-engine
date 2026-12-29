@@ -261,9 +261,7 @@ class CleanupPhaseManager(
         // itself an ability "until your next turn").
         val remainingGrantedActivated = state.grantedActivatedAbilities.filter { grant ->
             !(grant.duration is Duration.UntilYourNextTurn &&
-                state.getEntity(grant.entityId)
-                    ?.get<com.wingedsheep.engine.state.components.identity.ControllerComponent>()
-                    ?.playerId in activeTeam)
+                state.controllerOf(grant.entityId) in activeTeam)
         }
         // Granted *static* abilities (Nahiri, the Unforgiving's "attacks a player each combat if
         // able") are keyed to the granting effect's controller, which may not control the grantee.
@@ -696,7 +694,7 @@ class CleanupPhaseManager(
         fun projectedController(entityId: EntityId) = projectedForCleanup.getController(entityId)
         val remainingEffects = state.floatingEffects.filter { floatingEffect ->
             when (floatingEffect.duration) {
-                is Duration.EndOfTurn -> false  // Remove it
+                is Duration.EndOfTurn, is Duration.EndOfTurnOrDieResult -> false
                 is Duration.NextUse -> false  // Consumed on use or expired at end of turn
                 // Swept when the combat phase ends (CR 511.2, CombatManager.endCombat). Kept here
                 // as a safety net for an effect created after the last combat phase of the turn.

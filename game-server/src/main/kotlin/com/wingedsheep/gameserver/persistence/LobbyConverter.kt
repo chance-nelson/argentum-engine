@@ -38,6 +38,9 @@ fun TournamentLobby.toPersistent(): PersistentTournamentLobby {
         useJumpstart = useJumpstart,
         rules = rules.name,
         boosterCount = boosterCount,
+        boosterDistribution = boosterDistribution,
+        picksPerRound = picksPerRound,
+        chaosBoosters = chaosBoosters,
         maxPlayers = maxPlayers,
         pickTimeSeconds = pickTimeSeconds,
         gamesPerMatch = gamesPerMatch,
@@ -53,6 +56,9 @@ fun TournamentLobby.toPersistent(): PersistentTournamentLobby {
                 jumpstartOffers = playerState.jumpstartOffers,
                 jumpstartSelections = playerState.jumpstartSelections,
                 jumpstartSecondOffers = playerState.jumpstartSecondOffers,
+                draftNotes = playerState.draftNotes,
+                draftSelections = playerState.draftSelections,
+                matchDraftSelections = playerState.matchDraftSelections,
                 currentPackNames = playerState.currentPack?.map { it.name },
                 packQueueNames = playerState.packQueue.map { pack -> pack.map { it.name } },
                 submittedDeck = playerState.submittedDeck,
@@ -61,6 +67,7 @@ fun TournamentLobby.toPersistent(): PersistentTournamentLobby {
                 aiModelOverride = playerState.identity.aiModelOverride,
                 submittedSideboard = playerState.submittedSideboard,
                 printings = playerState.printings,
+                supplementary = playerState.supplementary,
             )
         },
         cubeName = cube?.name,
@@ -74,6 +81,8 @@ fun TournamentLobby.toPersistent(): PersistentTournamentLobby {
         bannedCardNames = bannedCardNames,
         includedSetProducts = includedSetProducts,
         currentPackNumber = currentPackNumber,
+        draftTable = draftTable,
+        unopened = unopened.mapValues { (_, cards) -> cards.map { it.name } },
         currentPickNumber = currentPickNumber,
         playerOrder = getPlayerOrderForPersistence(),
         winstonMainDeckNames = winstonMainDeck.map { it.name },
@@ -92,6 +101,7 @@ fun TournamentLobby.toPersistent(): PersistentTournamentLobby {
         ffaGameSessionId = ffaGameSessionId,
         ffaGamesPlayed = ffaGamesPlayed,
         playingForAnte = playingForAnte,
+        freeMulligans = freeMulligans,
     )
 }
 
@@ -134,6 +144,9 @@ fun restoreTournamentLobby(
                 deckFormat = null,
             ),
         boosterCount = persistent.boosterCount,
+        boosterDistribution = persistent.boosterDistribution,
+        picksPerRound = persistent.picksPerRound,
+        chaosBoosters = persistent.chaosBoosters,
         maxPlayers = persistent.maxPlayers,
         pickTimeSeconds = persistent.pickTimeSeconds,
         gamesPerMatch = persistent.gamesPerMatch,
@@ -147,6 +160,7 @@ fun restoreTournamentLobby(
             ?.let { runCatching { com.wingedsheep.sdk.core.AttackMode.valueOf(it) }.getOrNull() },
         randomTeams = persistent.randomTeams,
         playingForAnte = persistent.playingForAnte,
+        freeMulligans = persistent.freeMulligans,
     )
     lobby.bannedCardNames = persistent.bannedCardNames
     lobby.includedSetProducts = persistent.includedSetProducts
@@ -197,7 +211,8 @@ fun restoreTournamentLobby(
             isAi = persistentPlayer.isAi,
             aiModelOverride = persistentPlayer.aiModelOverride
         ).also {
-            it.currentLobbyId = persistent.lobbyId
+            // Someone who quit the draft is only here to keep the seat, and may be in another lobby.
+            if (persistent.draftTable?.hasLeft(playerId) != true) it.currentLobbyId = persistent.lobbyId
             it.currentSpectatingGameId = persistentPlayer.currentSpectatingGameId
         }
         playerIdentities.add(identity)
@@ -223,11 +238,15 @@ fun restoreTournamentLobby(
             jumpstartOffers = persistentPlayer.jumpstartOffers,
             jumpstartSelections = persistentPlayer.jumpstartSelections,
             jumpstartSecondOffers = persistentPlayer.jumpstartSecondOffers,
+            draftNotes = persistentPlayer.draftNotes,
+            draftSelections = persistentPlayer.draftSelections,
+            matchDraftSelections = persistentPlayer.matchDraftSelections,
             currentPack = currentPack,
             packQueue = packQueue,
             submittedDeck = persistentPlayer.submittedDeck,
             submittedSideboard = persistentPlayer.submittedSideboard,
             printings = persistentPlayer.printings,
+            supplementary = persistentPlayer.supplementary,
         )
         lobby.players[playerId] = playerState
     }
@@ -246,6 +265,10 @@ fun restoreTournamentLobby(
     )
 
     // Restore draft state if applicable
+    lobby.draftTable = persistent.draftTable
+    persistent.unopened.forEach { (key, names) ->
+        lobby.unopened[key] = names.mapNotNull { cardRegistry.getCard(it) }
+    }
     lobby.restoreDraftState(
         currentPackNumber = persistent.currentPackNumber,
         currentPickNumber = persistent.currentPickNumber,

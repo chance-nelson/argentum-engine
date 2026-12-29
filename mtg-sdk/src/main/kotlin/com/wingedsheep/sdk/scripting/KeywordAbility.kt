@@ -181,10 +181,13 @@ sealed interface KeywordAbility : TextReplaceable<KeywordAbility> {
             is ProtectionScope.Spells -> "Protection from spells"
             is ProtectionScope.ColoredSpells -> "Protection from colored spells"
             is ProtectionScope.PermanentsCastThisTurn -> "Protection from permanents that were cast this turn"
+            is ProtectionScope.NoncreaturePermanents -> "Protection from noncreature permanents"
+            is ProtectionScope.MultipleCreatureTypes -> "Protection from creatures with two or more creature types"
             is ProtectionScope.RingBearers -> "Protection from Ring-bearers"
             is ProtectionScope.ActivatedAbilities -> "Protection from activated abilities"
             is ProtectionScope.TriggeredAbilities -> "Protection from triggered abilities"
             is ProtectionScope.ManaValueParity -> "Protection from each ${scope.parity.displayName} mana value"
+            is ProtectionScope.WithCounter -> "Protection from ${scope.describe()}"
             is ProtectionScope.ManaValue -> "Protection from ${scope.describe()}"
         }
 
@@ -232,10 +235,13 @@ sealed interface KeywordAbility : TextReplaceable<KeywordAbility> {
             is ProtectionScope.Spells -> "Hexproof from spells"
             is ProtectionScope.ColoredSpells -> "Hexproof from colored spells"
             is ProtectionScope.PermanentsCastThisTurn -> "Hexproof from permanents that were cast this turn"
+            is ProtectionScope.NoncreaturePermanents -> "Hexproof from noncreature permanents"
+            is ProtectionScope.MultipleCreatureTypes -> "Hexproof from creatures with two or more creature types"
             is ProtectionScope.RingBearers -> "Hexproof from Ring-bearers"
             is ProtectionScope.ActivatedAbilities -> "Hexproof from activated abilities"
             is ProtectionScope.TriggeredAbilities -> "Hexproof from triggered abilities"
             is ProtectionScope.ManaValueParity -> "Hexproof from each ${scope.parity.displayName} mana value"
+            is ProtectionScope.WithCounter -> "Hexproof from ${scope.describe()}"
             is ProtectionScope.ManaValue -> "Hexproof from ${scope.describe()}"
         }
 
@@ -1666,10 +1672,19 @@ sealed interface KeywordAbility : TextReplaceable<KeywordAbility> {
         val cost: ManaCost,
         /** A null subtype selects the printed "instant or sorcery" quality. */
         val onto: Subtype? = Subtype.ARCANE,
+        /** Nonmana payment owed only by the spell this card is spliced onto. */
+        val additionalCost: AdditionalCost? = null,
     ) : KeywordAbility {
         override val keyword: Keyword = Keyword.SPLICE
         val quality: String get() = onto?.value ?: "instant or sorcery"
-        override val description: String = "Splice onto $quality $cost"
+        override val description: String
+            get() = if (additionalCost == null) "Splice onto $quality $cost"
+                else "Splice onto $quality—" + (if (cost.isEmpty()) "" else "$cost, ") + additionalCost.description
+
+        override fun applyTextReplacement(replacer: TextReplacer): KeywordAbility {
+            val newAdditionalCost = additionalCost?.applyTextReplacement(replacer)
+            return if (newAdditionalCost === additionalCost) this else copy(additionalCost = newAdditionalCost)
+        }
     }
 
     // =========================================================================
@@ -1865,15 +1880,16 @@ sealed interface KeywordAbility : TextReplaceable<KeywordAbility> {
     @SerialName("Devour")
     @Serializable
     data class Devour(
-        val multiplier: Int,
+        /** Null is X, the number of permanents devoured in this instance. */
+        val multiplier: Int?,
         val sacrificeFilter: GameObjectFilter = GameObjectFilter.Creature,
         val variant: String = ""
     ) : KeywordAbility {
         override val keyword: Keyword = Keyword.DEVOUR
         override val description: String = if (variant.isBlank()) {
-            "Devour $multiplier"
+            "Devour ${multiplier ?: "X"}"
         } else {
-            "Devour $variant $multiplier"
+            "Devour $variant ${multiplier ?: "X"}"
         }
 
         override fun applyTextReplacement(replacer: TextReplacer): KeywordAbility {

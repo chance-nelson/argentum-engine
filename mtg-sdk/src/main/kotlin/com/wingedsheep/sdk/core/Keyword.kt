@@ -45,6 +45,7 @@ enum class Keyword(val displayName: String) {
     FIRST_STRIKE("First strike"),
     DOUBLE_STRIKE("Double strike"),
     TRAMPLE("Trample"),
+    TRAMPLE_OVER_PLANESWALKERS("Trample over planeswalkers"),
     DEATHTOUCH("Deathtouch"),
     LIFELINK("Lifelink"),
     VIGILANCE("Vigilance"),
@@ -234,6 +235,13 @@ enum class Keyword(val displayName: String) {
      * [com.wingedsheep.sdk.scripting.GrantKeywordToOwnSpells] (Ironheart, Clever Champion).
      */
     IMPROVISE("Improvise"),
+
+    /**
+     * Assist (CR 702.132). Another player the caster chooses may pay any amount of the generic mana
+     * in the spell's total cost. Colored symbols and additional costs stay with the caster. A
+     * permanent that lends assist to spells uses `GrantAssist` instead.
+     */
+    ASSIST("Assist"),
 
     /**
      * Emerge [cost] (CR 702.119, Eldritch Moon). "You may cast this spell by paying [cost] and
@@ -622,6 +630,9 @@ enum class Keyword(val displayName: String) {
      */
     DAYBOUND("Daybound"),
 
+    /** Space sculptor (CR 702.158) assigns sectors to creatures as a state-based action. */
+    SPACE_SCULPTOR("Space sculptor"),
+
     /**
      * Nightbound (CR 702.145). Found on the **back** faces of the same transforming double-faced
      * cards; represents two static abilities: "As it becomes day, if this permanent is back face up,
@@ -988,6 +999,14 @@ enum class Keyword(val displayName: String) {
     RIPPLE("Ripple"),
 
     /**
+     * Demonstrate (CR 702.144). Display-only when printed; the `demonstrate()` DSL helper composes the
+     * "when you cast this spell" trigger. Granted to spells by
+     * [com.wingedsheep.sdk.scripting.GrantKeywordToOwnSpells] (Strixhaven, Silverquill Lecturer), it
+     * triggers once for each grant, controlled by the player who cast the spell.
+     */
+    DEMONSTRATE("Demonstrate"),
+
+    /**
      * Suspend (CR 702.62). A card with suspend can be exiled with a number of time
      * counters on it. At the beginning of its owner's upkeep a time counter is removed,
      * and when the last is removed its owner plays it without paying its mana cost (with
@@ -1158,6 +1177,12 @@ enum class Keyword(val displayName: String) {
      * [com.wingedsheep.sdk.scripting.Cipher.encodeStep] to a resolving cipher card's effect.
      */
     CIPHER("Cipher"),
+
+    /**
+     * Epic (CR 702.50): after the spell's instructions, its controller can't cast spells for
+     * the rest of the game and copies the spell without epic on each of their upkeeps.
+     */
+    EPIC("Epic"),
 
     /**
      * Teamwork N (CR 702.194, Marvel Super Heroes). A static ability that functions while the

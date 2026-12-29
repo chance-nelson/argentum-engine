@@ -74,13 +74,15 @@ class DeckValidator @Autowired constructor(
         cardEntries: List<DeckEntryDTO>? = null,
         commanderPrinting: PrintingRef? = null,
         playingForAnte: Boolean = false,
+        supplementary: SupplementaryDecks = SupplementaryDecks(),
     ): DeckValidationResult = runValidation(
-        deckList = deckList,
+        deckList = if (cardEntries.isNullOrEmpty()) deckList else cardEntries.groupingBy { it.name }.eachCount(),
         format = format,
         commanders = emptyList(),
         commanderAware = false,
         cardEntries = cardEntries,
         commanderPrintings = emptyMap(),
+        supplementary = supplementary,
         playingForAnte = playingForAnte,
     )
 
@@ -114,6 +116,7 @@ class DeckValidator @Autowired constructor(
                 .mapNotNull { name -> deck.commanderPrintingOf(name)?.let { name to it } }
                 .toMap(),
             companion = deck.companion,
+            supplementary = SupplementaryDecks(deck.attractions, deck.stickerSheets),
             sideboard = deck.sideboard.map { it.name },
             playingForAnte = playingForAnte,
         )
@@ -162,6 +165,7 @@ class DeckValidator @Autowired constructor(
         commanderPrintings: Map<String, PrintingRef> = emptyMap(),
         companion: String? = null,
         sideboard: List<String> = emptyList(),
+        supplementary: SupplementaryDecks = SupplementaryDecks(),
         playingForAnte: Boolean = false,
     ): DeckValidationResult {
         val errors = mutableListOf<DeckValidationIssue>()
@@ -239,6 +243,12 @@ class DeckValidator @Autowired constructor(
                     cardName = cardName
                 )
             }
+            if (card.script.conspiracy != null) {
+                errors += DeckValidationIssue(
+                    code = "CONSPIRACY_IN_DECK", message = "$cardName cannot be in a deck", cardName = cardName,
+                )
+                continue
+            }
             // Ante cards (CR 407.3) belong only in a game played for ante. In one, their format
             // legality is moot: every format bans them solely for being ante cards.
             if (card.requiresAnte) {
@@ -253,6 +263,18 @@ class DeckValidator @Autowired constructor(
                     code = "NOT_LEGAL_IN_FORMAT",
                     message = "$cardName is not legal in ${format.displayName}",
                     cardName = cardName
+                )
+            }
+        }
+
+        errors += supplementary.issues(cardRegistry, countsByBaseName.keys + sideboard + commanders, format)
+        for (name in countsByBaseName.keys + sideboard + commanders) {
+            val card = cardRegistry.getCard(name) ?: continue
+            if (card.typeLine.cardTypes.any { it.isSupplementary }) {
+                errors += DeckValidationIssue(
+                    code = "SUPPLEMENTARY_CARD",
+                    message = "${card.name} belongs in a planar or scheme deck",
+                    cardName = name,
                 )
             }
         }

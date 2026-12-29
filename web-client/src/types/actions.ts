@@ -25,7 +25,6 @@ export type GameAction =
   | DeclareAttackersAction
   | DeclareBlockersAction
   | OrderBlockersAction
-  | ChooseManaColorAction
   | SubmitDecisionAction
   | TakeMulliganAction
   | KeepHandAction
@@ -59,6 +58,8 @@ export type ChosenTarget =
   | { readonly type: 'Spell'; readonly spellEntityId: EntityId }
 
 export interface AdditionalCostPayment {
+  /** Independent counts for three or more replicate abilities, echoed with the offered cast. */
+  readonly replicatePayments?: readonly number[]
   readonly sacrificedPermanents?: readonly EntityId[]
   readonly discardedCards?: readonly EntityId[]
   readonly lifePaid?: number
@@ -156,6 +157,7 @@ export interface CastSpellAction {
    * stamps it on the cast variant it offers; the client only echoes it back.
    */
   readonly declaredCostSlot?: string
+  readonly stickerKicks?: number
   /**
    * How many times the declared optional cost is paid — above 1 only for a repeatable cost
    * (replicate). Server-stamped on each "Replicate ×N" variant; the client only echoes it back.
@@ -443,12 +445,6 @@ export interface OrderBlockersAction {
 // =============================================================================
 // Decision Actions
 // =============================================================================
-
-export interface ChooseManaColorAction {
-  readonly type: 'ChooseManaColor'
-  readonly playerId: EntityId
-  readonly color: string
-}
 
 export interface DecisionResponse {
   readonly decisionId: string

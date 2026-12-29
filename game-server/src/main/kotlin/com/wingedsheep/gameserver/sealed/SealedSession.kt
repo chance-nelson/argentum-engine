@@ -209,10 +209,17 @@ class SealedSession(
      * @return null if valid, error message if invalid
      */
     private fun validateDeck(pool: List<CardDefinition>, deckList: Map<String, Int>): String? {
+        if (pool.any { it.isAttraction && (deckList[it.name] ?: 0) > 0 }) {
+            return "Attractions belong in a separate deck"
+        }
         // Check minimum deck size
         val totalCards = deckList.values.sum()
         if (totalCards < 40) {
             return "Deck must have at least 40 cards (has $totalCards)"
+        }
+
+        if (pool.any { it.script.conspiracy != null && (deckList[it.name] ?: 0) > 0 }) {
+            return "Conspiracies cannot be in your deck"
         }
 
         // Count available copies from pool (excluding basic lands, which are free — but not basic

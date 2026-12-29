@@ -29,10 +29,12 @@ data class AiDeckResult(
 class AiDeckBuilder(
     private val deckbuildingModel: String,
     private val llmClient: LlmClient,
-    private val cardPool: List<CardDefinition>,
+    cardPool: List<CardDefinition>,
     private val basicLandVariants: List<CardDefinition>,
     private val setCodes: List<String>
 ) {
+    /** Conspiracies and Attractions are separate from the main deck (CR 315.3, 718.2). */
+    private val cardPool = cardPool.filter { it.script.conspiracy == null && !it.isAttraction }
 
     fun build(): AiDeckResult {
         val archetype = pickArchetype()

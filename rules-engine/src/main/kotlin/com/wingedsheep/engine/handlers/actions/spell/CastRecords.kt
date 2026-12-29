@@ -178,6 +178,7 @@ internal class CastRecords(
         )
 
         val record = CastSpellRecord(
+            turnIndex = stormCount.takeIf { it > 0 },
             // A transformed cast is on the stack back face up, so "a Spirit spell was cast" and
             // colour/type history read the back face (CR 712.8c / 712.8f). Mana value splits by
             // route: a disturb cast keeps the front face's (CR 712.8c), which is what
@@ -220,7 +221,7 @@ internal class CastRecords(
                     ?: transformedFace?.name ?: cardComponent.name
             ),
             // "The first kicked spell you cast each turn" (Vine Gecko) counts history by this.
-            declaredCostSlot = action.declaredCostSlot,
+            declaredCostSlot = if (action.stickerKicks > 0) com.wingedsheep.sdk.scripting.ChoiceSlot.KICKED else action.declaredCostSlot,
         )
         val existing = newState.spellsCastThisTurnByPlayer[action.playerId] ?: emptyList()
         newState = newState.copy(
@@ -349,7 +350,7 @@ internal class CastRecords(
         val linkedExileGranter = authorization.linkedExileGranter
         if (linkedExileGranter != null) {
             newState = com.wingedsheep.engine.handlers.effects.linkedexile.LinkedExilePlayUtils.afterPlay(
-                newState, linkedExileGranter.granterId, action.playerId, linkedExileGranter.ability
+                newState, linkedExileGranter.granterId, action.playerId, linkedExileGranter.ability, action.cardId
             )
         }
         if (linkedExileGranter?.ability?.oncePerTurn == true) {

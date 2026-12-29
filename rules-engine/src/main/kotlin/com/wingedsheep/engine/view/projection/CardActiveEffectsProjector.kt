@@ -2,6 +2,7 @@ package com.wingedsheep.engine.view.projection
 
 import com.wingedsheep.engine.state.components.identity.functioningCardDefinition
 import com.wingedsheep.sdk.scripting.ProtectionScope
+import com.wingedsheep.engine.state.components.identity.FaceDownModeComponent
 import com.wingedsheep.engine.state.components.identity.TextBoxExchangeComponent
 import com.wingedsheep.sdk.scripting.MustAttackDefender
 import com.wingedsheep.engine.handlers.PredicateContext
@@ -36,6 +37,7 @@ import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.CantBeBlockedByMoreThan
 import com.wingedsheep.sdk.scripting.Duration
 import com.wingedsheep.sdk.scripting.GameObjectFilter
+import com.wingedsheep.sdk.scripting.ReplaceDamageWith
 import com.wingedsheep.sdk.scripting.predicates.CardPredicate
 import com.wingedsheep.sdk.scripting.events.DamageType
 import com.wingedsheep.sdk.scripting.effects.RedirectScope
@@ -67,9 +69,44 @@ internal class CardActiveEffectsProjector(
         projectedState: ProjectedState? = null
     ): List<ClientCardEffect> {
         val effects = mutableListOf<ClientCardEffect>()
+        state.getEntity(entityId)?.get<com.wingedsheep.engine.state.components.identity.StickersComponent>()?.placed?.forEach { item ->
+            effects += ClientCardEffect(
+                effectId = "sticker_${item.sheetIndex}_${item.slot}",
+                name = "${item.kind.label.replaceFirstChar { it.uppercase() }} sticker",
+                description = "${item.sticker.text} · Sheet ${item.number}",
+                icon = "counter",
+            )
+        }
+        state.getEntity(entityId)?.get<com.wingedsheep.engine.state.components.battlefield.StoredDiceComponent>()
+            ?.takeIf { state.isCurrentObject(it.source) && it.results.isNotEmpty() }?.let { stored ->
+                effects += ClientCardEffect(
+                    effectId = "stored_dice",
+                    name = "Stored rolls",
+                    description = stored.results.joinToString { "d${it.sides} → ${it.value}" },
+                    icon = "counter"
+                )
+            }
         effects += graveyardAttachmentBadges(state, entityId)
         effects += graveyardAbilityLossBadges(state, entityId)
         effects += textReplacementBadges(state, entityId)
+        state.getEntity(entityId)?.get<FaceDownModeComponent>()?.notedName?.let { name ->
+            effects += ClientCardEffect(
+                effectId = "noted_card_name",
+                name = "Noted spell",
+                description = "Noted the name $name as this permanent entered.",
+                icon = "text-change"
+            )
+        }
+        state.sectorOf(entityId)?.let { sector ->
+            val restriction = if (state.restrictBlockingToSectorThisTurn)
+                " Only creatures in this sector can block it this turn." else ""
+            effects += ClientCardEffect(
+                effectId = "sector",
+                name = sector.label,
+                description = "Assigned to ${sector.label} sector.$restriction",
+                icon = "counter"
+            )
+        }
         effects += outgoingDamageDoublerBadges(state, entityId)
         if (state.floatingEffects.isNotEmpty()) {
             effects += floatingEffectBadges(state, entityId, projectedState)
@@ -78,6 +115,7 @@ internal class CardActiveEffectsProjector(
             effects += sourceShieldBadges(state, entityId)
             effects += redirectRecipientBadges(state, entityId)
         }
+        effects += nextDamageReplacedBadges(state, entityId)
         effects += combatRequirementBadges(state, entityId)
         // Check for triggered ability condition indicators (intervening-if progress)
         if (!state.projectedState.hasLostAbilitiesInGraveyard(entityId)) {
@@ -253,7 +291,7 @@ internal class CardActiveEffectsProjector(
             ClientCardEffect(
                 effectId = "text_box_exchanged",
                 name = "Text Swapped",
-                description = "Has ${exchange.textOf.name}'s rules text: $text",
+                description = "Has ${exchange.textOf.name.ifBlank { "a face-down permanent" }}'s rules text: $text",
                 icon = "text-change"
             )
         )
@@ -766,6 +804,25 @@ internal class CardActiveEffectsProjector(
     }
 
     /**
+     * "The next time damage would be dealt to target creature this turn, destroy that creature
+     * instead" (Kill-Suit Cultist): nothing about the creature changes until it would be dealt damage,
+     * so badge it. Several alike each wait for a damage event of their own, and share one badge.
+     */
+    private fun nextDamageReplacedBadges(state: GameState, entityId: EntityId): List<ClientCardEffect> =
+        state.grantedReplacementEffects
+            .filter { it.duration is Duration.NextUse && it.replacement is ReplaceDamageWith && it.isSelfScopedTo(entityId) }
+            .groupBy { it.replacement as ReplaceDamageWith }.entries.mapIndexed { index, (replacement, grants) ->
+                val outcome = replacement.replacementEffect.description.replaceFirstChar { it.lowercase() }
+                val times = if (grants.size > 1) "Each of the next ${grants.size} times" else "The next time"
+                ClientCardEffect(
+                    effectId = "next_damage_replaced_$index",
+                    name = if (grants.size > 1) "Next damage replaced x${grants.size}" else "Next damage replaced",
+                    description = "$times damage would be dealt to this permanent, $outcome instead",
+                    icon = "redirect"
+                ).lasting(Duration.EndOfTurn.description)
+            }
+
+    /**
      * A one-shot source shield ("the next time target creature would deal damage this turn, prevent
      * that damage" — Dazzling Reflection; with a reaction, Awe Strike and Deflecting Palm) is keyed
      * to the damage *source*, not to anything it protects, so badge the source: it is the permanent
@@ -782,6 +839,16 @@ internal class CardActiveEffectsProjector(
                     effectId = "double_next_${floating.id}",
                     name = "Double next damage",
                     description = "The next time this would deal $dealt, it deals double that damage",
+                    icon = "double-damage"
+                ).lasting(durationPhrase(state, floating))
+            }
+            if (change is SerializableModification.AmplifyDamage && change.onlyFromSource != null &&
+                change.onlyFromSource == state.objectRef(entityId) && change.multiplier == 2
+            ) {
+                return@mapNotNull ClientCardEffect(
+                    effectId = "double_each_${floating.id}",
+                    name = "Double damage",
+                    description = "Each time this would deal damage this turn, it deals double that damage",
                     icon = "double-damage"
                 ).lasting(durationPhrase(state, floating))
             }
@@ -1212,7 +1279,9 @@ internal class CardActiveEffectsProjector(
                 grant("copy_act_${ability.id.value}", ability.description)
             }
         }
-        for (granted in state.grantedTriggeredAbilities) {
+        val triggers = if (state.stickerSheets.isEmpty()) state.grantedTriggeredAbilities
+            else state.grantedTriggeredAbilities + state.stickerGrants.triggered
+        for (granted in triggers) {
             if (granted.entityId != entityId) continue
             if (!com.wingedsheep.engine.mechanics.durations.GrantDurationGate.triggeredGrantLive(state, granted)) continue
             grant("granted_trig_${granted.ability.id.value}", granted.ability.description)
@@ -1222,7 +1291,7 @@ internal class CardActiveEffectsProjector(
             if (state.projectedState.abilityGrantLost(entityId, granted.timestamp)) continue
             grant("granted_state_trig_${granted.ability.id.value}", granted.ability.description)
         }
-        for (granted in state.grantedActivatedAbilities) {
+        for (granted in state.activeActivatedGrants) {
             if (granted.entityId != entityId) continue
             if (com.wingedsheep.engine.mechanics.durations.GrantDurationGate.activatedGrantLost(state.projectedState, granted)) continue
             if (state.projectedState.graveyardGrantLost(entityId, granted.timestamp)) continue

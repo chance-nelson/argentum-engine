@@ -82,7 +82,7 @@ class LegalActionEnricher(
             } else state.getEntity(gameAction.cardId)?.get<CardComponent>()?.let { card ->
                 spellPaymentContextFor(card, caster = gameAction.playerId, subtypes = spellSubtypesOf(state, gameAction.playerId, card),
                     colors = state.projectedState.colorSetOf(gameAction.cardId),
-                    isKicked = gameAction.declaredCostSlot == ChoiceSlot.KICKED,
+                    isKicked = gameAction.declaredCostSlot == ChoiceSlot.KICKED || gameAction.stickerKicks > 0,
                     spellCard = state.objectRef(gameAction.cardId),
                     isOwnCommander = state.getEntity(gameAction.cardId)
                         ?.get<com.wingedsheep.engine.state.components.identity.CommanderComponent>()?.ownerId == gameAction.playerId,
@@ -147,6 +147,7 @@ class LegalActionEnricher(
             xConstrainsTargetManaValue = action.xConstrainsTargetManaValue,
             xConstrainsTargetManaValueExactly = action.xConstrainsTargetManaValueExactly,
             xConstrainsTargetPower = action.xConstrainsTargetPower,
+            xConstrainsTargetPowerAtMost = action.xConstrainsTargetPowerAtMost,
             xConstrainsTargetCount = action.xConstrainsTargetCount,
             xConstrainsTargetCountExactly = action.xConstrainsTargetCountExactly,
             validAttackers = action.validAttackers,
@@ -332,6 +333,7 @@ class LegalActionEnricher(
         xConstrainsManaValue = xConstrainsManaValue,
         xConstrainsManaValueExactly = xConstrainsManaValueExactly,
         xConstrainsPower = xConstrainsPower,
+        xConstrainsPowerAtMost = xConstrainsPowerAtMost,
         xConstrainsCount = xConstrainsCount,
         xConstrainsCountExactly = xConstrainsCountExactly,
         mustDifferFromEarlier = mustDifferFromEarlier
@@ -352,6 +354,7 @@ class LegalActionEnricher(
         discardCount = discardCount,
         discardMaxCount = discardMaxCount,
         discardSelectionGroups = discardSelectionGroups,
+        discardDistinctNames = discardDistinctNames,
         validBounceTargets = validBounceTargets,
         bounceCount = bounceCount,
         validExileTargets = validExileTargets,

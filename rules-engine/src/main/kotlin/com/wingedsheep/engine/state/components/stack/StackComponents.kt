@@ -41,6 +41,13 @@ data class SpellOnStackComponent(
      * declared. Carried onto the resolving permanent's cast-choices bag by `StackResolver`.
      */
     val declaredCostSlot: ChoiceSlot? = null,
+    /**
+     * How many granted sticker kickers were paid. They make the spell kicked for everything that looks
+     * at it (CR 702.33h) without setting [declaredCostSlot], which would turn on its own kicker's text.
+     */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val stickerKicks: Int = 0,
     /** Explicit branches of named additional-cost choices; retained independently of payment. */
     val additionalCostChoices: Map<ChoiceSlot, Int> = emptyMap(),
     val wasBlightPaid: Boolean = false,  // For BlightOrPay additional cost — true if blight path was taken
@@ -569,6 +576,8 @@ data class ActivatedAbilityOnStackComponent(
      * Null for every ability without that cost. Mirrors [lastKnownSourceCounters].
      */
     val revealedNotedCreatureType: String? = null,
+    /** Card announced to determine X. Copies of the ability inherit the same choice. */
+    val xCardId: EntityId? = null,
     val revealedOpponent: EntityId? = null,
     /** Optional human-readable description from `ActivatedAbility.descriptionOverride`,
      *  used when displaying the ability on the stack instead of the auto-generated effect text. */
@@ -612,6 +621,10 @@ data class ActivatedAbilityOnStackComponent(
      * untapped before resolution leaves them inert (CR 611.2b). Null for synthesized abilities.
      */
     val sourceUntapCount: Int? = null,
+    /** Objects revealed to pay this ability's hand reveal cost, public while it is on the stack. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val revealedHand: List<com.wingedsheep.engine.state.ObjectRef> = emptyList(),
     val sourceBattlefieldTimestamp: Long? = null,
     val objectReferences: com.wingedsheep.engine.handlers.ObjectReferenceEnvironment =
         com.wingedsheep.engine.handlers.ObjectReferenceEnvironment(),

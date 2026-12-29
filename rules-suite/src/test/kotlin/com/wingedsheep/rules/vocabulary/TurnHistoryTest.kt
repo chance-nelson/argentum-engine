@@ -57,6 +57,17 @@ class TurnHistoryTest : RulesTest({
             you.resolves(damageSpell(3, cost = "{R}"), opponent)
             you.resolves(damageSpell(1), opponent)
         }
+        fact("greatest damage to one opponent includes a departed player, without adding opponents together", players = 3) {
+            val greatest = DynamicAmounts.greatestAmongPlayers(DynamicAmounts.damageReceivedThisTurn(), Player.EachOpponent)
+            you.resolves(damageSpell(2), opponent)
+            you.resolves(damageSpell(1), seats[2])
+            count(greatest) shouldBe 2
+            opponent.holds(bear)
+            opponent.does(Patterns.Hand.discardHand())
+            you.resolves(damageSpell(18), opponent)
+            count(greatest) shouldBe 20
+            count(DynamicAmounts.cardsDiscardedThisTurn(Player.EachOpponent)) shouldBe 1
+        }
         fact("damage a player was dealt by this very object") {
             val sources = List(2) { you.controls(creature(it + 1, 2)) }
             attack(*sources.toTypedArray())
@@ -131,6 +142,11 @@ class TurnHistoryTest : RulesTest({
         tallies("creatures of your opponents exiled", TurnTracker.OPPONENT_CREATURES_EXILED to 1) {
             you.does(opponent.controls(bear)) { Effects.Exile(it) }
         }
+        tallies("creatures of your opponents exiled, by what they were on the battlefield", TurnTracker.OPPONENT_CREATURES_EXILED to 1) {
+            val lands = List(2) { opponent.controls(land()) }
+            you.does(lands[0]) { Effects.BecomeCreature(it, 2, 2) }
+            for (land in lands) you.does(land) { Effects.Exile(it) }
+        }
         tallies("lands tapped for mana", TurnTracker.LANDS_TAPPED_FOR_MANA to 1) {
             you.activates(you.controls(land { activatedAbility { cost = Costs.Tap; manaAbility = true; effect = Effects.AddColorlessMana(1) } }))
         }
@@ -140,12 +156,29 @@ class TurnHistoryTest : RulesTest({
     }
 
     section("Cards") {
+        fact("draws from the previous turn stay separate from new draws, including off-turn draws") {
+            you.does(Effects.DrawCards(2))
+            count(DynamicAmounts.cardsDrawnLastTurn()) shouldBe 0
+            advanceToNextTurn()
+            count(DynamicAmounts.cardsDrawnLastTurn()) shouldBe 2
+            you.does(Effects.DrawCards(1))
+            count(DynamicAmounts.cardsDrawnLastTurn()) shouldBe 2
+            advanceToNextTurn()
+            count(DynamicAmounts.cardsDrawnLastTurn()) shouldBe 1
+        }
         tallies("drawn, discarded and binned", TurnTracker.CARDS_DRAWN to 2, TurnTracker.CARDS_DISCARDED to 1, TurnTracker.CARDS_PUT_INTO_GRAVEYARD_FROM_HAND to 1,
             TurnTracker.CARDS_PUT_INTO_GRAVEYARD_FROM_LIBRARY to 2, TurnTracker.CREATURE_CARDS_PUT_INTO_GRAVEYARD to 1, TurnTracker.DESCENDED to 3) {
             you.does(Effects.DrawCards(2))
             val card = you.holds(bear)
             you.does(Effects.Discard(1, EffectTarget.Controller)); choose(card); resolve()
             you.does(Patterns.Library.mill(2))
+        }
+        fact("a death is excluded from nonbattlefield arrivals, but the spell and the milled cards count") {
+            val creature = you.controls(bear)
+            opponent.does(creature) { Effects.Destroy(it) }
+            you.does(Patterns.Library.mill(2))
+            count(DynamicAmounts.cardsPutIntoGraveyardThisTurn()) shouldBe 4
+            count(DynamicAmounts.cardsPutIntoGraveyardNotFromBattlefieldThisTurn()) shouldBe 3
         }
         tallies("every card put into a graveyard, spells too", TurnTracker.CARDS_PUT_INTO_GRAVEYARD to 1) { you.does(Effects.Nothing) }
         tallies("a countered spell and what countered it, but no token", TurnTracker.CARDS_PUT_INTO_GRAVEYARD to 2, TurnTracker.DESCENDED to 0) {

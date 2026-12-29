@@ -10,6 +10,7 @@ import com.wingedsheep.sdk.scripting.DrawStepFirstCard
 import com.wingedsheep.sdk.scripting.AttackedDefenders
 import com.wingedsheep.sdk.scripting.EventPattern
 import com.wingedsheep.sdk.scripting.EventPattern.*
+import com.wingedsheep.sdk.scripting.LifeChangeCause
 import com.wingedsheep.sdk.scripting.ExploreReveal
 import com.wingedsheep.sdk.scripting.OnceOnlyAbilityKind
 import com.wingedsheep.sdk.scripting.AbilityTriggerCause
@@ -164,8 +165,10 @@ class ObjectTriggerSubject internal constructor(
     // ---- Zone changes ------------------------------------------------------------------------
 
     /** "enters" (the battlefield). [from] restricts the zone it came from — "enters from exile". */
-    fun enters(from: Zone? = null): TriggerSpec =
-        spec(ZoneChangeEvent(filter = filterOrAny, from = from, to = Zone.BATTLEFIELD))
+    fun enters(from: Zone? = null, excludeFrom: Set<Zone> = emptySet()): TriggerSpec {
+        require(from == null || excludeFrom.isEmpty()) { "use either from or excludeFrom" }
+        return spec(ZoneChangeEvent(filter = filterOrAny, from = from, to = Zone.BATTLEFIELD, excludeFrom = excludeFrom))
+    }
 
     /**
      * "enters attacking" — the subject is put onto the battlefield attacking (CR 508.4), e.g. a
@@ -246,7 +249,7 @@ class ObjectTriggerSubject internal constructor(
             "a battlefield zone change is enters()/leaves()/dies()"
         }
         require(from != null || to != null) { "changesZone() needs a from or a to zone" }
-        return spec(ZoneChangeEvent(filter = filterOrAny, from = from, to = to, excludeTo = excludeTo, excludeFrom = excludeFrom))
+        return spec(ZoneChangeEvent(filter = filterOrAny, from = from, to = to, excludeTo = excludeTo, excludeFrom = setOfNotNull(excludeFrom)))
     }
 
     // ---- Combat ------------------------------------------------------------------------------
@@ -471,6 +474,13 @@ class ObjectTriggerSubject internal constructor(
         only("manaAbilityResolves", TriggerBinding.SELF)
         unfiltered("manaAbilityResolves")
         return spec(EventPattern.ManaAbilityResolved)
+    }
+
+    /** The triggering entity is the creature mentored by the current attachment's host. */
+    fun mentors(): TriggerSpec {
+        only("mentors", TriggerBinding.ATTACHED)
+        unfiltered("mentors")
+        return spec(EventPattern.Mentored)
     }
 
     /**
@@ -708,7 +718,7 @@ class ObjectTriggerSubject internal constructor(
     fun connives(): TriggerSpec = spec(ConnivedEvent(filter = filter))
 
     /** "fights" (CR 701.14) — once per creature that fights; the fighter is the triggering entity. */
-    fun fights(): TriggerSpec = spec(FoughtEvent(filter = filterOrAny))
+    fun fights(batch: Boolean = false): TriggerSpec = spec(FoughtEvent(filter = filterOrAny, batch = batch))
 
     /**
      * The subject (an Aura or Equipment) "becomes attached to" a permanent matching [to] (CR 603.2f).
@@ -994,6 +1004,12 @@ class BatchTriggerSubject internal constructor(
         return spec(CardsPutIntoGraveyardEvent(filter = filter, player = Player.Any))
     }
 
+    /** Reordering cards within a library is not putting cards into it. */
+    fun putIntoLibrary(): TriggerSpec {
+        noOther("putIntoLibrary")
+        return spec(ZoneChangeEvent(filter = filter.nontoken(), to = Zone.LIBRARY, excludeFrom = setOf(Zone.LIBRARY), batch = true))
+    }
+
     /**
      * "leave your graveyard" — however they leave. Pair with `triggerRestriction =
      * Conditions.IsYourTurn` for "during your turn".
@@ -1028,6 +1044,28 @@ class BatchTriggerSubject internal constructor(
  * `Player.TriggeringPlayer`.
  */
 class PlayerTriggerSubject internal constructor(private val player: Player) {
+    fun placesSticker(
+        kind: com.wingedsheep.sdk.model.StickerKind? = null,
+        onCreature: Boolean = false,
+        onSelf: Boolean = false,
+        excludeKind: com.wingedsheep.sdk.model.StickerKind? = null,
+    ): TriggerSpec = spec(
+        EventPattern.StickerPlaced(player, kind, onCreature, excludeKind),
+        if (onSelf) TriggerBinding.SELF else TriggerBinding.ANY,
+    )
+
+
+    private fun attraction(kind: com.wingedsheep.sdk.scripting.VariantEventKind, binding: TriggerBinding = TriggerBinding.ANY): TriggerSpec {
+        only("Attraction", Player.You)
+        return spec(EventPattern.Variant(kind), binding)
+    }
+
+    fun opensAttraction() = attraction(com.wingedsheep.sdk.scripting.VariantEventKind.OPEN)
+    fun visitsAttraction() = attraction(com.wingedsheep.sdk.scripting.VariantEventKind.VISIT)
+    fun visitsThisAttraction() = attraction(com.wingedsheep.sdk.scripting.VariantEventKind.VISIT, TriggerBinding.SELF)
+    fun claimsPrize() = attraction(com.wingedsheep.sdk.scripting.VariantEventKind.PRIZE)
+    fun rollsToVisit(result: Int? = null) = spec(EventPattern.DieRolledEvent(player, result, result, visitRoll = true))
+
     fun makesRandomChoice(): TriggerSpec = spec(EventPattern.RandomChoiceEvent(player))
 
     /** A coin flip, optionally only one won or lost. A heads-or-tails flip is neither, so it matches only `won = null`. */
@@ -1039,9 +1077,9 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
      * to the face the die displays before modifiers — `naturalResult = 20` is "whenever you roll a
      * natural 20" (Critical Hit).
      */
-    fun rollsDie(minimumResult: Int? = null, maximumResult: Int? = null, naturalResult: Int? = null, highestNatural: Boolean = false): TriggerSpec {
+    fun rollsDie(minimumResult: Int? = null, maximumResult: Int? = null, naturalResult: Int? = null, highestNatural: Boolean = false, ordinalThisTurn: Int? = null): TriggerSpec {
         only("rollsDie", Player.You, Player.EachOpponent, Player.Each, Player.Any)
-        return spec(EventPattern.DieRolledEvent(player, minimumResult, maximumResult, naturalResult = naturalResult, highestNatural = highestNatural))
+        return spec(EventPattern.DieRolledEvent(player, minimumResult, maximumResult, naturalResult = naturalResult, highestNatural = highestNatural, ordinalThisTurn = ordinalThisTurn))
     }
 
     /**
@@ -1069,7 +1107,10 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
      */
     fun beginningOf(step: Step): TriggerSpec = spec(StepEvent(step, player))
 
-    /** "At the beginning of your first upkeep" (The Noble Serpent). */
+    /**
+     * "At the beginning of your first upkeep" (The Noble Serpent). For [Triggers.anyPlayer] it is "the
+     * first upkeep of the game": one upkeep, not each player's own first (Two Streams Facility).
+     */
     fun beginningOfFirstUpkeep(): TriggerSpec = spec(StepEvent(Step.UPKEEP, player, firstUpkeepOfGame = true))
 
     // ---- Spells and abilities ----------------------------------------------------------------
@@ -1374,7 +1415,8 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
 
     /**
      * "mills a [card] card" — once per milled card; [batch] is "one or more [card] cards are
-     * milled", once per mill instruction (CR 603.2c), the matching cards captured. Only a real
+     * milled", once per mill instruction (CR 603.2c) — on `anOpponent`, once for each opponent who
+     * milled — the matching cards captured. Only a real
      * mill counts (CR 701.17), never surveil or another library-to-graveyard move.
      */
     fun mills(card: GameObjectFilter? = null, batch: Boolean = false): TriggerSpec =
@@ -1413,7 +1455,6 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
 
     // ---- Life and the game -------------------------------------------------------------------
 
-    /** "gains life [for the first time each turn]". */
     /**
      * "<player> get(s) one or more [type] counters" ([type] null = any kind) — counters placed on
      * the *player*, whoever put them: `Triggers.you.getsCounters(CounterType.ENERGY)` is "Whenever
@@ -1425,24 +1466,29 @@ class PlayerTriggerSubject internal constructor(private val player: Player) {
         return spec(CountersPlacedEvent(counterType = type, recipient = player))
     }
 
-    fun gainsLife(firstTimeEachTurn: Boolean = false): TriggerSpec =
-        spec(LifeGainEvent(player, firstTimeEachTurn = firstTimeEachTurn))
+    /** "gains life [for the first time each turn]"; [cause] narrows it by what makes them gain it. */
+    fun gainsLife(
+        firstTimeEachTurn: Boolean = false,
+        cause: LifeChangeCause = LifeChangeCause.Any,
+        causedBySpell: GameObjectFilter? = null
+    ): TriggerSpec = spec(LifeGainEvent(player, firstTimeEachTurn, cause, causedBySpell))
 
     /**
      * "loses life" — once per life-loss event; the amount is `TRIGGER_LIFE_LOST`. [batch] is "one or
      * more [players] lose life", once per simultaneous batch; [exactly] is "one or more [players]
      * each lose exactly N life" (Ob Nixilis, Captive Kingpin), summed per player over the batch and
-     * always batched. [firstTimeEachTurn] is "loses life for the first time each turn" — only the
+     * always batched, unless a [cause] makes it one loss at a time ("a spell or ability you control
+     * causes you to lose exactly 1 life", Sahir). [firstTimeEachTurn] is "loses life for the first time each turn" — only the
      * losing player's first life-loss event this turn, per-event only. See [LifeLossEvent].
      */
     fun losesLife(
         batch: Boolean = false,
         exactly: Int? = null,
         firstTimeEachTurn: Boolean = false,
-        causedByYourEffectOnly: Boolean = false,
+        cause: LifeChangeCause = LifeChangeCause.Any,
     ): TriggerSpec = spec(LifeLossEvent(
-        player, batch = batch || (exactly != null && !causedByYourEffectOnly), exactAmount = exactly,
-        firstTimeEachTurn = firstTimeEachTurn, causedByYourEffectOnly = causedByYourEffectOnly
+        player, batch = batch || (exactly != null && cause == LifeChangeCause.Any), exactAmount = exactly,
+        firstTimeEachTurn = firstTimeEachTurn, cause = cause
     ))
 
     /**

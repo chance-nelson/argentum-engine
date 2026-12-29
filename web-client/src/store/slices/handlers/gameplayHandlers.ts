@@ -46,6 +46,7 @@ function getEventPlayerId(event: { type: string; playerId?: string; casterId?: s
     case 'turnedFaceUp': return event.controllerId as EntityId
     case 'mutated': return event.controllerId as EntityId
     case 'transformed': return event.controllerId as EntityId
+    case 'variantDeck':
     case 'dieRolled':
     case 'coinFlipped': return event.playerId as EntityId
     case 'turnChanged': return event.activePlayerId as EntityId
@@ -212,6 +213,28 @@ export function battlefieldIdsAlreadyPublic(
 }
 
 /**
+ * Drop the draws everyone saw coming: a card already face up on top of its library before this
+ * update (Courser of Kruphix, Lantern of Insight). Only cards turned over and drawn within the
+ * update are news for the reveal overlay. That can only be a player's first library → hand reveal,
+ * and it is matched by name because a card gets a new ID in an opponent's hand.
+ */
+export function withoutKnownDraws<
+  T extends Pick<RawCardsRevealedEvent, 'revealingPlayerId' | 'cardNames' | 'fromZone' | 'toZone'>,
+>(events: readonly T[], previous: ClientGameState | null): readonly T[] {
+  const seen = new Set<EntityId>()
+  return events.filter((e) => {
+    if (e.fromZone !== ZoneType.LIBRARY || e.toZone !== ZoneType.HAND || seen.has(e.revealingPlayerId)) return true
+    seen.add(e.revealingPlayerId)
+    const library = previous?.zones.find(
+      (z) => z.zoneId.zoneType === ZoneType.LIBRARY && z.zoneId.ownerId === e.revealingPlayerId
+    )
+    const topId = library?.positions?.[0] === 0 ? library.cardIds[0] : undefined
+    const topName = topId && previous?.cards[topId]?.name
+    return !(topName && e.cardNames.length === 1 && e.cardNames[0] === topName)
+  })
+}
+
+/**
  * Common state update fields shared by both full and delta update messages.
  */
 interface StateUpdateEnvelope {
@@ -224,6 +247,7 @@ interface StateUpdateEnvelope {
   readonly stopOverrides?: { readonly myTurnStops: readonly string[]; readonly opponentTurnStops: readonly string[] } | null
   readonly undoAvailable?: boolean
   readonly priorityMode?: PriorityModeValue | null
+  readonly nextResponseArmed?: boolean
   readonly autoAnswer?: DecisionResponse | null
   readonly autoAnswerPublic?: boolean
 }
@@ -415,9 +439,10 @@ function processStateUpdate(
     (e) => e.type === 'handRevealed' && (e as { revealingPlayerId: EntityId }).revealingPlayerId !== playerId
   ) as { type: 'handRevealed'; cardIds: readonly EntityId[] } | undefined
 
-  const cardsRevealedEvents = msg.events.filter(
-    (e) => e.type === 'cardsRevealed'
-  ) as RawCardsRevealedEvent[]
+  const cardsRevealedEvents = withoutKnownDraws(
+    msg.events.filter((e) => e.type === 'cardsRevealed') as RawCardsRevealedEvent[],
+    get().gameState
+  )
 
   // A single resolution can reveal more than once (e.g. Defossilize's creature explores
   // twice → two cardsRevealed events in one update). Merge them into one overlay payload
@@ -722,6 +747,13 @@ function processStateUpdate(
       }
     : undefined
 
+  // While two edits are in flight, an older echo must not undo the later selection.
+  const { stopsPending, stopOverrides } = get()
+  const confirmedStops = serverOverrides && (!stopsPending || 'state' in msg ||
+    (['myTurnStops', 'opponentTurnStops'] as const).every(key =>
+      stopOverrides[key].length === serverOverrides[key].length &&
+      stopOverrides[key].every(step => serverOverrides[key].includes(step))))
+
   // Sync priority mode from server echo
   const serverPriorityMode = msg.priorityMode ?? undefined
 
@@ -758,7 +790,8 @@ function processStateUpdate(
     nextStopPoint: msg.nextStopPoint ?? null,
     undoAvailable: msg.undoAvailable ?? false,
     ...(serverPriorityMode ? { priorityMode: serverPriorityMode, fullControl: serverPriorityMode === 'fullControl' } : {}),
-    ...(serverOverrides ? { stopOverrides: serverOverrides } : {}),
+    nextResponseArmed: msg.nextResponseArmed ?? false,
+    ...(confirmedStops && serverOverrides ? { stopOverrides: serverOverrides, stopsPending: false } : {}),
     // The server resends the whole game log every update, but it only ever grows at the tail:
     // re-mapping all of it each time did work proportional to the game's length so far, so a
     // long game paid steadily more per click. Map only the new tail and keep the prefix's
@@ -889,14 +922,20 @@ function applyGameplayPreferences(set: SetState) {
   const { priorityMode, myTurnStops, opponentTurnStops, ownStackStops, autoOrderTriggers } = getPreferences().gameplay
   set({
     stopOverrides: { myTurnStops, opponentTurnStops },
+    nextResponseArmed: false,
+    stopsPending: false,
     priorityMode,
     fullControl: priorityMode === 'fullControl',
   })
   const ws = getWebSocket()
-  if (myTurnStops.length || opponentTurnStops.length || ownStackStops.length) {
-    ws?.send(createSetStopOverridesMessage(myTurnStops, opponentTurnStops, ownStackStops))
+  if (priorityMode === 'fast') {
+    ws?.send(createSetPriorityModeMessage(priorityMode, { myTurnStops, opponentTurnStops, ownStackStops }))
+  } else {
+    if (myTurnStops.length || opponentTurnStops.length || ownStackStops.length) {
+      ws?.send(createSetStopOverridesMessage(myTurnStops, opponentTurnStops, ownStackStops))
+    }
+    if (priorityMode !== 'auto') ws?.send(createSetPriorityModeMessage(priorityMode))
   }
-  if (priorityMode !== 'auto') ws?.send(createSetPriorityModeMessage(priorityMode))
   if (!autoOrderTriggers) ws?.send(createSetTriggerOrderingMessage(true))
 }
 
@@ -1038,8 +1077,13 @@ export function createGameplayHandlers(set: SetState, get: GetState): Pick<Messa
       set({
         mulliganState: {
           phase: 'deciding',
+          startingHandSize: msg.startingHandSize ?? 7,
+          extraHands: msg.extraHands ?? 0,
+          pregameReveals: msg.pregameReveals ?? [],
           hand: msg.hand,
           mulliganCount: msg.mulliganCount,
+          freeMulligansRemaining: msg.freeMulligansRemaining ?? 0,
+          canMulligan: msg.canMulligan ?? true,
           canExileAndRedraw: msg.canExileAndRedraw ?? false,
           cardsToPutOnBottom: msg.cardsToPutOnBottom,
           selectedCards: [],

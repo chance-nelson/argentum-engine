@@ -405,6 +405,32 @@ class ConditionTest : RulesTest({
             advanceTo(Step.UPKEEP, opponent)
             history.filter { holds(it) } shouldBe emptyList()
         }
+        fact("any one of the players a condition names will do", players = 3) {
+            val everyone = listOf(Player.You, Player.AnOpponent, Player.EachOpponent, Player.Each)
+            fun answers(condition: (Player) -> Condition) = everyone.map { holds(condition(it)) }
+            val histories = listOf<(Player) -> Condition>(
+                { PermanentLeftBattlefieldThisTurn(it) },
+                { PlayerCommittedCrimeThisTurn(it) },
+                { PlayerCastSpellsThisTurn(it, atLeast = 1) },
+            )
+            histories.map { answers(it) } shouldBe List(3) { listOf(false, false, false, false) }
+            thirdPlayer.resolves(destroySpell, you.controls(creature(1, 1)))
+            answers(histories[0]) shouldBe listOf(true, false, false, true)
+            thirdPlayer.resolves(destroySpell, thirdPlayer.controls(creature(1, 1)))
+            histories.drop(1).map { answers(it) } shouldBe List(2) { listOf(false, true, true, true) }
+            answers(histories[0]) shouldBe listOf(true, true, true, true)
+            holds(PlayerDrewCardsThisTurn(Player.EachOpponent)) shouldBe false
+            thirdPlayer.does(Effects.DrawCards(1))
+            holds(PlayerDrewCardsThisTurn(Player.EachOpponent)) shouldBe true
+        }
+        fact("two opponents with one spell each are not an opponent with two", players = 3) {
+            fun twice() = holds(PlayerCastSpellsThisTurn(Player.AnOpponent, atLeast = 2))
+            opponent.resolves(instant { effect = gainLife() })
+            thirdPlayer.resolves(instant { effect = gainLife() })
+            twice() shouldBe false
+            thirdPlayer.resolves(instant { effect = gainLife() })
+            twice() shouldBe true
+        }
         fact("a land leaving doesn't turn on void") {
             you.resolves(destroySpell, you.controls(land()))
             holds(VoidCondition) shouldBe false
@@ -537,6 +563,19 @@ class ConditionTest : RulesTest({
             attack(you.controls(creature(1, 1)))
             resolve()
             opponent.life shouldBe 21
+        }
+        fact("an opponent attacked you, whichever one it was", players = 3) {
+            advanceTo(Step.PRECOMBAT_MAIN, thirdPlayer)
+            holds(PlayerAttackedPlayer(Player.AnOpponent, Player.You)) shouldBe false
+            attack(thirdPlayer.controls(creature(1, 1)), defender = you)
+            holds(PlayerAttackedPlayer(Player.AnOpponent, Player.You)) shouldBe true
+            holds(PlayerAttackedPlayer(Player.AnOpponent, Player.You), by = opponent) shouldBe false
+        }
+        fact("someone attacked a player's planeswalker, which isn't attacking that player") {
+            attack(you.controls(creature(1, 1)), defender = opponent.controls(planeswalker(5)))
+            holds(PlayerAttackedPlayer(Player.You, Player.EachOpponent)) shouldBe false
+            holds(PlayerAttackedPlayer(Player.You, Player.EachOpponent, orTheirPlaneswalker = true)) shouldBe true
+            holds(PlayerAttackedPlayer(Player.You, Player.You, orTheirPlaneswalker = true)) shouldBe false
         }
         fact("who attacked whom on their last turn") {
             val elf = you.controls(creature(2, 2))
@@ -709,6 +748,18 @@ class ConditionTest : RulesTest({
     }
 
     section("The object a trigger is about") {
+        rule("702.26b", "its source is not on the battlefield while phased out") {
+            for (phases in listOf(false, true)) {
+                val before = you.life
+                val bear = you.controls(creature(2, 2) {
+                    activatedAbility { cost = Costs.Free; effect = Effects.If(Conditions.SourceInZone(Zone.BATTLEFIELD), gainLife()) }
+                })
+                you.activates(bear)
+                if (phases) opponent.casts(targeting(TargetFilter.Creature) { Effects.PhaseOut(it) }, bear)
+                resolve()
+                you.life - before shouldBe if (phases) 0 else 1
+            }
+        }
         fact("dying with counters, or of a type") {
             fun Game.gains(condition: Condition, victim: Obj): Int {
                 val watcher = you.controls(watcher(Triggers.a(creatureCard).dies(), condition))

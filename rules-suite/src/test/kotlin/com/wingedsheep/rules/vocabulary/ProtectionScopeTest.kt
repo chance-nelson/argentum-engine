@@ -51,7 +51,60 @@ class ProtectionScopeTest : RulesTest({
         from("multicolored", ProtectionScope.Multicolored, kill("{U}{G}"), kill("{U}"))
         from("colored spells", ProtectionScope.ColoredSpells, kill("{U}"), mage("{U}"))
         from("a card type", ProtectionScope.CardType("Creature"), mage(), kill("{0}"))
+        from("creatures with two or more creature types", ProtectionScope.MultipleCreatureTypes,
+            mage(type = "Creature — Elf Wizard"), mage())
+        rule("702.16b", "noncreature permanents exclude spells and creatures") {
+            val knight = opponent.controls(creature(1, 1) {
+                keywordAbility(KeywordAbility.Protection(ProtectionScope.NoncreaturePermanents))
+            })
+            val device = you.controls(artifact {
+                activatedAbility { cost = Costs.Free; effect = Effects.Destroy(target(TargetFilter.Creature)) }
+            })
+            illegal { you.activates(device, knight) }
+            shoots(mage(), knight)
+            knight.onBattlefield shouldBe false
+        }
         from("a creature type", ProtectionScope.Subtype("Wizard"), mage(), mage(type = "Creature — Elf"))
+        from("creatures without a subtype", ProtectionScope.Subtype("Spirit", "Creature", negated = true),
+            mage(), mage(type = "Creature — Spirit"))
+        rule("702.16b", "a dies trigger keeps the counters of its departed source when choosing targets") {
+            val warded = opponent.controls(creature(1, 1) {
+                keywordAbility(KeywordAbility.Protection(ProtectionScope.WithCounter(CounterType.CORRUPTION)))
+            })
+            val marked = you.controls(creature(1, 1) {
+                triggeredAbility {
+                    trigger = Triggers.self.dies()
+                    val t = target(TargetFilter.Creature)
+                    effect = Effects.Destroy(t)
+                }
+            }).withCounters(CounterType.CORRUPTION, 1)
+            you.resolves(destroySpell, marked)
+            stackSize shouldBe 0
+            decision shouldBe null
+            warded.onBattlefield shouldBe true
+        }
+        rule("608.2b", "rechecking targets sees counters gained before the ability source left") {
+            val warded = opponent.controls(creature(1, 1) {
+                keywordAbility(KeywordAbility.Protection(ProtectionScope.WithCounter(CounterType.CORRUPTION)))
+            })
+            val source = you.controls(mage())
+            you.activates(source, warded)
+            you.does(source) { Effects.AddCounters(CounterType.CORRUPTION, 1, it) }
+            you.resolves(destroySpell, source)
+            resolve()
+            warded.onBattlefield shouldBe true
+        }
+        rule("702.16b", "the source of an ability has the specified counter") {
+            val warded = opponent.controls(creature(1, 1) {
+                keywordAbility(KeywordAbility.Protection(ProtectionScope.WithCounter(CounterType.CORRUPTION)))
+            })
+            val marked = you.controls(mage()).withCounters(CounterType.CORRUPTION, 1)
+            illegal { you.activates(marked, warded) }
+            val other = you.controls(mage()).withCounters(CounterType.PLUS_ONE_PLUS_ONE, 1)
+            you.activates(other, warded)
+            resolve()
+            warded.onBattlefield shouldBe false
+        }
         from("a supertype", ProtectionScope.Supertype("Legendary"), mage(type = "Legendary Creature — Wizard"), mage())
         from("mana values of a size", ProtectionScope.ManaValue(ComparisonOperator.GTE, 3), kill("{3}"), kill("{2}"))
         from("mana values of a parity", ProtectionScope.ManaValueParity(Parity.ODD), kill("{3}"), kill("{2}"))

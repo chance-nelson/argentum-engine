@@ -16,6 +16,10 @@ data class Ruling(
     val text: String
 )
 
+/** Each Attraction printing has its own lights, shown on that printing's art. */
+@Serializable
+data class AttractionFace(val lights: Set<Int>, val imageUri: String)
+
 /**
  * Metadata from Scryfall for web client features like booster drafts.
  * Contains information useful for display, pricing, and card organization.
@@ -32,6 +36,8 @@ data class ScryfallMetadata(
      * follow continuous type-changing effects without making the client infer game rules.
      */
     val imageUriByCreatureSubtype: Map<String, String> = emptyMap(),
+    /** Faces indexed by collector number. */
+    val attractionFaces: Map<String, AttractionFace> = emptyMap(),
     val scryfallId: String? = null,
     val releaseDate: String? = null,
     val rulings: List<Ruling> = emptyList(),
@@ -471,6 +477,8 @@ data class CardDefinition(
 
     val isCreature: Boolean get() = typeLine.isCreature || creatureOutsideBattlefield != null
     val isLand: Boolean get() = typeLine.isLand
+    /** Has an Astrotorium back, so it belongs in an Attraction deck and never in a main deck (CR 718.1). */
+    val isAttraction: Boolean get() = metadata.attractionFaces.isNotEmpty()
     val isSorcery: Boolean get() = typeLine.isSorcery
     val isInstant: Boolean get() = typeLine.isInstant
     val isEnchantment: Boolean get() = typeLine.isEnchantment
@@ -506,16 +514,14 @@ data class CardDefinition(
      * containing a card lying on its side, so every surface that draws it has to rotate it 90° and
      * give it a landscape footprint.
      *
-     * The single place that decides what "landscape" means. Two families qualify today: split
-     * layouts (CR 709 — Pain // Suffering, and Rooms) and battles (CR 310). A future landscape card
-     * type is one clause here and nothing else: the game view (`ClientCard.isLandscapeFace`), the
-     * sealed/draft view (`SealedCardInfo.isLandscape`), and every renderer downstream read this
-     * rather than re-deriving orientation from layouts and type lines.
+     * Split layouts (including Rooms), battles, planes and phenomena are printed sideways.
+     * Send the orientation with each face so game and catalog views can use the same rule.
      *
      * A property of the *face*, not the card — a transforming double-faced card can be landscape on
      * one side and portrait on the other (Invasion of Innistrad // Deluge of the Dead).
      */
-    val isLandscapePrint: Boolean get() = isSplit || isBattle
+    val isLandscapePrint: Boolean get() = isSplit || isBattle ||
+        CardType.PLANE in typeLine.cardTypes || CardType.PHENOMENON in typeLine.cardTypes
     val isPlaneswalker: Boolean get() = CardType.PLANESWALKER in typeLine.cardTypes
     val isBattle: Boolean get() = typeLine.isBattle
     val isSiege: Boolean get() = typeLine.isSiege

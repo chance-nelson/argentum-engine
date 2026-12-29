@@ -1,5 +1,7 @@
 package com.wingedsheep.gameserver.handler
 
+import com.wingedsheep.gameserver.deck.SupplementaryDecks
+import com.wingedsheep.gameserver.lobby.CommanderVariant
 import com.wingedsheep.ai.engine.SealedDeckGenerator
 import com.wingedsheep.ai.engine.deck.GeneratedDeck
 import com.wingedsheep.gameserver.ai.AiGameManager
@@ -28,6 +30,7 @@ import com.wingedsheep.gameserver.session.PlayerSession
 import com.wingedsheep.gameserver.session.SessionRegistry
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.sdk.core.DeckFormat
+import com.wingedsheep.sdk.core.Format
 import com.wingedsheep.sdk.model.Deck
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
@@ -89,6 +92,8 @@ class QuickGameLobbyHandler(
             is ClientMessage.SetQuickGameLobbyPublic -> handleSetPublic(session, message)
             is ClientMessage.SetQuickGameLobbyRanked -> handleSetRanked(session, message)
             is ClientMessage.SetQuickGameLobbyAnte -> handleSetAnte(session, message)
+            is ClientMessage.SetQuickGameCommanderVariant -> handleVariant(session, message.variant)
+            is ClientMessage.SetQuickGameFreeMulligans -> handleFreeMulligans(session, message.count)
             is ClientMessage.SetQuickGameLobbyFormat -> handleSetFormat(session, message)
             is ClientMessage.SetQuickGameAiDeck -> handleSetAiDeck(session, message)
             is ClientMessage.AddQuickGameAi -> handleAddAi(session)
@@ -247,7 +252,9 @@ class QuickGameLobbyHandler(
                     if (player.isAi) continue
                     val deck = player.deckList ?: continue
                     if (deck.isEmpty()) continue // Random pool — format restriction doesn't apply.
-                    val result = deckValidator.validate(deck, message.format, playingForAnte = current.playingForAnte)
+                    val result = deckValidator.validate(
+                        deck, message.format, playingForAnte = current.playingForAnte, supplementary = player.supplementary,
+                    )
                     if (!result.valid) player.ready = false
                 }
                 // Same rule for the AI's hand-picked deck, except the AI has no ready flag to
@@ -318,10 +325,50 @@ class QuickGameLobbyHandler(
             if (current.ranked == effective) return@withLock
             current.ranked = effective
             // Ranked games are never played for ante (CR 407).
+            if (effective) {
+                current.commanderVariant = CommanderVariant.NONE
+                current.freeMulligans = null
+            }
             if (effective && current.playingForAnte) {
                 current.playingForAnte = false
                 unreadyAnteDecks(current)
             }
+            broadcastState(current)
+        }
+    }
+
+    private fun handleVariant(session: WebSocketSession, variant: CommanderVariant) =
+        changeCommanderSetting(session) { lobby ->
+            if (lobby.commanderVariant == variant) return@changeCommanderSetting false
+            lobby.commanderVariant = variant
+            true
+        }
+
+    private fun handleFreeMulligans(session: WebSocketSession, count: Int) {
+        if (count < Format.UNLIMITED_MULLIGANS) {
+            sender.sendError(session, ErrorCode.INVALID_ACTION, "Choose a nonnegative count or unlimited")
+            return
+        }
+        changeCommanderSetting(session) { lobby ->
+            if (lobby.freeMulligans == count) return@changeCommanderSetting false
+            lobby.freeMulligans = count
+            true
+        }
+    }
+
+    private fun changeCommanderSetting(session: WebSocketSession, change: (QuickGameLobby) -> Boolean) {
+        val player = sessionRegistry.getPlayerSession(session.id) ?: return
+        val lobby = lobbyRepository.findContainingPlayer(player.playerId) ?: return
+        lobbyRepository.withLock(lobby.lobbyId) { current ->
+            if (current == null) return@withLock
+            if (current.started || current.matchmade || current.ranked || !current.usesCommanderRules ||
+                current.twoHeadedGiant || current.players.firstOrNull { !it.isAi }?.playerId != player.playerId
+            ) {
+                sender.sendError(session, ErrorCode.INVALID_ACTION, "Only the host of a casual Commander lobby can change Commander settings")
+                return@withLock
+            }
+            if (!change(current)) return@withLock
+            current.players.filterNot { it.isAi }.forEach { it.ready = false }
             broadcastState(current)
         }
     }
@@ -439,6 +486,15 @@ class QuickGameLobbyHandler(
         )
         // Ranked only applies to a standard 1v1 human-vs-human lobby (not AI / Two-Headed Giant).
         lobby.ranked = message.ranked && lobby.rankedEligible
+        message.freeMulligans?.let { count ->
+            if (count < Format.UNLIMITED_MULLIGANS || lobby.ranked ||
+                !lobby.usesCommanderRules || lobby.twoHeadedGiant
+            ) {
+                sender.sendError(session, ErrorCode.INVALID_ACTION, "Invalid free mulligan setting for this lobby")
+                return
+            }
+            lobby.freeMulligans = count
+        }
         // Ranked games are never played for ante (CR 407); ranked wins the conflict.
         lobby.playingForAnte = message.playingForAnte && !lobby.ranked
         lobby.players += QuickGameLobbyPlayer(
@@ -531,6 +587,8 @@ class QuickGameLobbyHandler(
         lobby.matchmade = true
         lobby.ranked = recipe.ranked && lobby.rankedEligible
         lobby.playingForAnte = recipe.playingForAnte && !lobby.ranked
+        lobby.commanderVariant = recipe.commanderVariant
+        lobby.freeMulligans = recipe.freeMulligans
         recipe.seats.forEach { lobby.players += it.copy(ready = true) }
         if (recipe.vsAi) {
             lobby.aiDeckSpec = recipe.aiDeckSpec
@@ -658,12 +716,22 @@ class QuickGameLobbyHandler(
         // Empty deck = "random pool" — skip validation. The commander field, if any, is meaningless
         // without an accompanying deck list and gets dropped at the lobby layer below.
         val companion = message.companion?.takeIf { it.isNotBlank() && message.deckList.isNotEmpty() }
+        val supplementary = if (message.deckList.isNotEmpty()) SupplementaryDecks.from(message.attractions, message.stickerSheets)
+            else SupplementaryDecks()
         if (message.deckList.isNotEmpty()) {
             // Commander-aware path: the wire format `deckList` represents the *full* deck (matches
             // the saved-deck "merged" view the picker emits), but `Deck.cards` follows the server
             // convention where the commander lives in `Deck.commander` and is NOT counted in
             // `cards`. Strip one copy here so the validator (which re-adds it) doesn't trip the
             // singleton check on the commander itself.
+            DeckRequestConverter.countError(message.deckList, message.sideboard.orEmpty())?.let {
+                sender.sendError(session, ErrorCode.INVALID_DECK, it.errors.first().message)
+                return
+            }
+            supplementary.issues(cardRegistry, emptyList(), lobby.format).firstOrNull()?.let {
+                sender.sendError(session, ErrorCode.INVALID_DECK, it.message)
+                return
+            }
             val result = if (message.commander != null) {
                 val deck = DeckRequestConverter.toCommanderDeck(
                     deckList = message.deckList,
@@ -722,7 +790,7 @@ class QuickGameLobbyHandler(
         val declaredFormat = message.deckFormat
             ?.takeIf { message.deckList.isNotEmpty() }
             ?.let { name -> DeckFormat.entries.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } }
-            ?.takeIf { !it.isCommanderShape && deckValidator.validate(message.deckList, it).valid }
+            ?.takeIf { !it.isCommanderShape && deckValidator.validate(message.deckList, it, supplementary = supplementary).valid }
 
         lobbyRepository.withLock(lobby.lobbyId) { current ->
             if (current == null) return@withLock
@@ -742,6 +810,7 @@ class QuickGameLobbyHandler(
                 player.secondCommander == secondCommander &&
                 player.sideboard == sanitizedSideboard &&
                 player.companion == companion &&
+                player.supplementary == supplementary &&
                 player.deckFormat == declaredFormat &&
                 player.printings == printings
             ) {
@@ -754,6 +823,7 @@ class QuickGameLobbyHandler(
             player.commander = if (message.deckList.isNotEmpty()) message.commander else null
             player.secondCommander = if (message.deckList.isNotEmpty()) secondCommander else null
             player.companion = companion
+            player.supplementary = supplementary
             player.deckFormat = declaredFormat
             player.printings = printings
             // Submitting a *new* deck un-readies the player so they have to confirm again.
@@ -779,6 +849,13 @@ class QuickGameLobbyHandler(
             if (message.ready && !current.momirBasic && player.deckList == null) {
                 sender.sendError(session, ErrorCode.INVALID_ACTION, "Pick a deck before readying up")
                 return@withLock
+            }
+            // The host may have changed formats since this deck was submitted.
+            if (message.ready && !current.momirBasic) {
+                player.supplementary.issues(cardRegistry, emptyList(), current.format).firstOrNull()?.let {
+                    sender.sendError(session, ErrorCode.INVALID_DECK, it.message)
+                    return@withLock
+                }
             }
             // A host-supplied AI deck under Commander rules has to name its commander; the
             // generated paths pick their own, so only a Fixed spec can be missing one.
@@ -853,19 +930,31 @@ class QuickGameLobbyHandler(
         // Standard. Brawl-specific tweaks (60 cards, alternative life total) are Phase 4 territory —
         // Phase 1 covers Commander.
         if (lobby.usesCommanderRules) {
-            gameSession.engineFormat = com.wingedsheep.sdk.core.Format.Commander()
+            gameSession.engineFormat = Format.Commander(
+                freeMulligans = lobby.freeMulligans.takeUnless { lobby.ranked }
+            )
         }
         // Two-Headed Giant: run under the team format and forward the seat→team partition. The
         // engine stamps TeamComponent and sets up shared life / turns / combat (Phases 1–5).
         if (lobby.twoHeadedGiant) {
-            gameSession.engineFormat = com.wingedsheep.sdk.core.Format.TwoHeadedGiant()
+            gameSession.engineFormat = Format.TwoHeadedGiant()
             gameSession.teams = lobby.teamAssignment()
+        }
+        val humanPlayers = lobby.players.filter { !it.isAi }
+        // Rematches lock the lobby like matchmaking, but carry the original host’s deck selection.
+        if (lobby.usesCommanderRules && !gameSession.ranked && !lobby.twoHeadedGiant) {
+            gameSession.commanderVariant = lobby.commanderVariant
+            if (lobby.commanderVariant == CommanderVariant.ARCHENEMY) {
+                gameSession.engineFormat = Format.Commander(
+                    startingLife = 60, freeMulligans = lobby.freeMulligans,
+                )
+                gameSession.startingPlayerId = humanPlayers.first().playerId
+            }
         }
         // Each player can pick their own set for a Random pool. Every seat that left it on "Any
         // set" — and the AI on its default — shares one set, resolved ONCE here: a set a human
         // pinned if there is one, else a single random roll. Rolling per seat handed two players on
         // "Random deck > Any set" decks from two different sets.
-        val humanPlayers = lobby.players.filter { !it.isAi }
         val sharedRandomSet = lobby.pinnedRandomSetCode() ?: deckGenerator.randomSetCode()
         gameSession.quickGameSetCode = sharedRandomSet
         // Momir Basic: both seats play the fixed 60-basic deck and the avatar flips creatures from
@@ -876,7 +965,7 @@ class QuickGameLobbyHandler(
         val momirWishboard = if (lobby.momirBasic) MomirBasicSetup.wishboard() else emptyMap()
         if (lobby.momirBasic) {
             val pool = MomirBasicSetup.allCreaturePool()
-            gameSession.engineFormat = com.wingedsheep.sdk.core.Format.MomirBasic(eligibleCreatureNames = pool)
+            gameSession.engineFormat = Format.MomirBasic(eligibleCreatureNames = pool)
             logger.info("Momir Basic lobby ${lobby.lobbyId}: ${pool.size} eligible creatures (all sets)")
         }
         gameSession.publicSpectate = lobby.isPublic && !lobby.vsAi
@@ -987,6 +1076,7 @@ class QuickGameLobbyHandler(
                 sideboard = DeckPrintings.apply(humanDecks.getValue(lobbyPlayer.playerId).sideboard, printings),
                 // A companion comes only with a submitted deck — and Momir Basic plays a fixed one.
                 companion = if (lobby.momirBasic) null else lobbyPlayer.companion?.takeIf { lobbyPlayer.deckList?.isNotEmpty() == true },
+                supplementary = if (lobby.momirBasic) SupplementaryDecks() else lobbyPlayer.supplementary,
             )
             // Persistence info so a mid-game reconnect can find the player by token.
             val token = sessionRegistry.getTokenByWsId(playerSession.webSocketSession.id)
@@ -1016,6 +1106,8 @@ class QuickGameLobbyHandler(
                 // into a Standard game.
                 commanderCardName = aiDeck.commander?.takeIf { lobby.usesCommanderRules },
                 printings = (lobby.aiDeckSpec as? AiDeckSpec.Fixed)?.printings?.takeIf { !lobby.momirBasic }.orEmpty(),
+                supplementary = (lobby.aiDeckSpec as? AiDeckSpec.Fixed)?.supplementary
+                    ?.takeIf { !lobby.momirBasic } ?: SupplementaryDecks(),
             )
         }
 
@@ -1118,6 +1210,8 @@ class QuickGameLobbyHandler(
             aiDeck = if (lobby.vsAi) AiDeckSpecView.of(lobby.aiDeckSpec) else null,
             matchmade = lobby.matchmade,
             playingForAnte = lobby.playingForAnte,
+            commanderVariant = lobby.commanderVariant,
+            freeMulligans = lobby.freeMulligans,
         )
 
     private fun broadcastClosed(lobby: QuickGameLobby, reason: String) {
@@ -1203,15 +1297,5 @@ class QuickGameLobbyHandler(
     private fun validateAiDeck(
         spec: AiDeckSpec.Fixed,
         format: com.wingedsheep.sdk.core.DeckFormat?,
-    ) = if (format?.isCommanderShape == true) {
-        deckValidator.validate(
-            com.wingedsheep.sdk.model.Deck(
-                cards = spec.deckList.flatMap { (name, count) -> List(count) { name } },
-                commander = spec.commander?.takeIf { it.isNotBlank() },
-            ),
-            format,
-        )
-    } else {
-        deckValidator.validate(spec.deckList, format)
-    }
+    ) = spec.validate(deckValidator, format, format?.isCommanderShape == true)
 }

@@ -1,8 +1,10 @@
 package com.wingedsheep.engine.handlers.effects
 
+import com.wingedsheep.engine.state.components.identity.hasHiddenText
 import com.wingedsheep.engine.mechanics.layers.Layer
 import com.wingedsheep.sdk.scripting.Duration
 import com.wingedsheep.engine.state.components.identity.PlayerComponent
+import com.wingedsheep.engine.state.components.identity.isCopyOfSpell
 import com.wingedsheep.engine.replacement.OptionalReplacementQuestion
 import com.wingedsheep.engine.replacement.OptionalReplacements
 import com.wingedsheep.engine.state.components.identity.TextChanges
@@ -18,6 +20,8 @@ import com.wingedsheep.engine.core.PermanentsSacrificedEvent
 import com.wingedsheep.engine.core.GameEvent as EngineGameEvent
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
+import com.wingedsheep.engine.handlers.predicates.matchesFilterTree
+import com.wingedsheep.engine.handlers.predicates.isAura
 import com.wingedsheep.engine.replacement.PendingReplacementRider
 import com.wingedsheep.sdk.scripting.CardsInZonesCantBeTargeted
 import com.wingedsheep.sdk.scripting.SuppressTargetingKeywordForGroup
@@ -85,7 +89,6 @@ import com.wingedsheep.sdk.scripting.RedirectZoneChangeWith
 import com.wingedsheep.sdk.scripting.ZoneChangeCause
 import com.wingedsheep.sdk.scripting.ReplacementRiderTiming
 import com.wingedsheep.sdk.scripting.predicates.CardPredicate
-import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.sdk.scripting.predicates.ControllerPredicate
 import com.wingedsheep.sdk.scripting.predicates.evaluateWith
 
@@ -326,7 +329,7 @@ object ZoneMovementUtils {
      */
     fun unlinkFromAllLinkedExiles(state: GameState, leavingEntityId: EntityId): GameState {
         var newState = state
-        for (entityId in state.getBattlefield()) {
+        for (entityId in state.abilitySources()) {
             val container = newState.getEntity(entityId) ?: continue
             val linked = container.get<LinkedExileComponent>() ?: continue
             if (leavingEntityId !in linked.exiledIds) continue
@@ -589,6 +592,7 @@ object ZoneMovementUtils {
         val formerHostId = container.get<AttachedToComponent>()?.targetId
             ?: return state to emptyList()
 
+        val formerHost = attachedHostObject(state, attachmentId)
         var newState = cleanupReverseAttachmentLink(state, attachmentId)
         newState = newState.updateEntity(attachmentId) { c -> c.without<AttachedToComponent>() }
         newState = com.wingedsheep.engine.mechanics.BestowCasts.end(newState, attachmentId)
@@ -598,13 +602,25 @@ object ZoneMovementUtils {
                 attachmentId = attachmentId,
                 attachmentName = container.get<CardComponent>()?.name ?: "",
                 attachedToId = formerHostId,
+                formerHost = formerHost,
                 // Read before the detach so a control-changing effect on the attachment is honored;
                 // falls back to the owner for an attachment already off the battlefield.
-                controllerId = container.get<ControllerComponent>()?.playerId
+                controllerId = state.controllerOf(attachmentId)
                     ?: container.get<CardComponent>()?.ownerId
                     ?: formerHostId,
             )
         )
+    }
+
+    /**
+     * The object [attachmentId] is attached to. A host that has left may already be back under the
+     * same id as a new object (CR 400.7), so the one recorded as it left wins over the live read.
+     */
+    fun attachedHostObject(state: GameState, attachmentId: EntityId): com.wingedsheep.engine.state.ObjectRef? {
+        val attachment = state.getEntity(attachmentId) ?: return null
+        val hostId = attachment.get<AttachedToComponent>()?.targetId ?: return null
+        val departed = attachment.get<AttachmentHostLeftComponent>()?.takeIf { it.lastKnownHostId == hostId }
+        return departed?.hostSnapshot?.objectRef ?: state.objectRef(hostId)
     }
 
     /**
@@ -889,10 +905,8 @@ object ZoneMovementUtils {
             return EffectResult.success(applyDestructionReplacement(state, entityId, found))
         }
 
-        // "If it would die this turn, exile it instead" (Fanged Flames) covers destruction by effect too.
-        val exiledState = consumeExileOnDeath(state, entityId)
         val result = zones.moveToZone(
-            exiledState ?: state, entityId, if (exiledState != null) Zone.EXILE else Zone.GRAVEYARD,
+            state, entityId, Zone.GRAVEYARD,
             ZoneEntryOptions(
                 lookBackGrants = lookBackGrants, destroyedBy = destroyedBy,
                 entryCounterReplacementState = lookupState.takeIf { it !== state }
@@ -902,31 +916,17 @@ object ZoneMovementUtils {
     }
 
     /**
-     * Index of a live ExileOnDeath mark on [entityId] ("if it would die, exile it instead"), or -1.
+     * True when [entityId] carries a live ExileOnDeath mark ("if it would die, exile it instead").
      * A granted-ability mark (Can't Stay Away) is live only while the creature still has that
      * ability in layer 6 — a later lose-all-abilities effect strips it; a "this turn" rider always is.
      */
-    fun exileOnDeathMarkIndex(state: GameState, entityId: EntityId): Int =
-        state.floatingEffects.indexOfFirst { effect ->
+    fun hasExileOnDeathMark(state: GameState, entityId: EntityId): Boolean =
+        state.floatingEffects.any { effect ->
             val mod = effect.effect.modification
             mod is com.wingedsheep.engine.mechanics.layers.SerializableModification.ExileOnDeath &&
                 entityId in effect.effect.affectedEntities &&
                 (!mod.grantedAbility || state.projectedState.hasExileOnDeathAbility(entityId))
         }
-
-    /** True when [entityId] carries a live ExileOnDeath mark (see [exileOnDeathMarkIndex]). */
-    fun hasExileOnDeathMark(state: GameState, entityId: EntityId): Boolean =
-        exileOnDeathMarkIndex(state, entityId) != -1
-
-    /**
-     * If [entityId] carries an ExileOnDeath mark, returns the state with that mark consumed — the
-     * caller then moves the permanent to exile instead of the graveyard. Null when there is no mark.
-     */
-    fun consumeExileOnDeath(state: GameState, entityId: EntityId): GameState? {
-        val index = exileOnDeathMarkIndex(state, entityId)
-        if (index == -1) return null
-        return state.copy(floatingEffects = state.floatingEffects.toMutableList().apply { removeAt(index) })
-    }
 
     /**
      * Move a card from any zone to another zone.
@@ -1134,7 +1134,7 @@ object ZoneMovementUtils {
         val selfText = if (redirects.isNullOrEmpty()) null
             else if (toZone == Zone.BATTLEFIELD) TextChanges.forSpell(state, entityId) else TextChanges.of(state, entityId)
         if (redirects != null &&
-            !(fromZone == Zone.BATTLEFIELD && state.projectedState.hasLostAllAbilities(entityId))
+            !(fromZone == Zone.BATTLEFIELD && battlefieldSourceState.projectedState.hasLostAllAbilities(entityId))
         ) {
             for (printed in redirects) {
                 val effect = selfText?.let(printed::applyTextReplacement) as RedirectZoneChange? ?: printed
@@ -1174,6 +1174,17 @@ object ZoneMovementUtils {
             return ZoneChangeRedirectResult(Zone.EXILE)
         }
 
+        // An intrinsic replacement can be copied or lost. A one-shot unearth rider below cannot.
+        if (fromZone == Zone.BATTLEFIELD && toZone != Zone.EXILE) {
+            val intrinsic = if (container.hasHiddenText) {
+                container.get<com.wingedsheep.engine.state.components.identity.FaceDownModeComponent>()
+                    ?.characteristics?.faceDownExileOnLeave
+            } else container.get<CardComponent>()?.exileOnLeave
+            if (intrinsic == true && !battlefieldSourceState.projectedState.hasLostAllAbilities(entityId)) {
+                return ZoneChangeRedirectResult(Zone.EXILE)
+            }
+        }
+
         // Check if the entity itself has ExileOnLeaveBattlefieldComponent
         // (e.g., creature returned by Kheru Lich Lord, Whip of Erebos)
         if (fromZone == Zone.BATTLEFIELD && toZone != Zone.EXILE &&
@@ -1206,12 +1217,12 @@ object ZoneMovementUtils {
         // replaces the event, a no leaves it to the others.
         var unasked: com.wingedsheep.engine.replacement.OptionalReplacementQuestion? = null
         if (fromZone == Zone.BATTLEFIELD) {
-            for (candidate in optionalRedirects(state, entityId, battlefieldSourceState, frozenOwnGrants)) {
+            for (candidate in optionalRedirects(entityId, battlefieldSourceState, frozenOwnGrants)) {
                 val (effect, chooserId, sourceId) = candidate
                 val event = effect.appliesTo as? com.wingedsheep.sdk.scripting.EventPattern.ZoneChangeEvent ?: continue
                 if (event.to != null && event.to != toZone) continue
                 if (event.from != null && event.from != fromZone) continue
-                if (!matchesZoneChangeFilter(state, entityId, container, event.filter, chooserId.value, battlefieldSourceState, sourceId, enteringIsCreature, predicateEvaluator)) continue
+                if (!matchesZoneChangeFilter(state, entityId, container, event.filter, chooserId.value, predicateEvaluator, battlefieldSourceState, sourceId, enteringIsCreature)) continue
                 if (!causeSatisfied(state, entityId, container, effect.requiredCause)) continue
                 val ref = state.objectRef(entityId) ?: continue
                 val instead = insteadPhrase(effect)
@@ -1242,23 +1253,27 @@ object ZoneMovementUtils {
         enteringIsCreature: Lazy<Boolean>?,
         frozenOwnGrants: List<com.wingedsheep.sdk.scripting.ReplacementEffect>?
     ): ZoneChangeRedirectResult {
+        // CR 616.1: a dying permanent's controller chooses among the replacements that apply, so a
+        // death collects them all. Any other move takes the first.
+        val dying = fromZone == Zone.BATTLEFIELD && toZone == Zone.GRAVEYARD
+        val deathRedirects = mutableListOf<ZoneChangeRedirectResult>()
+
         // Check for finality counter — if a permanent with a finality counter
         // would die (go from battlefield to graveyard), exile it instead.
-        if (fromZone == Zone.BATTLEFIELD && toZone == Zone.GRAVEYARD) {
+        if (dying) {
             val counters = container.get<CountersComponent>()
             if (counters != null && counters.getCount(CounterType.FINALITY) > 0) {
-                return ZoneChangeRedirectResult(Zone.EXILE)
+                deathRedirects += ZoneChangeRedirectResult(Zone.EXILE)
             }
             // An ExileOnDeath mark ("if it would die [this turn], exile it instead") covers every
-            // way of dying, sacrifice included — not only the destroy and SBA paths that consume
-            // it up front. Leaving the battlefield prunes the mark along with the object's other
-            // floating effects, so there is nothing to consume here.
+            // way of dying, sacrifice included. Leaving the battlefield prunes the mark along with the
+            // object's other floating effects, so there is nothing to consume here.
             if (hasExileOnDeathMark(state, entityId)) {
-                return ZoneChangeRedirectResult(Zone.EXILE)
+                deathRedirects += ZoneChangeRedirectResult(Zone.EXILE)
             }
         }
 
-        for (permanentId in battlefieldSourceState.getBattlefield()) {
+        for (permanentId in battlefieldSourceState.abilitySources()) {
             val permContainer = battlefieldSourceState.getEntity(permanentId) ?: continue
             // The moving permanent's own granted abilities as they stood before a simultaneous
             // event, when its mover froze them (the granter may have left in that same event).
@@ -1292,7 +1307,7 @@ object ZoneMovementUtils {
                         if (event.from != null && event.from != fromZone) continue
 
                         // Check filter against the entity being moved
-                        if (!matchesZoneChangeFilter(state, entityId, container, event.filter, sourceControllerId, battlefieldSourceState, permanentId, enteringIsCreature, predicateEvaluator)) continue
+                        if (!matchesZoneChangeFilter(state, entityId, container, event.filter, sourceControllerId, predicateEvaluator, battlefieldSourceState, permanentId, enteringIsCreature)) continue
 
                         // Honour any cause qualifier (e.g. "only when discarded by an opponent's
                         // spell or ability") the same way the self-replacement path above does.
@@ -1302,12 +1317,14 @@ object ZoneMovementUtils {
                         // its exiled cards to the source (Valgavoth), carry the source id so the
                         // mover can attach the card to its LinkedExileComponent after the move.
                         val linkSource = if (effect.linkToSource && effect.newDestination == Zone.EXILE) permanentId else null
-                        return ZoneChangeRedirectResult(
+                        val redirect = ZoneChangeRedirectResult(
                             effect.newDestination,
                             linkSourceId = linkSource,
                             libraryPlacement = ZoneChangeRedirectResult.libraryPlacementOf(effect.placement),
                             reveal = effect.reveal
                         )
+                        if (!dying) return redirect
+                        deathRedirects += redirect
                     }
                     is RedirectZoneChangeWith -> {
                         // selfOnly: only applies when the entity being moved IS this permanent
@@ -1318,13 +1335,13 @@ object ZoneMovementUtils {
 
                         if (event.to != null && event.to != toZone) continue
                         if (event.from != null && event.from != fromZone) continue
-                        if (!effect.selfOnly && !matchesZoneChangeFilter(state, entityId, container, event.filter, sourceControllerId, battlefieldSourceState, permanentId, enteringIsCreature, predicateEvaluator)) continue
+                        if (!effect.selfOnly && !matchesZoneChangeFilter(state, entityId, container, event.filter, sourceControllerId, predicateEvaluator, battlefieldSourceState, permanentId, enteringIsCreature)) continue
 
                         // Match found — redirect AND return additional effect. When the replacement
                         // links its exiled cards to the source (The Darkness Crystal), carry the
                         // source id so the mover attaches the card to its LinkedExileComponent.
                         val linkSource = if (effect.linkToSource && effect.newDestination == Zone.EXILE) permanentId else null
-                        return ZoneChangeRedirectResult(
+                        val redirect = ZoneChangeRedirectResult(
                             effect.newDestination,
                             effect.additionalEffect,
                             sourceControllerId,
@@ -1332,6 +1349,8 @@ object ZoneMovementUtils {
                             linkSourceId = linkSource,
                             riderTiming = effect.riderTiming
                         )
+                        if (!dying) return redirect
+                        deathRedirects += redirect
                     }
                     else -> continue
                 }
@@ -1344,7 +1363,7 @@ object ZoneMovementUtils {
         // alongside permanents' printed replacement effects. A `selfOnly` grant is an ability the
         // holder gained ("it gains 'If this creature would leave the battlefield, exile it
         // instead …'" — Elemental Expressionist), so it redirects only the holder itself.
-        for (grant in state.grantedReplacementEffects) {
+        for (grant in battlefieldSourceState.grantedReplacementEffects) {
             val effect = grant.replacement
             if (effect is RedirectZoneChangeWith) {
                 if (effect.selfOnly && grant.entityId != entityId) continue
@@ -1353,15 +1372,17 @@ object ZoneMovementUtils {
                 if (event.from != null && event.from != fromZone) continue
                 if (!effect.selfOnly && !matchesZoneChangeFilter(
                         state, entityId, container, event.filter, grant.controllerId,
-                        battlefieldSourceState, grant.entityId, enteringIsCreature,
-                        predicateEvaluator,
+                        predicateEvaluator, battlefieldSourceState, grant.entityId, enteringIsCreature,
                     )) continue
-                return ZoneChangeRedirectResult(
+                val redirect = ZoneChangeRedirectResult(
                     effect.newDestination, effect.additionalEffect, grant.controllerId,
                     effectSourceId = grant.entityId,
                     linkSourceId = grant.entityId.takeIf { effect.linkToSource && effect.newDestination == Zone.EXILE },
                     riderTiming = effect.riderTiming,
                 )
+                if (!dying) return redirect
+                deathRedirects += redirect
+                continue
             }
             if (effect !is RedirectZoneChange || effect.optional) continue
             if (effect.selfOnly && grant.entityId != entityId) continue
@@ -1371,16 +1392,37 @@ object ZoneMovementUtils {
 
             if (event.to != null && event.to != toZone) continue
             if (event.from != null && event.from != fromZone) continue
-            if (!matchesZoneChangeFilter(state, entityId, container, event.filter, grant.controllerId, enteringIsCreature = enteringIsCreature, predicateEvaluator = predicateEvaluator)) continue
+            if (!matchesZoneChangeFilter(state, entityId, container, event.filter, grant.controllerId, predicateEvaluator, battlefieldSourceState, enteringIsCreature = enteringIsCreature)) continue
             if (!causeSatisfied(state, entityId, container, effect.requiredCause)) continue
 
-            return ZoneChangeRedirectResult(
+            val redirect = ZoneChangeRedirectResult(
                 effect.newDestination,
                 libraryPlacement = ZoneChangeRedirectResult.libraryPlacementOf(effect.placement)
             )
+            if (!dying) return redirect
+            deathRedirects += redirect
         }
 
-        return ZoneChangeRedirectResult(toZone)
+        val hand = deathRedirects.firstOrNull { it.destinationZone == Zone.HAND }
+        val exile = deathRedirects.firstOrNull { it.destinationZone == Zone.EXILE }
+        if (hand == null || exile == null) return deathRedirects.firstOrNull() ?: ZoneChangeRedirectResult(toZone)
+
+        // Whichever is applied first, the other no longer sees a death. An effect that watches the new
+        // destination, or any way off the battlefield, still applies to the modified event (CR 616.1f).
+        fun afterwards(redirect: ZoneChangeRedirectResult): ZoneChangeRedirectResult = mandatoryRedirect(
+            state, entityId, container, fromZone, redirect.destinationZone,
+            battlefieldSourceState, predicateEvaluator, null, frozenOwnGrants
+        ).takeIf { it.destinationZone != redirect.destinationZone } ?: redirect
+        val returned = afterwards(hand)
+        if (returned.destinationZone == Zone.EXILE) return exile
+        val ref = state.objectRef(entityId) ?: return exile
+        val chooser = battlefieldSourceState.projectedState.getController(entityId) ?: return exile
+        val instead = "return it to its owner's hand"
+        val toHand = state.replacementChoices.answerFor(ref, instead)
+            ?: return exile.copy(unaskedOptional = OptionalReplacementQuestion(
+                ref, chooser, null, Zone.GRAVEYARD, instead, declinedDestination = Zone.EXILE
+            ))
+        return if (toHand) returned else afterwards(exile)
     }
 
     /**
@@ -1393,7 +1435,6 @@ object ZoneMovementUtils {
      * grants it still has the ability.
      */
     private fun optionalRedirects(
-        state: GameState,
         entityId: EntityId,
         battlefieldSourceState: GameState,
         frozenOwnGrants: List<com.wingedsheep.sdk.scripting.ReplacementEffect>?
@@ -1414,7 +1455,7 @@ object ZoneMovementUtils {
                     Triple(effect, chooser, entityId)
             }
         }
-        for (grant in state.grantedReplacementEffects) {
+        for (grant in battlefieldSourceState.grantedReplacementEffects) {
             val effect = grant.replacement as? RedirectZoneChange ?: continue
             if (!effect.optional || grant.entityId != entityId) continue
             (found ?: mutableListOf<Triple<RedirectZoneChange, Lazy<EntityId>, EntityId?>>().also { found = it }) +=
@@ -1483,17 +1524,32 @@ object ZoneMovementUtils {
         container: ComponentContainer,
         filter: GameObjectFilter,
         sourceControllerId: EntityId,
+        predicateEvaluator: PredicateEvaluator,
         sourceState: GameState = state,
         sourceId: EntityId? = null,
-        enteringIsCreature: Lazy<Boolean>? = null,
-        predicateEvaluator: PredicateEvaluator
-    ): Boolean {
-        if (filter == GameObjectFilter.Any) return true
+        enteringIsCreature: Lazy<Boolean>? = null
+    ): Boolean = filter == GameObjectFilter.Any || filter.matchesFilterTree { node ->
+        matchesZoneChangeNode(
+            state, entityId, container, node, sourceControllerId, predicateEvaluator, sourceState, sourceId, enteringIsCreature
+        )
+    }
 
+    /** One node of [matchesZoneChangeFilter]'s filter tree; its `anyOf` branches are the caller's. */
+    private fun matchesZoneChangeNode(
+        state: GameState,
+        entityId: EntityId,
+        container: ComponentContainer,
+        filter: GameObjectFilter,
+        sourceControllerId: EntityId,
+        predicateEvaluator: PredicateEvaluator,
+        sourceState: GameState,
+        sourceId: EntityId?,
+        enteringIsCreature: Lazy<Boolean>?
+    ): Boolean {
         val cardComponent = container.get<CardComponent>() ?: return false
         val onBattlefield = when (entityId) {
-            in state.getBattlefield() -> state.projectedState
             in sourceState.getBattlefield() -> sourceState.projectedState
+            in state.getBattlefield() -> state.projectedState
             else -> null
         }
         fun hasType(type: String, printed: Boolean) = onBattlefield?.hasType(entityId, type) ?: printed
@@ -1527,6 +1583,13 @@ object ZoneMovementUtils {
         if (StatePredicate.IsSource in filter.statePredicates && entityId != sourceId) return false
         if (StatePredicate.Not(StatePredicate.IsSource) in filter.statePredicates && entityId == sourceId) return false
 
+        // Check the projected attachments before this batch leaves. An Aura leaving with its
+        // host still counts, while one that phased out only retains the attachment link.
+        if (StatePredicate.IsEnchanted in filter.statePredicates) {
+            val attachments = sourceState.getEntity(entityId)?.get<AttachmentsComponent>() ?: return false
+            if (attachments.attachedIds.none { isAura(sourceState, sourceState.projectedState, it) }) return false
+        }
+
         // "A creature dealt damage by this creature this turn" (Frostwielder, Kumano) — read off the
         // source's per-turn damaged-creature record. The record is dropped when the source leaves
         // the battlefield, which is the rulings' "must be on the battlefield" requirement.
@@ -1542,53 +1605,41 @@ object ZoneMovementUtils {
         // the source needn't still be around.
         for (predicate in filter.statePredicates.filterIsInstance<StatePredicate.WasDealtDamageThisTurnBy>()) {
             val record = container.get<DamagedBySourcesThisTurnComponent>()
-            if (record == null || !record.matchesAny(predicate.sourceFilter, sourceControllerId, sourceState)) return false
+            if (record == null || !record.matchesAny(predicate.sourceFilter, sourceControllerId, sourceState, sourceId)) return false
         }
 
-        // Check card predicates
-        for (predicate in filter.cardPredicates) {
-            val matches = when (predicate) {
-                CardPredicate.IsCreature -> isCreature
-                CardPredicate.IsNontoken -> !container.has<TokenComponent>()
-                CardPredicate.IsToken -> container.has<TokenComponent>()
-                CardPredicate.IsLand -> hasType("LAND", cardComponent.typeLine.isLand)
-                CardPredicate.IsArtifact -> hasType("ARTIFACT", cardComponent.typeLine.isArtifact)
-                CardPredicate.IsEnchantment -> hasType("ENCHANTMENT", cardComponent.typeLine.isEnchantment)
-                CardPredicate.IsNonland -> !hasType("LAND", cardComponent.typeLine.isLand)
-                CardPredicate.IsNoncreature -> !isCreature
-                CardPredicate.IsNonenchantment -> !hasType("ENCHANTMENT", cardComponent.typeLine.isEnchantment)
-                CardPredicate.IsNonartifact -> !hasType("ARTIFACT", cardComponent.typeLine.isArtifact)
-                CardPredicate.IsPermanent -> cardComponent.typeLine.isPermanent
-                CardPredicate.IsLegendary -> cardComponent.typeLine.isLegendary
-                CardPredicate.IsSnow -> cardComponent.typeLine.isSnow
-                CardPredicate.IsNonlegendary -> !cardComponent.typeLine.isLegendary
-                CardPredicate.IsDoubleFaced -> cardComponent.isDoubleFaced
-                // "A card that has a cycling ability" (Abandoned Sarcophagus) — printed cycling or
-                // typecycling, unless the permanent has no abilities on the battlefield — it lost
-                // them, or it is face down (ruling: a permanent that lost cycling goes to the
-                // graveyard).
-                CardPredicate.HasCycling -> cardComponent.hasCycling &&
-                    !state.projectedState.hasLostAllAbilities(entityId) &&
-                    !state.projectedState.isFaceDown(entityId)
-                else -> null // delegated to the canonical evaluator below
-            }
-            if (matches == false) return false
+        // Check card predicates. The few this site knows more about than the shared evaluator — an
+        // entrant's types, what is a card at all, a cycling ability it lost — are answered here; the
+        // evaluator answers every other one, so no predicate is ever silently dropped.
+        val judgedIn = if (entityId in sourceState.getBattlefield()) sourceState else state
+        val context = PredicateContext(controllerId = sourceControllerId, sourceId = sourceId)
+        fun matchesCard(predicate: CardPredicate): Boolean = when (predicate) {
+            CardPredicate.IsCreature -> isCreature
+            // A copy of a spell isn't a card either (CR 108.2), and only a card is "nontoken" here.
+            CardPredicate.IsNontoken -> !container.has<TokenComponent>() && !container.isCopyOfSpell()
+            CardPredicate.IsToken -> container.has<TokenComponent>()
+            CardPredicate.IsLand -> hasType("LAND", cardComponent.typeLine.isLand)
+            CardPredicate.IsArtifact -> hasType("ARTIFACT", cardComponent.typeLine.isArtifact)
+            CardPredicate.IsEnchantment -> hasType("ENCHANTMENT", cardComponent.typeLine.isEnchantment)
+            CardPredicate.IsNonland -> !hasType("LAND", cardComponent.typeLine.isLand)
+            CardPredicate.IsNoncreature -> !isCreature
+            CardPredicate.IsNonenchantment -> !hasType("ENCHANTMENT", cardComponent.typeLine.isEnchantment)
+            CardPredicate.IsNonartifact -> !hasType("ARTIFACT", cardComponent.typeLine.isArtifact)
+            CardPredicate.IsPermanent -> cardComponent.typeLine.isPermanent
+            CardPredicate.IsDoubleFaced -> cardComponent.isDoubleFaced
+            // "A card that has a cycling ability" (Abandoned Sarcophagus) — printed cycling or
+            // typecycling, unless the permanent has no abilities on the battlefield — it lost
+            // them, or it is face down (ruling: a permanent that lost cycling goes to the
+            // graveyard).
+            CardPredicate.HasCycling -> cardComponent.hasCycling &&
+                onBattlefield?.hasLostAllAbilities(entityId) != true &&
+                onBattlefield?.isFaceDown(entityId) != true
+            is CardPredicate.Or -> predicate.predicates.any(::matchesCard)
+            is CardPredicate.And -> predicate.predicates.all(::matchesCard)
+            is CardPredicate.Not -> !matchesCard(predicate.predicate)
+            else -> predicateEvaluator.matchesCardPredicate(judgedIn, judgedIn.projectedState, entityId, predicate, context)
         }
-
-        // Anything this site doesn't read locally is judged by the canonical
-        // PredicateEvaluator over the same projection, so a colour / mana-value /
-        // subtype / keyword predicate filters instead of matching everything
-        // (Sanctifier en-Vec reads a colour; Dryad Militant reads power).
-        val delegated = filter.cardPredicates.filterNot { predicateReadLocally(it) }
-        if (delegated.isNotEmpty()) {
-            val projection = onBattlefield ?: ProjectedState(state, emptyMap())
-            val context = PredicateContext(controllerId = sourceControllerId, sourceId = sourceId)
-            if (!predicateEvaluator.matches(
-                    state, projection, entityId,
-                    GameObjectFilter(cardPredicates = delegated), context
-                )
-            ) return false
-        }
+        if (!filter.cardPredicates.all(::matchesCard)) return false
 
         // Check controller/owner predicate
         val controllerPredicate = filter.controllerPredicate ?: return true
@@ -1613,17 +1664,6 @@ object ZoneMovementUtils {
                 else -> null // leaf kinds this site can't evaluate don't constrain
             }
         }
-    }
-
-    /** The card predicates [matchesZoneChangeFilter] reads itself, with zone-change context. */
-    private fun predicateReadLocally(predicate: CardPredicate): Boolean = when (predicate) {
-        is CardPredicate.IsCreature, is CardPredicate.IsNoncreature,
-        is CardPredicate.IsNontoken, is CardPredicate.IsToken,
-        is CardPredicate.IsLand, is CardPredicate.IsArtifact, is CardPredicate.IsEnchantment,
-        is CardPredicate.IsNonland, is CardPredicate.IsNonenchantment, is CardPredicate.IsNonartifact,
-        is CardPredicate.IsPermanent, is CardPredicate.IsLegendary, is CardPredicate.IsSnow,
-        is CardPredicate.IsNonlegendary, is CardPredicate.IsDoubleFaced, is CardPredicate.HasCycling -> true
-        else -> false
     }
 
     /**
@@ -1763,7 +1803,7 @@ object ZoneMovementUtils {
             val cid = controllerId ?: return state to emptyList()
             val amount = (effect.amount as? com.wingedsheep.sdk.scripting.values.DynamicAmount.Fixed)?.amount
                 ?: return queueReplacementRider(state, effect, controllerId, entityId, sourceId) to emptyList()
-            val (newState, event) = DamageUtils.gainLife(state, cid, amount, predicateEvaluator = zones.predicateEvaluator)
+            val (newState, event) = DamageUtils.gainLife(state, cid, amount, causeControllerId = cid, predicateEvaluator = zones.predicateEvaluator)
             return newState to listOfNotNull(event)
         }
         return queueReplacementRider(state, effect, controllerId, entityId, sourceId) to emptyList()

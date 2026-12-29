@@ -32,12 +32,14 @@ object ProtectionKeywords {
         ProtectionScope.EachOpponent -> setOf(Keyword.PROTECTION_FROM_EACH_OPPONENT.name)
         ProtectionScope.Spells,
         ProtectionScope.ColoredSpells,
+        ProtectionScope.NoncreaturePermanents, ProtectionScope.MultipleCreatureTypes,
         ProtectionScope.PermanentsCastThisTurn,
         ProtectionScope.RingBearers,
         ProtectionScope.ActivatedAbilities,
         ProtectionScope.TriggeredAbilities,
         is ProtectionScope.ManaValueParity ->
             setOf(SourceKindProtection.protectionKeyword(checkNotNull(SourceKind.of(scope))))
+        is ProtectionScope.WithCounter -> setOf(scope.protectionKeyword())
         is ProtectionScope.ManaValue -> setOf(SourceKindProtection.manaValueKeyword(scope))
         is ProtectionScope.NonColor,
         is ProtectionScope.ChosenCardType,

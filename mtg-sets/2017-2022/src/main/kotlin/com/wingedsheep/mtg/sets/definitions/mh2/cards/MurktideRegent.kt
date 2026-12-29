@@ -8,29 +8,11 @@ import com.wingedsheep.sdk.dsl.Effects
 import com.wingedsheep.sdk.dsl.Triggers
 import com.wingedsheep.sdk.dsl.card
 import com.wingedsheep.sdk.model.Rarity
-import com.wingedsheep.sdk.scripting.ChoiceSlot
 import com.wingedsheep.sdk.scripting.EntersWithDynamicCounters
 import com.wingedsheep.sdk.scripting.GameObjectFilter
+import com.wingedsheep.sdk.scripting.references.Player
+import com.wingedsheep.sdk.scripting.targets.EffectTarget
 
-/**
- * Murktide Regent — Modern Horizons 2 #52 (canonical printing)
- * {5}{U}{U} · Creature — Dragon · 3/3
- *
- * The delve payment is generic and already type-agnostic — `findDelveCards` lists every card in
- * the graveyard — so the Regent needs no payment change. What it adds is a narrowed *read* of that
- * payment: [EntersWithDynamicCounters] over
- * [com.wingedsheep.sdk.scripting.values.DynamicAmount.CastChoice] for
- * [ChoiceSlot.DELVED_CARDS] with [GameObjectFilter.InstantOrSorcery], "for each instant and
- * sorcery card exiled with it". The record is the delve payment carried onto the resolving
- * permanent ([com.wingedsheep.engine.mechanics.stack.PermanentEntry]), so the count survives to
- * the battlefield and a Regent that leaves and returns is a new object with none (CR 400.7).
- *
- * "Whenever an instant or sorcery card leaves your graveyard" is per-card wording, not the batch
- * wording of Thran Vigil's "one or more" — a plain [Triggers.a] subject over
- * `changesZone(from = Zone.GRAVEYARD)`, scoped to the controller's own graveyard by
- * [GameObjectFilter.ownedByYou] the way Syr Konrad, the Grim scopes its reanimation trigger.
- * One trigger per card, one counter per trigger.
- */
 val MurktideRegent = card("Murktide Regent") {
     manaCost = "{5}{U}{U}"
     colorIdentity = "U"
@@ -44,19 +26,13 @@ val MurktideRegent = card("Murktide Regent") {
 
     keywords(Keyword.DELVE, Keyword.FLYING)
 
-    // "This creature enters with a +1/+1 counter on it for each instant and sorcery card
-    // exiled with it." — the delve record, narrowed to instants and sorceries.
-    replacementEffect(
-        EntersWithDynamicCounters(
-            count = DynamicAmounts.castChoice(ChoiceSlot.DELVED_CARDS, GameObjectFilter.InstantOrSorcery)
-        )
-    )
+    replacementEffect(EntersWithDynamicCounters(
+        count = DynamicAmounts.count(Player.You, Zone.EXILE, GameObjectFilter.InstantOrSorcery.exiledWithSource())
+    ))
 
-    // "Whenever an instant or sorcery card leaves your graveyard, put a +1/+1 counter on this
-    // creature." — per card, your graveyard only.
     triggeredAbility {
         trigger = Triggers.a(GameObjectFilter.InstantOrSorcery.ownedByYou()).changesZone(from = Zone.GRAVEYARD)
-        effect = Effects.AddCounters(CounterType.PLUS_ONE_PLUS_ONE, 1, com.wingedsheep.sdk.scripting.targets.EffectTarget.Self)
+        effect = Effects.AddCounters(CounterType.PLUS_ONE_PLUS_ONE, 1, EffectTarget.Self)
     }
 
     metadata {

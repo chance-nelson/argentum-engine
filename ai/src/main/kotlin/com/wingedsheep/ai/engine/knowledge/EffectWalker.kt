@@ -5,6 +5,7 @@ import com.wingedsheep.engine.handlers.effects.composite.asMayDecide
 import com.wingedsheep.sdk.core.Step
 import com.wingedsheep.sdk.core.Subtype
 import com.wingedsheep.sdk.core.Zone
+import com.wingedsheep.sdk.dsl.HAUNTED_CREATURE
 import com.wingedsheep.sdk.model.CardScript
 import com.wingedsheep.sdk.scripting.CantBlock
 import com.wingedsheep.sdk.scripting.Duration
@@ -42,12 +43,14 @@ import com.wingedsheep.sdk.scripting.effects.ForEachEffect
 import com.wingedsheep.sdk.scripting.effects.Gate
 import com.wingedsheep.sdk.scripting.effects.GatedEffect
 import com.wingedsheep.sdk.scripting.effects.GatherCardsEffect
+import com.wingedsheep.sdk.scripting.effects.GiveControlToTargetPlayerEffect
 import com.wingedsheep.sdk.scripting.effects.GrantAttackBlockTaxPerCreatureTypeEffect
 import com.wingedsheep.sdk.scripting.effects.GrantStaticAbilityEffect
 import com.wingedsheep.sdk.scripting.effects.IterationSpace
 import com.wingedsheep.sdk.scripting.effects.LearnEffect
 import com.wingedsheep.sdk.scripting.effects.LoseLifeEffect
 import com.wingedsheep.sdk.scripting.effects.MoveCollectionEffect
+import com.wingedsheep.sdk.scripting.effects.RecordSourceObjectsEffect
 import com.wingedsheep.sdk.scripting.effects.MoveToZoneEffect
 import com.wingedsheep.sdk.scripting.effects.PayOrSufferEffect
 import com.wingedsheep.sdk.scripting.effects.RepeatDynamicTimesEffect
@@ -151,6 +154,12 @@ object EffectWalker {
         }
     }
 
+    /** Whether [root] hands the permanent picked as [selection] to a player, for sure or on a lost flip. */
+    internal fun givesPickAway(root: Effect, selection: String): Boolean = payoffLeaves(root).any {
+        it is GiveControlToTargetPlayerEffect &&
+            (it.permanent as? EffectTarget.PipelineTarget)?.collectionName == selection
+    }
+
     /** A selection whose entire payoff is untapping the permanents just chosen. */
     internal fun untapSelection(leaves: List<Effect>): SelectFromCollectionEffect? {
         if (leaves.size != 3) return null
@@ -228,6 +237,9 @@ object EffectWalker {
         if (effect is CreateTokenBatchEffect) return f.composite(effect.groups.map { fold(it, f) })
         if (effect is ConniveEffect) return fold(effect.body, f)
         if (effect is LearnEffect) return fold(effect.body, f)
+        if (effect is com.wingedsheep.sdk.scripting.effects.PutStickerEffect && effect.whenPlaced != null) {
+            return f.composite(listOf(f.leaf(effect), f.may(fold(requireNotNull(effect.whenPlaced), f))))
+        }
         if (effect is ChooseColorThenEffect) return fold(effect.then, f)
         if (effect is ChooseNumberThenEffect) return fold(effect.then, f)
         return f.leaf(effect)
@@ -420,6 +432,23 @@ object EffectWalker {
             // The stand-in is the readers' spelling, not the card's: describe what the card says.
             descriptionOverride = trigger.effect.description,
         )
+    }
+
+    /** Haunt exiles the triggering card and records a host on its new exile object. */
+    fun hauntHost(effect: Effect): EffectTarget? {
+        val steps = (effect as? CompositeEffect)?.effects ?: return null
+        if (steps.size != 4) return null
+        val record = steps[3] as? RecordSourceObjectsEffect ?: return null
+        if (record.key != HAUNTED_CREATURE) return null
+        val source = steps[0] as? GatherCardsEffect ?: return null
+        val exile = steps[1] as? MoveCollectionEffect ?: return null
+        val host = steps[2] as? GatherCardsEffect ?: return null
+        if ((source.source as? CardSource.Entity)?.entity != EffectTarget.TriggeringEntity ||
+            exile.from != source.storeAs || (exile.destination as? CardDestination.ToZone)?.zone != Zone.EXILE ||
+            exile.storeMovedAs == null || (record.on as? EffectTarget.PipelineTarget)?.collectionName != exile.storeMovedAs ||
+            record.from != host.storeAs
+        ) return null
+        return (host.source as? CardSource.Entity)?.entity
     }
 
     /**

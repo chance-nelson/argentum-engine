@@ -84,6 +84,7 @@ enum class TriggerCategory {
     VENTURED,
     DUNGEON_COMPLETED,
     DESIGNATION_TAKEN,
+    VARIANT_DECK,
     CLASHED,
     SCRIED,
     SPELL_COUNTERED,
@@ -105,6 +106,7 @@ enum class TriggerCategory {
     KEYWORD_COST_PAID,
     EVOLVED,
     COIN_FLIPPED,
+    STICKER_PLACED,
     DIE_ROLLED,
     ENLISTED,
     EXERTED,
@@ -270,6 +272,7 @@ class TriggerIndex(
                 !(trigger is SdkGameEvent.BlockEvent && trigger.attackerFilter != null) &&
                 trigger !is SdkGameEvent.BecomesBlockedEvent &&
                 trigger !is SdkGameEvent.BlocksOrBecomesBlockedByEvent &&
+                trigger !is SdkGameEvent.Mentored &&
                 trigger !is SdkGameEvent.BecomesUnblockedEvent
             ) return emptyList()
 
@@ -348,6 +351,7 @@ class TriggerIndex(
                 SdkGameEvent.VotingFinished -> VOTING_FINISHED_LIST
                 is SdkGameEvent.VenturedIntoDungeonEvent -> VENTURED_LIST
                 is SdkGameEvent.DungeonCompletedEvent -> DUNGEON_COMPLETED_LIST
+                is SdkGameEvent.Variant -> VARIANT_DECK_LIST
                 is SdkGameEvent.DesignationTakenEvent -> DESIGNATION_TAKEN_LIST
                 is SdkGameEvent.ClashedEvent -> CLASHED_LIST
                 is SdkGameEvent.ScriedEvent -> SCRIED_LIST
@@ -372,6 +376,7 @@ class TriggerIndex(
                 is SdkGameEvent.FoughtEvent -> FOUGHT_LIST
                 is SdkGameEvent.ExploitedEvent -> EXPLOITED_LIST
                 is SdkGameEvent.RandomChoiceEvent -> CHOOSE_TARGETS_LIST
+                is SdkGameEvent.StickerPlaced -> STICKER_PLACED_LIST
                 is SdkGameEvent.CoinFlippedEvent -> COIN_FLIPPED_LIST
                 is SdkGameEvent.DieRolledEvent -> DIE_ROLLED_LIST
                 is SdkGameEvent.TrainedEvent -> TRAINED_LIST
@@ -427,6 +432,7 @@ class TriggerIndex(
                 // stack. A mana-adding one is a triggered mana ability (CR 605.1b), authored as
                 // AdditionalManaOnSourceTap so it resolves immediately instead.
                 is SdkGameEvent.PermanentTappedForMana -> PERMANENT_TAPPED_FOR_MANA_LIST
+                SdkGameEvent.Mentored -> SPELL_OR_ABILITY_LIST
                 // "Whenever a mana ability of this creature resolves" (Tyvar the Bellicose's grant).
                 is SdkGameEvent.ManaAbilityResolved -> MANA_ABILITY_RESOLVED_LIST
             }
@@ -448,6 +454,8 @@ class TriggerIndex(
             is com.wingedsheep.engine.core.LandPlayedEvent -> LAND_PLAYED_LIST
             is AbilityActivatedEvent -> SPELL_OR_ABILITY_LIST
             is AbilityTriggeredEvent -> SPELL_OR_ABILITY_LIST
+            is com.wingedsheep.engine.core.AbilityResolvedEvent ->
+                if (event.mentoredCreatureId != null) SPELL_OR_ABILITY_LIST else emptyList()
             is CardCycledEvent -> CARD_CYCLED_LIST
             is TappedEvent -> TAPPED_LIST
             is UntappedEvent -> UNTAPPED_LIST
@@ -473,6 +481,9 @@ class TriggerIndex(
             is com.wingedsheep.engine.core.VotingFinishedEvent -> VOTING_FINISHED_LIST
             is com.wingedsheep.engine.core.VenturedIntoDungeonEvent -> VENTURED_LIST
             is com.wingedsheep.engine.core.DungeonCompletedEvent -> DUNGEON_COMPLETED_LIST
+            is com.wingedsheep.engine.core.VariantDeckEvent ->
+                if (event.kind == com.wingedsheep.sdk.scripting.VariantEventKind.ROLL) VARIANT_DECK_LIST + DIE_ROLLED_LIST
+                else VARIANT_DECK_LIST
             is com.wingedsheep.engine.core.InitiativeTakenEvent -> DESIGNATION_TAKEN_LIST
             is com.wingedsheep.engine.core.MonarchChangedEvent -> DESIGNATION_TAKEN_LIST
             is com.wingedsheep.engine.core.ClashedEvent -> CLASHED_LIST
@@ -492,6 +503,7 @@ class TriggerIndex(
             is com.wingedsheep.engine.core.PermanentConnivedEvent -> CONNIVED_LIST
             is com.wingedsheep.engine.core.CreatureFoughtEvent -> FOUGHT_LIST
             is com.wingedsheep.engine.core.ExploitedEvent -> EXPLOITED_LIST
+            is com.wingedsheep.engine.core.StickerPlacedEvent -> STICKER_PLACED_LIST
             is com.wingedsheep.engine.core.CoinFlipEvent -> COIN_FLIPPED_LIST
             is com.wingedsheep.engine.core.DieRolledEvent -> DIE_ROLLED_LIST
             is com.wingedsheep.engine.core.DiceRolledEvent -> DIE_ROLLED_LIST
@@ -543,7 +555,6 @@ class TriggerIndex(
             is com.wingedsheep.engine.core.TriggersOrderedAutomaticallyEvent,
             is com.wingedsheep.engine.core.AbilityCounteredEvent,
             is com.wingedsheep.engine.core.AbilityFizzledEvent,
-            is com.wingedsheep.engine.core.AbilityResolvedEvent,
             is com.wingedsheep.engine.core.AttackerOrderDeclaredEvent,
             is com.wingedsheep.engine.core.RemovedFromCombatEvent,
             is com.wingedsheep.engine.core.AttackDefenderChangedEvent,
@@ -647,6 +658,7 @@ class TriggerIndex(
         private val VOTING_FINISHED_LIST = listOf(TriggerCategory.VOTING_FINISHED)
         private val VENTURED_LIST = listOf(TriggerCategory.VENTURED)
         private val DUNGEON_COMPLETED_LIST = listOf(TriggerCategory.DUNGEON_COMPLETED)
+        private val VARIANT_DECK_LIST = listOf(TriggerCategory.VARIANT_DECK)
         private val DESIGNATION_TAKEN_LIST = listOf(TriggerCategory.DESIGNATION_TAKEN)
         private val CLASHED_LIST = listOf(TriggerCategory.CLASHED)
         private val SCRIED_LIST = listOf(TriggerCategory.SCRIED)
@@ -666,6 +678,7 @@ class TriggerIndex(
         private val CONNIVED_LIST = listOf(TriggerCategory.CONNIVED)
         private val FOUGHT_LIST = listOf(TriggerCategory.FOUGHT)
         private val EXPLOITED_LIST = listOf(TriggerCategory.EXPLOITED)
+        private val STICKER_PLACED_LIST = listOf(TriggerCategory.STICKER_PLACED)
         private val COIN_FLIPPED_LIST = listOf(TriggerCategory.COIN_FLIPPED)
         private val DIE_ROLLED_LIST = listOf(TriggerCategory.DIE_ROLLED)
         private val TRAINED_LIST = listOf(TriggerCategory.TRAINED)

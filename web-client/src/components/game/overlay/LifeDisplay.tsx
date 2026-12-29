@@ -5,8 +5,9 @@ import { useGameStore } from '@/store/gameStore.ts'
 import type { EntityId, ClientPlayerEffect, ClientCommanderDamage } from '@/types'
 import { useResponsiveContext, getEffectIcon } from '../board/shared'
 import { styles } from '../board/styles'
+import { compactLifeLayout } from '../board/controlLayout'
 import { HoverCardPreview } from '../../ui/HoverCardPreview'
-import { AbilityText } from '../../ui/ManaSymbols'
+import { AbilityText, ManaSymbol } from '../../ui/ManaSymbols'
 import { TheRingBadge } from './TheRingBadge'
 import { isLoneTargetRequirement } from '@/utils/targeting.ts'
 import { EmoteBubble } from '../../tableTalk/EmoteBubble'
@@ -25,6 +26,7 @@ export function LifeDisplay({
   playerName,
   spectatorMode = false,
   poisonCounters = 0,
+  ticketCounters = 0,
   energyCounters = 0,
   radCounters = 0,
   experienceCounters = 0,
@@ -44,6 +46,7 @@ export function LifeDisplay({
   poisonCounters?: number
   /** Current energy counter total (Kaladesh block onward, CR 107.14). No badge when 0. */
   energyCounters?: number
+  ticketCounters?: number
   radCounters?: number
   /** Current experience counter total (CR 122.1 — a counter on a player). No badge when 0. */
   experienceCounters?: number
@@ -252,7 +255,7 @@ export function LifeDisplay({
   // step strip leaves them no room) — show a small name *under* the orb
   // instead, and drop the role tag (left/right position already says who's
   // who).
-  const compactName = responsive.isMobile
+  const compactName = compactLifeLayout(responsive.viewportWidth)
   // A seat with an account portrait shows it as a hero medallion: a little larger than the plain orb,
   // the face left uncovered, and the life total on a plate across its lower rim. A team orb speaks
   // for two seats (2HG shared life), so it shows none.
@@ -415,7 +418,7 @@ export function LifeDisplay({
         </div>
         {isPlayer && !compactName && nameLabel}
         {/* Emotes are sent from beside your own orb; spectators have nothing to say. */}
-        {isPlayer && !spectatorMode && <EmotePicker />}
+        {isPlayer && !spectatorMode && !compactName && <EmotePicker />}
       </div>
 
       {compactName && (
@@ -423,7 +426,7 @@ export function LifeDisplay({
           title={playerName}
           style={{
             marginTop: 2,
-            maxWidth: 64,
+            maxWidth: responsive.viewportWidth < 360 ? 48 : 64,
             fontSize: 9,
             fontWeight: 700,
             letterSpacing: 0,
@@ -524,6 +527,14 @@ export function LifeDisplay({
         <div title="Radiation: at this player's precombat main phase, they mill this many cards. Each nonland costs 1 life and removes a rad counter."
           style={{ marginTop: 4, color: '#a3e635', fontSize: 11, fontWeight: 800 }}>
           ☢ {radCounters} RAD
+        </div>
+      )}
+      {ticketCounters > 0 && (
+        <div
+          title={`${ticketCounters} ticket counter${ticketCounters === 1 ? '' : 's'}`}
+          style={{ display: 'flex', alignItems: 'center', gap: 3, marginTop: 4, fontSize: 12, fontWeight: 800, color: '#f6abda' }}
+        >
+          <ManaSymbol symbol="TK" size={16} /> {ticketCounters}
         </div>
       )}
       {energyCounters > 0 && (

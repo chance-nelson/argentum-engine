@@ -2,23 +2,11 @@ package com.wingedsheep.mtg.sets.definitions.`5dn`.cards
 
 import com.wingedsheep.sdk.dsl.Costs
 import com.wingedsheep.sdk.dsl.Effects
+import com.wingedsheep.sdk.dsl.Targets
 import com.wingedsheep.sdk.dsl.card
 import com.wingedsheep.sdk.model.Rarity
 import com.wingedsheep.sdk.scripting.PlayersRevealTopOfLibrary
-import com.wingedsheep.sdk.dsl.Targets
 
-/**
- * Lantern of Insight — Fifth Dawn #135 (canonical / earliest real printing, 2004)
- * {1} · Artifact
- *
- * Players play with the top card of their libraries revealed.
- * {T}, Sacrifice this artifact: Target player shuffles.
- *
- * The static half is the engine's own [PlayersRevealTopOfLibrary] — the all-players sibling of
- * `RevealTopOfLibrary`, so the reveal is public and information-only, granting no further permission.
- * The activated half is a plain [Effects.ShuffleLibrary] on a chosen player, which is what the
- * printed "Target player shuffles" abbreviates.
- */
 val LanternOfInsight = card("Lantern of Insight") {
     manaCost = "{1}"
     colorIdentity = ""
@@ -32,15 +20,18 @@ val LanternOfInsight = card("Lantern of Insight") {
 
     activatedAbility {
         cost = Costs.Composite(Costs.Tap, Costs.SacrificeSelf)
-        val player = target(Targets.Player)
-        effect = Effects.ShuffleLibrary(target = player)
-        description = "Target player shuffles"
+        val t = target(Targets.Player)
+        effect = Effects.ShuffleLibrary(t)
     }
 
     metadata {
         rarity = Rarity.UNCOMMON
         collectorNumber = "135"
         artist = "Greg Hildebrandt"
+        flavorText = "Each eye sees a different possibility for tomorrow."
         imageUri = "https://cards.scryfall.io/normal/front/c/b/cb0e4c78-75fe-4692-b177-974b148f0614.jpg?1783944378"
+        ruling("2013-04-15", "The top card of your library isn't in your hand, so you can't suspend it, cycle it, discard it, or activate any of its activated abilities.")
+        ruling("2013-04-15", "If the top card of your library changes while you're casting a spell, playing a land, or activating an ability, the new top card won't be revealed until you finish doing so.")
+        ruling("2013-04-15", "When playing with the top card of your library revealed, if an effect tells you to draw several cards, reveal each one before you draw it.")
     }
 }

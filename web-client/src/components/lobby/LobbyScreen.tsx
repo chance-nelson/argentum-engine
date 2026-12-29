@@ -16,9 +16,11 @@
  * Table to Free-for-All without backing out to the home screen, because the axis rows are the same
  * rows on both kinds and `axisChoices.ts` knows which ones need the lobby recreating.
  */
+import type { SupplementaryDecks } from '@/types/supplementaryDecks'
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useGameStore } from '@/store/gameStore'
 import type { LobbyState } from '@/store/slices/types'
+import type { CommanderVariant } from '@/types/messages'
 import type { PrintingRef } from '@/types'
 import { serializePrintings } from '@/store/deckLibrary'
 import { randomBackground } from '@/utils/background'
@@ -52,6 +54,8 @@ import {
   eventCaption,
 } from './LobbyAxes'
 import { SettingsGroup } from './SettingsGroup'
+import { FreeMulligansRow } from './FreeMulligansRow'
+import { freeMulliganLabel } from './freeMulligans'
 import lobby from './Lobby.module.css'
 import { GROUP_IDS, groupLabel, groupTopicId } from './settingsGroups'
 import { LobbyAxisSummary } from './LobbyAxisSummary'
@@ -65,8 +69,27 @@ import { useCaptureRecipe } from './useCaptureRecipe'
 import { useLobbyCommands } from './useLobbyCommands'
 import styles from '../ui/GameUI.module.css'
 
+const commanderVariants: Record<CommanderVariant, { name: string; detail: string }> = {
+  NONE: { name: 'None', detail: '' },
+  MARCH_OF_THE_MACHINE: {
+    name: 'March of the Machine',
+    detail: 'Planechase with a shared deck of 45 planes and four random phenomena. Roll the planar die during your main phase.',
+  },
+  DOCTOR_WHO: {
+    name: 'Doctor Who',
+    detail: 'Planechase with a shared deck of 36 planes and four phenomena. Roll the planar die during your main phase.',
+  },
+  ARCHENEMY: {
+    name: 'Duskmourn',
+    detail: 'Archenemy with 40 schemes. Both players start at 60 life. The host goes first and sets a scheme in motion each turn.',
+  },
+}
+
 export function LobbyScreen() {
   const quickLobby = useGameStore((s) => s.quickGameLobbyState)
+  const setVariant = useGameStore((s) => s.setQuickGameCommanderVariant)
+  const variant = quickLobby?.commanderVariant ?? 'NONE'
+
   const lobbyState = useGameStore((s) => s.lobbyState)
   const aiEnabled = useGameStore((s) => s.aiEnabled)
   const playerId = useGameStore((s) => s.playerId)
@@ -210,6 +233,8 @@ export function LobbyScreen() {
   }
 
   const showSettings = view.isWaiting && view.isHost
+  const freeMulligans = quickLobby ? quickLobby.freeMulligans : lobbyState?.settings.freeMulligans
+  const casualCommander = view.axes.rules === 'COMMANDER' && !view.ranked.on
   const isMomir = view.axes.cards.kind === 'MOMIR'
 
   return (
@@ -233,6 +258,14 @@ export function LobbyScreen() {
           </div>
           <p className={lobby.subtitle}>{view.subtitle}</p>
           <LobbyAxisSummary axes={view.axes} jumpstart={Boolean(lobbyState?.settings.jumpstartActive)} ante={view.ante.on} />
+          {casualCommander && freeMulligans != null && (
+            <p className={lobby.subtitle}>{freeMulliganLabel(freeMulligans)} per player</p>
+          )}
+          {variant !== 'NONE' && (
+            <p className={lobby.subtitle}>
+              <strong>{commanderVariants[variant].name}</strong> · {commanderVariants[variant].detail}
+            </p>
+          )}
           {view.isWaiting && view.isHost && (
             <button
               type="button"
@@ -443,6 +476,41 @@ export function LobbyScreen() {
               const rows: ReactNode[] = []
               if (id === 'CARDS') rows.push(<CardsAxisBody key="axis" view={view} commands={commands} jumpstart={Boolean(lobbyState?.settings.jumpstartActive)} />)
               if (id === 'RULES') rows.push(<RulesAxisBody key="axis" view={view} commands={commands} />)
+              if (id === 'RULES' && casualCommander && !quickLobby?.matchmade) {
+                rows.push(
+                  <FreeMulligansRow
+                    key="free-mulligans"
+                    count={freeMulligans}
+                    onChange={commands.setFreeMulligans}
+                  />,
+                )
+              }
+              if (id === 'RULES' && quickLobby?.rules === 'COMMANDER' && !quickLobby.ranked && !quickLobby.matchmade) {
+                rows.push(
+                  <div key="variants" className={styles.settingsRow}>
+                    <span>Variant deck</span>
+                    <div className={styles.variantGroup}>
+                      <div className={styles.settingsButtons} role="group" aria-label="Commander variant">
+                        {(Object.keys(commanderVariants) as CommanderVariant[]).map((key) => (
+                          <button
+                            key={key}
+                            type="button"
+                            className={`${styles.settingsButton} ${variant === key ? styles.settingsButtonActive : ''}`}
+                            aria-pressed={variant === key}
+                            onClick={() => setVariant(key)}
+                            title={commanderVariants[key].detail}
+                          >
+                            {commanderVariants[key].name}
+                          </button>
+                        ))}
+                      </div>
+                      <div className={styles.variantCaption}>
+                        {commanderVariants[variant].detail || 'Choose a Planechase deck or play Archenemy with Duskmourn schemes.'}
+                      </div>
+                    </div>
+                  </div>,
+                )
+              }
               // Ante is a rules variant (CR 407) — it changes what's at stake, not who sits where.
               if (id === 'RULES' && view.ante.available) {
                 rows.push(
@@ -924,6 +992,7 @@ function QuickGameDeckPicker({
   const pendingCommanderRef = useRef<string | null>(null)
   const pendingSecondCommanderRef = useRef<string | null>(null)
   const pendingSideboardRef = useRef<Record<string, number>>({})
+  const pendingSupplementsRef = useRef<SupplementaryDecks>({})
   const pendingCompanionRef = useRef<string | null>(null)
   const pendingFormatRef = useRef<string | null>(null)
   const pendingPrintingsRef = useRef<Readonly<Record<string, PrintingRef>>>({})
@@ -939,13 +1008,14 @@ function QuickGameDeckPicker({
       companion?: string | null,
       deckFormat?: string | null,
       printings: Readonly<Record<string, PrintingRef>> = {},
+      supplements: SupplementaryDecks = {},
     ) => {
       // The commanders, the sideboard, the companion and the chosen art ride in the dedupe key, so
       // swapping any of them on otherwise-identical deck contents still resubmits — editing only
       // the sideboard is a real change.
       const board = sideboard ?? {}
       const key =
-        `${serializeDeck(deckList)}|${commander ?? ''}+${secondCommander ?? ''}|${serializeDeck(board)}|${companion ?? ''}|${deckFormat ?? ''}|${serializePrintings(printings)}`
+        `${serializeDeck(deckList)}|${commander ?? ''}+${secondCommander ?? ''}|${serializeDeck(board)}|${companion ?? ''}|${deckFormat ?? ''}|${serializePrintings(printings)}|${JSON.stringify(supplements)}`
       if (key === lastSubmittedKeyRef.current) return
       pendingDeckRef.current = deckList
       pendingCommanderRef.current = commander ?? null
@@ -953,6 +1023,7 @@ function QuickGameDeckPicker({
       pendingSideboardRef.current = board
       pendingCompanionRef.current = companion ?? null
       pendingFormatRef.current = deckFormat ?? null
+      pendingSupplementsRef.current = supplements
       pendingPrintingsRef.current = printings
       if (debounceRef.current !== null) window.clearTimeout(debounceRef.current)
       onSubmitPendingChange(true)
@@ -967,10 +1038,10 @@ function QuickGameDeckPicker({
         const pendingFormat = pendingFormatRef.current
         const pendingPrintings = pendingPrintingsRef.current
         const pendingKey =
-          `${serializeDeck(pending)}|${pendingCmdr ?? ''}+${pendingSecond ?? ''}|${serializeDeck(pendingSide)}|${pendingCompanion ?? ''}|${pendingFormat ?? ''}|${serializePrintings(pendingPrintings)}`
+          `${serializeDeck(pending)}|${pendingCmdr ?? ''}+${pendingSecond ?? ''}|${serializeDeck(pendingSide)}|${pendingCompanion ?? ''}|${pendingFormat ?? ''}|${serializePrintings(pendingPrintings)}|${JSON.stringify(pendingSupplementsRef.current)}`
         if (pendingKey === lastSubmittedKeyRef.current) return
         lastSubmittedKeyRef.current = pendingKey
-        submitDeck(pending, pendingCmdr, pendingSide, pendingSecond, pendingCompanion, pendingFormat, pendingPrintings)
+        submitDeck(pending, pendingCmdr, pendingSide, pendingSecond, pendingCompanion, pendingFormat, pendingPrintings, pendingSupplementsRef.current)
       }, 250)
     },
     [submitDeck, onSubmitPendingChange],
@@ -988,14 +1059,14 @@ function QuickGameDeckPicker({
       const pendingFormat = pendingFormatRef.current
       const pendingPrintings = pendingPrintingsRef.current
       const pendingKey = pending
-        ? `${serializeDeck(pending)}|${pendingCmdr ?? ''}+${pendingSecond ?? ''}|${serializeDeck(pendingSide)}|${pendingCompanion ?? ''}|${pendingFormat ?? ''}|${serializePrintings(pendingPrintings)}`
+        ? `${serializeDeck(pending)}|${pendingCmdr ?? ''}+${pendingSecond ?? ''}|${serializeDeck(pendingSide)}|${pendingCompanion ?? ''}|${pendingFormat ?? ''}|${serializePrintings(pendingPrintings)}|${JSON.stringify(pendingSupplementsRef.current)}`
         : null
       if (pending && pendingKey !== lastSubmittedKeyRef.current) {
         // Recorded like any other submission, so a remount (StrictMode's, or the picker's) that
         // re-emits the same deck doesn't send it again — once the game has started, that second
         // send lands on a lobby that no longer exists.
         lastSubmittedKeyRef.current = pendingKey
-        submitDeck(pending, pendingCmdr, pendingSide, pendingSecond, pendingCompanion, pendingFormat, pendingPrintings)
+        submitDeck(pending, pendingCmdr, pendingSide, pendingSecond, pendingCompanion, pendingFormat, pendingPrintings, pendingSupplementsRef.current)
       }
     }
   }, [submitDeck])
@@ -1105,6 +1176,7 @@ function PremadeDeckPickerPanel({
   const [pendingCommander, setPendingCommander] = useState<string | null>(null)
   const [pendingSecondCommander, setPendingSecondCommander] = useState<string | null>(null)
   const [pendingSideboard, setPendingSideboard] = useState<Record<string, number>>({})
+  const [pendingSupplements, setPendingSupplements] = useState<SupplementaryDecks>({})
   const [pendingCompanion, setPendingCompanion] = useState<string | null>(null)
   const [pendingPrintings, setPendingPrintings] = useState<Readonly<Record<string, PrintingRef>>>({})
   const [isValid, setIsValid] = useState(false)
@@ -1119,8 +1191,10 @@ function PremadeDeckPickerPanel({
       companion?: string | null,
       _deckFormat?: string | null,
       printings: Readonly<Record<string, PrintingRef>> = {},
+      supplements: SupplementaryDecks = {},
     ) => {
       setPendingDeck(deck)
+      setPendingSupplements(supplements)
       setPendingPrintings(printings)
       setPendingCompanion(companion ?? null)
       setPendingCommander(commander ?? null)
@@ -1149,11 +1223,11 @@ function PremadeDeckPickerPanel({
       pendingSideboard,
       isCommanderShape ? pendingSecondCommander : null,
       pendingCompanion,
-      pendingPrintings,
+      pendingPrintings, pendingSupplements,
     )
   }, [
     autoSubmit, hasSubmitted, canSubmit, submitLobbyDeck, pendingDeck, isCommanderShape, pendingCommander,
-    pendingSecondCommander, pendingSideboard, pendingCompanion, pendingPrintings,
+    pendingSecondCommander, pendingSideboard, pendingCompanion, pendingPrintings, pendingSupplements,
   ])
 
   if (hasSubmitted) {
@@ -1196,7 +1270,7 @@ function PremadeDeckPickerPanel({
             pendingSideboard,
             isCommanderShape ? pendingSecondCommander : null,
             pendingCompanion,
-            pendingPrintings,
+            pendingPrintings, pendingSupplements,
           )}
           disabled={!canSubmit}
           title={

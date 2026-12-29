@@ -368,9 +368,7 @@ internal class AffectsFilterResolver(
                         ControllerPredicate.ControlledByOpponent ->
                             entityController != null && controller != null && state.areOpponents(entityController, controller)
                         ControllerPredicate.ControlledByAny -> true
-                        // Turn-scoped floating restrictions (Sandswirl Wanderglyph's "they can't
-                        // attack ... this turn" via a CantAttackGroup over the active player's
-                        // creatures). Unknown leaves fail OPEN in evaluateWith, so leaving this
+                        // Turn-scoped floating restrictions over the active player's creatures. Unknown leaves fail OPEN in evaluateWith, so leaving this
                         // unhandled silently matched every creature.
                         is ControllerPredicate.ControlledByDesignationHolder -> entityController == state.designationHolder(leaf.designation)
                         ControllerPredicate.ControlledByActivePlayer -> entityController == state.activePlayerId
@@ -386,7 +384,9 @@ internal class AffectsFilterResolver(
                         // Answered by the evaluator's shared player leaf; it must never fail open, or
                         // a one-player restriction would bind every controller's creatures.
                         is ControllerPredicate.ControlledByReferencedPlayer -> when (val ref = leaf.target) {
-                            is EffectTarget.SpecificEntity -> entityController == ref.entityId
+                            is EffectTarget.SpecificEntity -> if (leaf.opponentOf)
+                                entityController != null && state.areOpponents(entityController, ref.entityId)
+                            else entityController == ref.entityId
                             else -> if (entityController == null) false else relationalContext?.let { ctx ->
                                 relationalEvaluator.playerMatchesControlLeaf(
                                     state, relationalProjection, entityController, leaf, ctx
@@ -412,9 +412,13 @@ internal class AffectsFilterResolver(
 
             fun matchesPredicate(predicate: CardPredicate): Boolean = when (predicate) {
                 is CardPredicate.NameEqualsChosenComponent -> {
-                    val choice = state.getEntity(sourceId)?.get<CastChoicesComponent>()?.chosen?.get(predicate.slot)
+                    val source = state.getEntity(sourceId)
+                    val choice = source?.get<CastChoicesComponent>()?.chosen?.get(predicate.slot)
                     !isFaceDown && choice is ChoiceValue.TextChoice &&
-                        ObjectNames.share(ObjectNames.of(container, projected?.name), choice.text)
+                        (ObjectNames.share(ObjectNames.of(container, projected?.name), choice.text) ||
+                            (projected?.hasNonlegendaryCreatureNames == true &&
+                                choice.text in source?.get<com.wingedsheep.engine.core.ConspiracyComponent>()
+                                    ?.nonlegendaryCreatureNames.orEmpty()))
                 }
                 CardPredicate.HasChosenColor -> sourceChosenColor?.name?.let { it in colors } == true
                 is CardPredicate.And -> predicate.predicates.all(::matchesPredicate)
@@ -425,6 +429,7 @@ internal class AffectsFilterResolver(
                 // projection, so the reference's layer-4/5 types and colors are the ones seen here.
                 // "With no abilities" reads the same snapshot, plus the grants kept outside the layers.
                 CardPredicate.HasNoAbilities,
+                is CardPredicate.InDraftRecord,
                 is CardPredicate.CompareNumericProperty,
                 is CardPredicate.SharesColorWith,
                 is CardPredicate.SharesCreatureTypeWith -> relationalEvaluator.matchesCardPredicate(
@@ -560,9 +565,7 @@ internal class AffectsFilterResolver(
             sourceController != null && defenderId != null && (
                 defenderId == sourceController ||
                     (
-                        state.getEntity(defenderId)
-                            ?.get<com.wingedsheep.engine.state.components.identity.ControllerComponent>()
-                            ?.playerId == sourceController &&
+                        projectedController(state, defenderId, projectedValues) == sourceController &&
                             state.getEntity(defenderId)
                                 ?.get<com.wingedsheep.engine.state.components.identity.CardComponent>()
                                 ?.typeLine?.cardTypes
@@ -651,16 +654,16 @@ internal class AffectsFilterResolver(
         // by a filter the bare Scope.AttachedTo can't carry (Animate Artifact's "as long as enchanted
         // artifact isn't a creature"), and its mirror "an Aura/Equipment attached to this". Resolved
         // with the rest of the filter. Fails closed with no source in scope.
+        StatePredicate.PhasedOutBySource -> state.wasPhasedOutBy(entityId, sourceId)
         StatePredicate.IsAttachedToBySource -> sourceId != null && state.getEntity(sourceId)
             ?.get<com.wingedsheep.engine.state.components.battlefield.AttachedToComponent>()
             ?.targetId == entityId
         StatePredicate.IsAttachedToSource -> sourceId != null && container
             .get<com.wingedsheep.engine.state.components.battlefield.AttachedToComponent>()
             ?.targetId == sourceId
-        // Source-relative: "the source permanent itself" — for a group static projecting onto
-        // its own source, use GroupFilter's Scope.Self instead. Only meaningful in point-of-use
-        // checks (activation legality) via PredicateEvaluator. Never match here.
-        StatePredicate.IsSource -> false
+        // Scope.Self covers a lone source. A union ("this and those creatures") may
+        // include that same source as just one branch, once even if both branches match.
+        StatePredicate.IsSource -> sourceId == entityId
         // No granter context during projection — granter-relative exclusion is resolution-time only.
         StatePredicate.IsGrantingPermanent -> false
         // No trigger context during projection — triggering-entity exclusion is targeting-time only.
@@ -922,6 +925,7 @@ internal class AffectsFilterResolver(
         // not a layer modification, so it reads off base state and is stable for the whole
         // projection pass. That is what lets "as long as this creature is renowned, it has menace"
         // (Goblin Glory Chaser) be a plain conditional static.
+        is StatePredicate.InSector -> state.sectorOf(entityId) == predicate.sector
         StatePredicate.IsRenowned ->
             container.has<com.wingedsheep.engine.state.components.battlefield.RenownedComponent>()
         // Monstrous (CR 701.37b) — component-backed like renowned, which is what lets "as long as
@@ -969,6 +973,8 @@ internal class AffectsFilterResolver(
             val counters = container.get<CountersComponent>()
             counters != null && counters.counters.values.any { it > 0 }
         }
+        is StatePredicate.HasSticker ->
+            container.get<com.wingedsheep.engine.state.components.identity.StickersComponent>()?.has(predicate.kind) == true
         is StatePredicate.HasCounter -> {
             val counters = container.get<CountersComponent>()
             counters != null && counters.getCount(predicate.counterType) >= predicate.minCount
@@ -1139,7 +1145,7 @@ internal class AffectsFilterResolver(
         is CardPredicate.HasColor -> predicate.color.name in colors
         is CardPredicate.NotColor -> predicate.color.name !in colors
         // Handled by the source-aware matcher in resolveGenericFilter.
-        CardPredicate.HasChosenColor -> false
+        is CardPredicate.InDraftRecord, CardPredicate.HasChosenColor -> false
         CardPredicate.IsColorless -> colors.isEmpty()
         CardPredicate.IsColored -> colors.isNotEmpty()
         CardPredicate.IsMulticolored -> colors.size > 1
@@ -1190,7 +1196,7 @@ internal class AffectsFilterResolver(
         is CardPredicate.ToughnessEqualsDynamic -> false
         is CardPredicate.PowerGreaterThanEntity -> false
         is CardPredicate.PowerAtMostEntity -> false
-        is CardPredicate.CouldAttachTo -> false
+        is CardPredicate.HasEnchantAbility, is CardPredicate.CouldAttachTo -> false
         CardPredicate.CouldProduceColorlessMana -> false
         is CardPredicate.PowerLessThanEntity -> false
         is CardPredicate.CompareNumericProperty -> false
@@ -1211,7 +1217,9 @@ internal class AffectsFilterResolver(
             if (isFaceDown) false
             else card.manaCost.coloredSymbolCount(predicate.colors.toSet()) >= predicate.min
         // Face-down objects have no name (CR 708.2).
-        is CardPredicate.NameEquals -> !isFaceDown && ObjectNames.share(ObjectNames.of(container, projected?.name), predicate.name)
+        is CardPredicate.NameEquals -> !isFaceDown &&
+            (ObjectNames.share(ObjectNames.of(container, projected?.name), predicate.name) ||
+                (predicate.nonlegendaryCreatureName && projected?.hasNonlegendaryCreatureNames == true))
         // Room-name distinctness is a resolution-time search filter, not a continuous/static
         // affects-filter concern.
         CardPredicate.NameNotSharedWithControlledRoom -> false
@@ -1323,6 +1331,7 @@ internal fun readsSubtypes(filter: AffectsFilter): Boolean =
             ))
 
 private fun readsSubtypes(predicate: CardPredicate): Boolean = when (predicate) {
+    is CardPredicate.InDraftRecord -> predicate.field == com.wingedsheep.sdk.model.DraftField.SUBTYPE
     is CardPredicate.HasSubtype, is CardPredicate.NotSubtype, is CardPredicate.HasAnyOfSubtypes,
     is CardPredicate.HasBasicLandType, CardPredicate.HasChosenSubtype, is CardPredicate.HasSubtypeFromVariable,
     is CardPredicate.HasSubtypeInStoredList, is CardPredicate.HasSubtypeInEachStoredGroup,

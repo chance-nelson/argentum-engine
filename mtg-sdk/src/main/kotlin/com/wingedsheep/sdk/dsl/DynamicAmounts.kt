@@ -35,6 +35,9 @@ import com.wingedsheep.sdk.scripting.values.TurnTracker
  * ```
  */
 object DynamicAmounts {
+    /** A number noted while drafting. */
+    fun draftCount(ability: com.wingedsheep.sdk.model.DraftAbility): DynamicAmount = DynamicAmount.DraftCount(ability)
+
     /** Graveyard order is oldest first; newly arrived cards are above older cards. */
     fun cardsAboveInGraveyard(entity: EffectTarget.SingleEntity = EffectTarget.Self,
                              filter: GameObjectFilter = GameObjectFilter.Any): DynamicAmount =
@@ -227,11 +230,11 @@ object DynamicAmounts {
     fun triggerRecipientToughness(): DynamicAmount =
         DynamicAmount.ContextProperty(ContextPropertyKey.TRIGGER_RECIPIENT_TOUGHNESS)
 
-    /** The life gained by the triggering event. */
     /** The current (possibly modified) life gain being replaced. */
     fun replacementLifeGainAmount(): DynamicAmount =
         DynamicAmount.VariableReference(com.wingedsheep.sdk.scripting.ReplaceLifeGainWith.AMOUNT)
 
+    /** The life gained by the triggering event. */
     fun triggerLifeGained(): DynamicAmount = DynamicAmount.ContextProperty(ContextPropertyKey.TRIGGER_LIFE_GAINED)
 
     /** The life lost by the triggering event. */
@@ -239,6 +242,9 @@ object DynamicAmounts {
 
     /** The number of cards discarded by the triggering event. */
     fun triggerDiscardCount(): DynamicAmount = DynamicAmount.ContextProperty(ContextPropertyKey.TRIGGER_DISCARD_COUNT)
+
+    /** The most stored dice on the resolving source that share one result. */
+    fun mostMatchingStoredDice(): DynamicAmount = DynamicAmount.ContextProperty(ContextPropertyKey.MOST_MATCHING_STORED_DICE)
 
     /** The final result of the die roll that triggered this ability. */
     fun triggerDieResult(): DynamicAmount = DynamicAmount.ContextProperty(ContextPropertyKey.TRIGGER_DIE_RESULT)
@@ -369,6 +375,10 @@ object DynamicAmounts {
         fun minToughness(): DynamicAmount = aggregate(Aggregation.MIN, CardNumericProperty.TOUGHNESS)
 
         fun sumPower(): DynamicAmount = aggregate(Aggregation.SUM, CardNumericProperty.POWER)
+
+        fun sumStickerPower(): DynamicAmount = aggregate(Aggregation.SUM, CardNumericProperty.STICKER_POWER)
+
+        fun sumStickerToughness(): DynamicAmount = aggregate(Aggregation.SUM, CardNumericProperty.STICKER_TOUGHNESS)
 
         fun sumToughness(): DynamicAmount = aggregate(Aggregation.SUM, CardNumericProperty.TOUGHNESS)
 
@@ -1069,6 +1079,10 @@ object DynamicAmounts {
     fun cardsDrawnThisTurn(player: Player = Player.You): DynamicAmount =
         DynamicAmount.TurnTracking(player, TurnTracker.CARDS_DRAWN)
 
+    /** Cards drawn during the preceding turn, including draws on another player's turn. */
+    fun cardsDrawnLastTurn(player: Player = Player.You): DynamicAmount =
+        DynamicAmount.TurnTracking(player, TurnTracker.CARDS_DRAWN_LAST_TURN)
+
     /**
      * The number of dilemmas [player] has faced this turn — one per time they chose one or more
      * modes for a spell or ability (Captain Benjamin Sisko).
@@ -1114,6 +1128,12 @@ object DynamicAmounts {
     /** The number of different bending kinds [player] has performed this turn (Avatar). */
     fun distinctBendsThisTurn(player: Player = Player.You): DynamicAmount =
         DynamicAmount.TurnTracking(player, TurnTracker.DISTINCT_BENDS)
+
+    fun attractionsVisitedThisTurn(player: Player = Player.You): DynamicAmount =
+        DynamicAmount.TurnTracking(player, TurnTracker.ATTRACTIONS_VISITED)
+
+    fun diceRolledThisTurn(player: Player = Player.You, result: Int? = null): DynamicAmount =
+        DynamicAmount.TurnTracking(player, TurnTracker.DICE_ROLLED, dieResult = result)
 
     /**
      * Artifacts put into a graveyard from the battlefield this turn. Defaults to [Player.Each] —
@@ -1233,8 +1253,9 @@ object DynamicAmounts {
      */
     fun permanentsEnteredUnderControlThisTurn(
         filter: GameObjectFilter,
-        player: Player = Player.You
-    ): DynamicAmount = DynamicAmount.PermanentsEnteredUnderControlThisTurn(player, filter)
+        player: Player = Player.You,
+        excludeSource: Boolean = false
+    ): DynamicAmount = DynamicAmount.PermanentsEnteredUnderControlThisTurn(player, filter, excludeSource)
 
     /**
      * "The number of [cardType]s that entered the battlefield under [player]'s control last turn" —
@@ -1294,6 +1315,9 @@ object DynamicAmounts {
      */
     fun cardsPutIntoGraveyardFromHandThisTurn(player: Player = Player.You): DynamicAmount =
         DynamicAmount.TurnTracking(player, TurnTracker.CARDS_PUT_INTO_GRAVEYARD_FROM_HAND)
+
+    fun cardsPutIntoGraveyardNotFromBattlefieldThisTurn(player: Player = Player.You): DynamicAmount =
+        DynamicAmount.TurnTracking(player, TurnTracker.CARDS_PUT_INTO_GRAVEYARD_NOT_FROM_BATTLEFIELD)
 
     /**
      * "The number of cards put into [player]'s graveyard from anywhere this turn" (Fraying Sanity,

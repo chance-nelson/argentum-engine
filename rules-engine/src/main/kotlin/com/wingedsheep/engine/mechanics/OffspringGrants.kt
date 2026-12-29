@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.mechanics
 
+import com.wingedsheep.engine.state.components.identity.hasHiddenText
 import com.wingedsheep.engine.event.GrantedKeywordAbility
 import com.wingedsheep.engine.handlers.EffectContext
 import com.wingedsheep.engine.handlers.PredicateContext
@@ -10,7 +11,6 @@ import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.battlefield.liveStaticAbilities
 import com.wingedsheep.engine.state.components.identity.CardComponent
-import com.wingedsheep.engine.state.components.identity.FaceDownComponent
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.model.CardDefinition
 import com.wingedsheep.sdk.model.EntityId
@@ -48,7 +48,7 @@ object OffspringGrants {
         return buildList {
             for (granterId in state.controlledBattlefield(casterId)) {
                 val granter = state.getEntity(granterId) ?: continue
-                if (granter.has<FaceDownComponent>() || projected.hasLostAllAbilities(granterId)) continue
+                if (granter.hasHiddenText || projected.hasLostAllAbilities(granterId)) continue
                 val def = granter.get<CardComponent>()?.let { cardRegistry.getCard(it.cardDefinitionId) } ?: continue
                 for (ability in def.liveStaticAbilities(state, granterId)) {
                     when (ability) {
@@ -65,10 +65,15 @@ object OffspringGrants {
         }
     }
 
+    /** Match a grant against the type and mana cost of the face being cast. */
+    internal fun spellForOptionalCosts(cardDef: CardDefinition, faceIndex: Int?): CardDefinition =
+        faceIndex?.let { cardDef.cardFaces.getOrNull(it) }
+            ?.let { cardDef.copy(typeLine = it.typeLine, manaCost = it.manaCost, cardFaces = emptyList()) } ?: cardDef
+
     /**
      * Every optional additional cost [casterId] may declare while casting [cardId]: the card's
      * printed ones, in printed order and at the price "buyback costs cost {2} less" leaves them
-     * ([CostCalculator.effectiveOptionalCost]), then one granted offspring at the first matching grant's cost
+     * ([CostCalculator.effectiveOptionalCost]), each granted replicate, then one granted offspring at the first matching grant's cost
      * (a grant applies when its `spellFilter` matches the spell). [faceIndex] is the face being cast, if any. [grants] defaults to a fresh scan;
      * an enumerator looping over many cards passes the one it computed up front.
      */
@@ -83,22 +88,13 @@ object OffspringGrants {
         grants: List<GrantOffspringToOwnSpells> = grants(state, casterId, cardRegistry, predicateEvaluator),
     ): List<KeywordAbility.OptionalAdditionalCost> {
         val printed = cardDef?.keywordAbilities?.filterIsInstance<KeywordAbility.OptionalAdditionalCost>().orEmpty()
-        // Cast as one of its faces, the spell has only that face's type and mana cost.
-        val spell = faceIndex?.let { cardDef?.cardFaces?.getOrNull(it) }
-            ?.let { cardDef?.copy(typeLine = it.typeLine, manaCost = it.manaCost, cardFaces = emptyList()) } ?: cardDef
+        val spell = cardDef?.let { spellForOptionalCosts(it, faceIndex) }
         val priced = if (spell == null || printed.isEmpty()) printed else {
             val calculator = CostCalculator(cardRegistry, predicateEvaluator)
             printed.map { calculator.effectiveOptionalCost(state, it, spell, casterId, cardId) }
         }
-        // A granted replicate cost may be the spell’s mana cost or a fixed generic cost.
-        val replicate = spell?.let {
-            GrantedKeywordResolver(cardRegistry)
-                .replicateCost(state, casterId, it, cardId)
-        }
-        val available = if (replicate == null) priced
-            else priced + (KeywordAbility.replicate(replicate) as KeywordAbility.OptionalAdditionalCost)
-        // Offspring only does anything on a permanent spell; granting it to an instant would let
-        // the declared slot pick kicker-only effects, which key off any declared slot.
+        val available = if (spell == null) priced else priced + GrantedKeywordResolver(cardRegistry)
+            .replicateCosts(state, casterId, spell, cardId)
         if (grants.isEmpty() || spell?.typeLine?.isPermanent != true) return available
         val context = PredicateContext(controllerId = casterId)
         val grant = grants.firstOrNull {

@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.mechanics.combat
 
+import com.wingedsheep.engine.state.components.identity.hasHiddenText
 import com.wingedsheep.engine.mechanics.includes
 import com.wingedsheep.engine.mechanics.matchesStaticGroup
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
@@ -10,7 +11,6 @@ import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.identity.CardComponent
-import com.wingedsheep.engine.state.components.identity.FaceDownComponent
 import com.wingedsheep.engine.state.components.identity.RoomFaceStatics
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.CompositeStaticAbility
@@ -33,6 +33,7 @@ internal object CombatStaticScan {
         state: GameState,
         registry: CardRegistry,
         predicates: PredicateEvaluator,
+        includePlayerGrants: Boolean = false,
         pick: (StaticAbility) -> T?,
     ): List<Entry<T>> = buildList {
         val projected = state.projectedState
@@ -49,7 +50,7 @@ internal object CombatStaticScan {
         val battlefield = state.getBattlefield()
         for (holder in projected.staticAbilityHolders(state, registry)) {
             val container = state.getEntity(holder) ?: continue
-            if (container.has<FaceDownComponent>() || projected.hasLostAllAbilities(holder)) continue
+            if (container.hasHiddenText || projected.hasLostAllAbilities(holder)) continue
             val card = container.get<CardComponent>() ?: continue
             val definition = registry.getCard(card.cardDefinitionId) ?: continue
             val controller = projected.getController(holder) ?: continue
@@ -58,6 +59,12 @@ internal object CombatStaticScan {
             }
         }
         for (grant in projected.liveStaticGrants) {
+            // Some spells give a player a rule for a changing group of attackers.
+            // A player holds that rule even when its source has left the stack.
+            if (includePlayerGrants && grant.entityId in state.turnOrder) {
+                visit(grant.entityId, grant.entityId, grant.ability)
+                continue
+            }
             if (grant.entityId !in battlefield) continue
             val controller = grant.controllerId ?: projected.getController(grant.entityId) ?: continue
             visit(grant.entityId, controller, grant.ability)

@@ -1,5 +1,6 @@
 package com.wingedsheep.gameserver.persistence.dto
 
+import com.wingedsheep.gameserver.deck.SupplementaryDecks
 import kotlinx.serialization.Serializable
 
 /**
@@ -25,6 +26,9 @@ data class PersistentTournamentLobby(
      */
     val rules: String? = null,
     val boosterCount: Int,
+    val boosterDistribution: Map<String, Int> = emptyMap(),
+    val picksPerRound: Int = 1,
+    val chaosBoosters: Boolean = false,
     val maxPlayers: Int,
     val pickTimeSeconds: Int = 45,
     val gamesPerMatch: Int,
@@ -49,6 +53,8 @@ data class PersistentTournamentLobby(
     val includedSetProducts: Map<String, Set<String>> = emptyMap(),
     // Draft-specific state
     val currentPackNumber: Int = 0,
+    val draftTable: com.wingedsheep.gameserver.lobby.ConspiracyDraft? = null,
+    val unopened: Map<String, List<String>> = emptyMap(),
     val currentPickNumber: Int = 0,
     val playerOrder: List<String> = emptyList(),  // Player IDs in pack-passing order
     // Winston Draft-specific state
@@ -79,6 +85,7 @@ data class PersistentTournamentLobby(
     val ffaGamesPlayed: Int = 0,
     /** Whether the lobby's games are played for ante (CR 407). Absent (false) in older rows. */
     val playingForAnte: Boolean = false,
+    val freeMulligans: Int? = null,
 )
 
 /**
@@ -96,6 +103,9 @@ data class PersistentLobbyPlayer(
     val jumpstartFirstOffers: List<String> = emptyList(),
     val jumpstartSecondOffers: List<String> = emptyList(),
     val cardPoolNames: List<String>,  // Card names only
+    val draftNotes: com.wingedsheep.sdk.model.DraftNotes = com.wingedsheep.sdk.model.DraftNotes(),
+    val draftSelections: com.wingedsheep.gameserver.lobby.DraftSelections = com.wingedsheep.gameserver.lobby.DraftSelections(),
+    val matchDraftSelections: com.wingedsheep.gameserver.lobby.DraftSelections? = null,
     val currentPackNames: List<String>? = null,  // Draft only: current pack cards
     val packQueueNames: List<List<String>> = emptyList(),  // Draft only: queued packs (async passing)
     val submittedDeck: Map<String, Int>?,  // cardName -> count
@@ -103,6 +113,7 @@ data class PersistentLobbyPlayer(
     val isAi: Boolean = false,
     val aiModelOverride: String? = null,
     val submittedSideboard: Map<String, Int> = emptyMap(),  // cardName -> count (outside the game)
+    val supplementary: SupplementaryDecks = SupplementaryDecks(),
     val printings: Map<String, com.wingedsheep.sdk.model.PrintingRef> = emptyMap(),  // cardName -> chosen printing
 )
 

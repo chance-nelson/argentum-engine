@@ -147,6 +147,7 @@ object CardLinter {
         "AddNotedMana",
         "AddDynamicMana",
         "AddOneManaOfEachColorAmong",
+        "AddManaEqualToManaCost",
     )
 
     /**
@@ -946,6 +947,8 @@ object CardLinter {
         put("Clash" to "storeWonAs", write(Space.COLLECTION))
         put("Discover" to "storeDiscoveredAs", write(Space.COLLECTION))
         put("CopyCardIntoCollection" to "storeAs", write(Space.COLLECTION))
+        put("CopyTargetSpell" to "storeCopiesAs", write(Space.COLLECTION))
+        put("CopyCardIntoCollection" to "namedBy", read(Space.CHOSEN))
         put("CopyCollectionIntoCollection" to "storeAs", write(Space.COLLECTION))
         put("ForcePlay" to "storePlayedTo", write(Space.COLLECTION))
         put("CastFromCollectionWithoutPayingCost" to "storeCastTo", write(Space.COLLECTION))
@@ -957,6 +960,7 @@ object CardLinter {
         put("ChooseOnePerCategory" to "storeAs", write(Space.COLLECTION))
         // Permanents proliferate gave a counter to (Ripples of Potential).
         put("Proliferate" to "storeAs", write(Space.COLLECTION))
+        put("PutSticker" to "storeVowelsAs", write(Space.NUMBER))
         put("StoreNumber" to "name", write(Space.NUMBER))
         put("FlipCoins" to "storeHeadsAs", write(Space.NUMBER))
         put("FlipCoinsUntilLoss" to "storeWinsAs", write(Space.NUMBER))
@@ -967,6 +971,7 @@ object CardLinter {
         put("RollDice" to "storeHighestPlayersAs", write(Space.COLLECTION))
         put("SecretNumberChoice" to "storeHighestPlayers", write(Space.COLLECTION))
         put("RollDice" to "storeTotalAs", write(Space.NUMBER))
+        put("RollDice" to "storeDistinctAs", write(Space.NUMBER))
         put("PlayerGuessesConditionEffect" to "storeGuessedRightAs", write(Space.NUMBER))
         put("ForEachCapturedController" to "countVariable", write(Space.NUMBER))
         put("DrawUpTo" to "storeNotDrawnAs", write(Space.NUMBER))
@@ -1012,6 +1017,7 @@ object CardLinter {
         put("ForEachCapturedController" to "controllerSnapshot", read(Space.COLLECTION))
         put("IterationSpace.Collection" to "collection", read(Space.COLLECTION))
         put("InCollection" to "collection", read(Space.COLLECTION)) // Player.InCollection
+        put("InStoredCollection" to "key", read(Space.COLLECTION)) // GameObjectFilter.inCollection
         put("ConditionalOnCollection" to "collection", read(Space.COLLECTION))
         put("CollectionContainsMatch" to "collection", read(Space.COLLECTION))
         put("CollectionSharesCardType" to "collection", read(Space.COLLECTION))
@@ -1076,7 +1082,8 @@ object CardLinter {
         when {
             type == "RollDice" ->
                 (obj["storeResultsAs"] as? JsonArray).orEmpty().map { Kind.WRITE to (Space.NUMBER to it.jsonPrimitive.content) } +
-                    (obj["resultCounts"] as? JsonObject)?.keys.orEmpty().map { Kind.WRITE to (Space.NUMBER to it) }
+                    (obj["resultCounts"] as? JsonObject)?.keys.orEmpty().map { Kind.WRITE to (Space.NUMBER to it) } +
+                    (obj["parityCounts"] as? JsonObject)?.keys.orEmpty().map { Kind.WRITE to (Space.NUMBER to it) }
             type == "SecretWordChoice" ->
                 (obj["storeChoosers"] as? JsonObject)?.keys.orEmpty().map { Kind.WRITE to (Space.COLLECTION to it) }
             type == "Vote" ->
@@ -1136,9 +1143,8 @@ object CardLinter {
                     Kind.WRITE to (Space.COLLECTION to "toGraveyard"),
                     Kind.WRITE to (Space.COLLECTION to "toTop"),
                 )
-            // ForEach and RepeatWhile both fold a body-local collection into an aggregate the
-            // effects after the loop read.
-            type == "ForEach" || type == "RepeatWhile" -> {
+            // Each loop folds a body-local collection into an aggregate read after the loop.
+            type == "ForEach" || type == "ForEachCapturedController" || type == "RepeatWhile" -> {
                 val reducers = obj["collectCollections"] as? JsonObject
                 if (reducers == null) emptyList() else reducers.flatMap { (localName, aggregateValue) ->
                     val aggregateName = (aggregateValue as? JsonPrimitive)?.contentOrNull
@@ -1271,6 +1277,8 @@ object CardLinter {
             is JsonObject -> {
                 val type = element.typeName()
                 slotDeclarers[type]?.let { slots.declared.addAll(it) }
+                // A conspiracy's number is chosen before the game (Emissary's Ploy).
+                if (!(element["numberChoices"] as? JsonArray).isNullOrEmpty()) slots.declared.add("CHOSEN_NUMBER")
                 if (type == "ChooseOption") {
                     val explicit = (element["sourceSlot"] as? JsonPrimitive)?.contentOrNull
                     val record = (element["recordOnSource"] as? JsonPrimitive)?.booleanOrNull == true
@@ -1280,6 +1288,12 @@ object CardLinter {
                         val option = (element["optionType"] as? JsonPrimitive)?.contentOrNull
                         com.wingedsheep.sdk.scripting.effects.OptionType.entries
                             .firstOrNull { it.name == option }?.let { slots.declared.add(it.recordSlot.name) }
+                    }
+                }
+                if (type == "VariantDeckEffect" && (element["operation"] as? JsonPrimitive)?.contentOrNull == "RECORD_MODE") {
+                    (element["modeId"] as? JsonPrimitive)?.contentOrNull?.let {
+                        slots.declared.add("MODE")
+                        slots.declaredModeIds.add(it)
                     }
                 }
                 if (type == "EntersWithChoice") {
@@ -1528,6 +1542,7 @@ object CardLinter {
         label: String,
         state: LintState,
         collectionParent: Scope? = null,
+        notedName: String? = null,
     ) {
         val obj = element as? JsonObject ?: return
         val reqs = JsonArray(
@@ -1548,6 +1563,14 @@ object CardLinter {
                 label, requirementSlotCount(reqs), requirementIds(reqs),
                 multiSlotRequirementIds(reqs), collectionParent,
             )
+        }
+        // A face-down entry's noted name is bound as each of its granted abilities triggers.
+        notedName?.let { scope.writes.add(Access(state.pos++, Space.CHOSEN, it, null, "noteNameAs")) }
+        // Choosing an exiled card during announcement writes the same binding read by
+        // the defined X and the eventual effect.
+        if (obj["xExiledCardChoices"]?.takeIf { it !is JsonNull } != null) {
+            scope.writes.add(Access(state.pos++, Space.COLLECTION,
+                com.wingedsheep.sdk.scripting.ActivatedAbility.X_EXILED_CARD, null, "xExiledCardChoices"))
         }
         walkInto(obj, scope, state)
     }
@@ -1643,7 +1666,14 @@ object CardLinter {
                     )
                 }
                 visitNode(element, scope, state)
-                element.values.forEach { walk(it, scope, state) }
+                val note = (element["noteNameAs"] as? JsonPrimitive)?.contentOrNull
+                for ((field, value) in element) {
+                    if (note != null && field == "faceDownTriggers" && value is JsonArray) {
+                        value.forEach { walkAbilityScope(it, "face-down ability of ${scope.label}", state, notedName = note) }
+                    } else {
+                        walk(value, scope, state)
+                    }
+                }
             }
             is JsonArray -> element.forEach { walk(it, scope, state) }
             else -> {}
@@ -1717,6 +1747,7 @@ object CardLinter {
         "LibraryTop",
         "LinkedExiledCard",
         "DamageSource",
+        "SacrificedAsCost",
     )
 
     /**
@@ -1916,7 +1947,10 @@ object CardLinter {
                 val inScope = scope.writes.filter { matches(read, it) }
                 when {
                     inScope.any { it.pos <= read.pos } ||
-                        (read.nodeType == "ForEach" && read.field == "(implicit)" && inScope.isNotEmpty()) -> {}
+                        // A collector consumes each body output after the iteration finishes,
+                        // although the loop node precedes its body in the tree walk.
+                        ((read.nodeType == "ForEach" || read.nodeType == "ForEachCapturedController") &&
+                            read.field == "(implicit)" && inScope.isNotEmpty()) -> {}
                     inScope.isNotEmpty() -> state.findings.add(
                         CardValidationError.PipelineReadBeforeWrite(
                             cardName = state.cardName,
@@ -2057,7 +2091,7 @@ object CardLinter {
                     CardValidationError.UnknownModeId(
                         cardName = cardName,
                         message = "'$cardName': SourceChosenModeIs('$modeId') doesn't match any " +
-                            "EntersWithChoice mode option id " +
+                            "mode id declared by EntersWithChoice or VariantEffects.recordMode " +
                             (if (slots.declaredModeIds.isEmpty()) "(no mode options declared)."
                             else "(declared: ${slots.declaredModeIds.joinToString(", ") { "'$it'" }})."),
                     )

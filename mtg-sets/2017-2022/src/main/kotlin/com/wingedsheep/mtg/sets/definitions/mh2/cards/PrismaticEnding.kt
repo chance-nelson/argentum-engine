@@ -5,44 +5,21 @@ import com.wingedsheep.sdk.dsl.DynamicAmounts
 import com.wingedsheep.sdk.dsl.Effects
 import com.wingedsheep.sdk.dsl.card
 import com.wingedsheep.sdk.model.Rarity
+import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.conditions.ComparisonOperator
 import com.wingedsheep.sdk.scripting.filters.unified.TargetFilter
 
-/**
- * Prismatic Ending — Modern Horizons 2 #25 (canonical printing)
- * {X}{W} · Sorcery
- *
- * Converge — Exile target nonland permanent if its mana value is less than or equal to the
- * number of colors of mana spent to cast this spell.
- *
- * Two existing atoms in the order the rules want them. [DynamicAmounts.colorsOfManaSpent] is the
- * converge read (`PainfulTruths`, `BrilliantSpectrum`): the distinct colors among the mana actually
- * spent, X folded in by the solver, colorless excluded (CR 105.1), zero for a copy or a free cast.
- * The gate is `QuagFeast`'s [Conditions.CompareAmounts] between [DynamicAmounts.manaValueOf] the
- * target and that count.
- *
- * The gate is an effect, not a target filter, because that is what the card is: "if its mana value
- * is…" sits in the effect sentence, so the check happens as the spell resolves and the permanent only
- * has to be a legal target at all (its own ruling: "The mana value is not a targeting condition. It
- * is checked only as the spell resolves"). A creature that grows in response, or a land that becomes
- * a creature, therefore escapes; a filter would have locked the number in at target time.
- */
 val PrismaticEnding = card("Prismatic Ending") {
     manaCost = "{X}{W}"
     colorIdentity = "W"
     typeLine = "Sorcery"
-    oracleText = "Converge — Exile target nonland permanent if its mana value is less than or equal " +
-        "to the number of colors of mana spent to cast this spell."
+    oracleText = "Converge — Exile target nonland permanent if its mana value is less than or equal to the number of colors of mana spent to cast this spell."
 
     spell {
-        val permanent = target(TargetFilter.NonlandPermanent)
+        val x = target(TargetFilter(GameObjectFilter.NonlandPermanent))
         effect = Effects.If(
-            condition = Conditions.CompareAmounts(
-                left = DynamicAmounts.manaValueOf(permanent),
-                operator = ComparisonOperator.LTE,
-                right = DynamicAmounts.colorsOfManaSpent(),
-            ),
-            then = Effects.Exile(permanent),
+            Conditions.CompareAmounts(DynamicAmounts.manaValueOf(x), ComparisonOperator.LTE, DynamicAmounts.colorsOfManaSpent()),
+            Effects.Exile(x)
         )
     }
 
@@ -52,9 +29,12 @@ val PrismaticEnding = card("Prismatic Ending") {
         artist = "John Stanko"
         flavorText = "Right before his demise, he experienced a shattering revelation."
         imageUri = "https://cards.scryfall.io/normal/front/8/2/825969b9-3c70-4fca-8cab-696e9ca7cdb2.jpg?1783926888"
+        ruling("2021-06-18", "The mana value is not a targeting condition. It is checked only as the spell resolves.")
+        ruling("2021-06-18", "You can choose any value for X. Choosing a higher value for X lets you pay more mana and thus spend more colors of mana to cast it. For example, if you choose 0 for the value of X and pay {W} to cast Prismatic Ending, you can exile a nonland permanent with mana value 0 or 1. If you choose 4 for the value of X and pay {W}{U}{B}{R}{G}, you can exile a nonland permanent with mana value 5 or less.")
+        ruling("2021-06-18", "Unless a spell or ability allows you to, you can't choose to pay more mana for a spell with a converge ability just to spend more colors of mana. Likewise, if a spell or ability reduces the amount of mana it costs you to cast a spell with converge, you can't ignore that cost reduction in order to spend more colors of mana.")
         ruling("2021-06-18", "The maximum number of colors of mana you can spend to cast a spell is five. Colorless is not a color. Note that the cost of a spell with converge may limit how many colors of mana you can spend.")
         ruling("2021-06-18", "If there are any alternative or additional costs to cast a spell with a converge ability, the colors of mana spent to pay those costs will count.")
         ruling("2021-06-18", "If you cast a spell with converge without spending any mana to cast it (perhaps because an effect allowed you to cast it without paying its mana cost), then the number of colors spent to cast it will be zero.")
-        ruling("2021-06-18", "The mana value is not a targeting condition. It is checked only as the spell resolves.")
+        ruling("2021-06-18", "If a spell with a converge ability is copied, no mana was spent to cast the copy, so the number of colors of mana spent to cast the spell will be zero. The number of colors spent to cast the original spell is not copied.")
     }
 }

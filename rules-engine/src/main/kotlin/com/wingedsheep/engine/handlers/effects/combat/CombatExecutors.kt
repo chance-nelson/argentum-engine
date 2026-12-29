@@ -13,6 +13,7 @@ class CombatExecutors(
 ) : ExecutorModule {
     override fun executors(): List<EffectExecutor<*>> = listOf(
         RandomizedBlockerPilesExecutor(),
+        RestrictBlockingToSameSectorExecutor(),
         MustBeBlockedExecutor(),
         ProvokeExecutor(),
         ForceBlockExecutor(),
@@ -43,7 +44,7 @@ class CombatExecutors(
         GoadExecutor(),
         CanAttackDespiteDefenderThisTurnExecutor(),
         RedirectNextDamageExecutor(amountEvaluator),
-        RedirectDamageFromChosenSourceExecutor(),
+        RedirectDamageFromChosenSourceExecutor(amountEvaluator),
         RedirectCombatDamageToControllerExecutor(),
         GrantAttackBlockTaxPerCreatureTypeExecutor(),
         GrantKeywordToAttackersBlockedByExecutor(),

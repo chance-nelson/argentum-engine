@@ -174,6 +174,9 @@ object MeaningfulActionFilter {
         // Paying to stop a waiting delayed trigger (CR 116.2c, Quenchable Fire's {U}) is a special
         // action taken any time you have priority, and its window closes when the trigger fires.
         "StopDelayedTrigger",
+        // CR 116.2: turning a card face up, including a hidden agenda, can be a player's
+        // only way to act before an opposing spell resolves.
+        "TurnFaceUp",
         // An Aura may be keeping a needed blocker or an activated ability unavailable.
         "IgnoreStaticEffect",
         // A land is offered outside a main phase with an empty stack only while it may be played as
@@ -264,6 +267,46 @@ object MeaningfulActionFilter {
     // ─────────────────────────────────────────────────────────────────────────
     // The whole-window decision
     // ─────────────────────────────────────────────────────────────────────────
+
+    /** Fast is opt-in for human seats. Keep this separate from the AI's Auto shortcuts. */
+    fun fastPassVerdict(
+        state: GameState,
+        playerId: EntityId,
+        legalActions: List<PriorityAction>,
+        myTurnStops: Set<Step> = emptySet(),
+        opponentTurnStops: Set<Step> = emptySet(),
+        ownStackStops: Set<OwnStackStop> = emptySet(),
+    ): AutoPassVerdict {
+        if (state.priorityPlayerId != playerId) return STOP_NO_PRIORITY
+        if (state.pendingDecision != null) return STOP_PENDING_DECISION
+
+        val myTurn = state.isActiveTurnFor(playerId)
+        // A marked step holds every window, even over a yielded ability or our own spell.
+        if (state.step in (if (myTurn) myTurnStops else opponentTurnStops)) {
+            return AutoPassVerdict(false, "STOP: Fast step override for ${state.step}")
+        }
+        if (state.stack.isNotEmpty()) {
+            if (stackItemController(state, state.stack.last()) == playerId) {
+                return stackVerdict(state, playerId, legalActions.filter(::isMeaningful), false, null, ownStackStops)
+            }
+            return PASS_FAST
+        }
+        if (myTurn && (state.step == Step.PRECOMBAT_MAIN || state.step == Step.POSTCOMBAT_MAIN)) {
+            return AutoPassVerdict(false, "STOP: Fast main phase")
+        }
+        // A server auto-pass can submit an empty declaration. Never do that for a real choice.
+        if (legalActions.any { (it.actionType == "DeclareAttackers" || it.actionType == "DeclareBlockers") && isMeaningful(it) }) {
+            return AutoPassVerdict(false, "STOP: Fast combat declaration")
+        }
+        return PASS_FAST
+    }
+
+    /** Next response excludes our own objects and a teammate's, even in shared turns. */
+    fun opponentOnStack(state: GameState, playerId: EntityId): Boolean {
+        val top = state.stack.lastOrNull() ?: return false
+        val controller = stackItemController(state, top) ?: return false
+        return state.isOpponentOf(controller, playerId)
+    }
 
     /** [autoPassVerdict]'s boolean, for callers that don't want the reason. */
     fun shouldAutoPass(
@@ -666,6 +709,7 @@ object MeaningfulActionFilter {
         AutoPassVerdict(true, "AUTO-PASS: Main phase of a turn whose player has left the game (CR 800.4j)")
     private val PASS_NO_ATTACKERS_DECLARED =
         AutoPassVerdict(true, "AUTO-PASS: Opponent's declare attackers (no attackers declared)")
+    private val PASS_FAST = AutoPassVerdict(true, "AUTO-PASS: Fast optional window")
     private val PASS_OWN_STACK_ITEM = AutoPassVerdict(true, "AUTO-PASS: Own spell/ability on top of stack")
     private val STOP_OWN_STACK_ITEM_BUT_HOLDING =
         AutoPassVerdict(false, "STOP: Own spell/ability on top of stack but player has holdPriority action")

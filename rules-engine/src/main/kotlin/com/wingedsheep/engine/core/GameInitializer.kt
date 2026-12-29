@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.core
 
+import com.wingedsheep.engine.state.components.player.AttemptedDrawFromEmptyLibraryComponent
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.registry.PrintingRegistry
 import com.wingedsheep.engine.state.ComponentContainer
@@ -42,6 +43,7 @@ data class PlayerConfig(
      * two (CR 702.124g) or the same card twice.
      */
     val commanderCardNames: List<String> = emptyList(),
+    val draftSetup: com.wingedsheep.sdk.model.DraftSetup = com.wingedsheep.sdk.model.DraftSetup(),
     val commanderColorChoices: Map<String, Color> = emptyMap(),
 )
 
@@ -122,6 +124,9 @@ data class GameConfig(
      * server's deck validation enforces that, not the engine.
      */
     val playingForAnte: Boolean = false,
+    /** One communal planar deck and/or a scheme deck for the starting player. */
+    val planarDeck: List<String> = emptyList(),
+    val schemeDeck: List<String> = emptyList(),
 )
 
 /**
@@ -249,6 +254,9 @@ class GameInitializer(
             else -> null
         }
 
+        fun PlayerConfig.conspiracies() = draftSetup.conspiracies.map {
+            requireNotNull(cardRegistry.requireCard(it.card).script.conspiracy)
+        }
         // 1. Create player entities
         for (playerConfig in config.players) {
             val playerId = playerConfig.playerId ?: run {
@@ -269,10 +277,12 @@ class GameInitializer(
                 MulliganStateComponent(
                     mulligansTaken = 0,
                     hasKept = config.skipMulligans,  // Auto-keep if skipping mulligans
-                    // CR 800.6: in a multiplayer game (began with >2 players) the first mulligan
-                    // is free. Two-player games keep the plain London Mulligan.
-                    freeMulligan = config.players.size > 2,
+                    // CR 103.5c sets the multiplayer default. A Commander host may override it.
+                    freeMulligans = config.format.freeMulligans.takeIf { config.format.usesCommanders }
+                        ?: if (config.players.size > 2) 1 else 0,
                     skipped = config.skipMulligans,
+                    startingHandSize = playerConfig.conspiracies().mapNotNull { it.startingHand }.minOrNull()
+                        ?: MulliganStateComponent.STARTING_HAND_SIZE,
                 )
             )
 
@@ -306,8 +316,15 @@ class GameInitializer(
         // order between teams (CR 805.3, which team goes first) are both randomized. Non-team games
         // shuffle individual players exactly as before.
         val teams = config.teams
+        // Power Play selects among eligible players, not among copies they own.
+        val candidates = config.players.indices.filter { config.players[it].conspiracies().any { rule -> rule.startsGame } }
+        val startingSeat = if (candidates.isEmpty()) config.startingPlayerIndex else {
+            val (order, next) = state.nextRandom { shuffle(candidates) }
+            state = next
+            order.first()
+        }
         val shuffledOrder: List<EntityId> = if (teams != null) {
-            val startTeam = config.startingPlayerIndex
+            val startTeam = startingSeat
                 ?.let { sp -> teams.indexOfFirst { sp in it }.takeIf { it >= 0 } }
             val teamMemberIds = teams.map { members ->
                 val ids = members.map { playerIds[it] }
@@ -339,8 +356,8 @@ class GameInitializer(
             } else {
                 seating
             }
-        } else if (config.startingPlayerIndex != null) {
-            val idx = config.startingPlayerIndex
+        } else if (startingSeat != null) {
+            val idx = startingSeat
             playerIds.subList(idx, playerIds.size) + playerIds.subList(0, idx)
         } else {
             val (order, shuffledState) = state.nextRandom { shuffle(playerIds) }
@@ -422,6 +439,34 @@ class GameInitializer(
                 state = state.addToZone(ZoneKey(playerId, Zone.COMMAND), avatarId)
             }
 
+            val sheets = playerConfig.deck.stickerSheets
+            if (sheets.isNotEmpty()) {
+                require(sheets.all { it in com.wingedsheep.sdk.model.StickerSheets.all }) { "Unknown sticker sheet" }
+                val selected = if (sheets.size <= 3) sheets else {
+                    require(sheets.size >= 10 && sheets.distinct().size == sheets.size) {
+                        "Constructed sticker pools need at least ten distinct sheets"
+                    }
+                    val (order, shuffled) = state.nextRandom { shuffle(sheets) }
+                    state = shuffled
+                    order.take(3)
+                }
+                state = state.copy(stickerSheets = state.stickerSheets + (playerId to selected))
+            }
+            val attractions = playerConfig.deck.attractions
+            if (attractions.isNotEmpty()) {
+                for (entry in attractions) {
+                    val definition = cardRegistry.requireCard(entry.name)
+                    val faces = definition.metadata.attractionFaces
+                    require(faces.isNotEmpty()) { "${entry.name} is not an Attraction" }
+                    require(entry.printing == null || entry.printing?.collectorNumber in faces) {
+                        "Unknown Attraction printing for ${entry.name}"
+                    }
+                    definitionsInGame[definition.name] = definition
+                }
+                val (deck, shuffled) = state.nextRandom { shuffle(attractions) }
+                state = shuffled.copy(attractionDecks = shuffled.attractionDecks + (playerId to deck))
+            }
+
             // Prefer rich [CardEntry] iteration when the deck has it; fall back to the legacy
             // name-only [Deck.cards] list. Both paths produce identical libraries when no
             // printings are pinned — the rich path additionally honours per-entry printings.
@@ -452,6 +497,9 @@ class GameInitializer(
             for ((entry, cardId) in entries.zip(idOrder)) {
                 val (cardEntry, zone) = entry
                 val cardDef = cardRegistry.requireCard(cardEntry.name)
+                require(!cardDef.isAttraction) {
+                    "${cardDef.name} belongs in an Attraction deck, not the $zone"
+                }
                 definitionsInGame[cardDef.name] = cardDef
                 val cardContainer = createCardEntity(cardDef, playerId, cardEntry.printing)
                 state = state.withEntity(cardId, cardContainer)
@@ -470,6 +518,7 @@ class GameInitializer(
                 }
             }
 
+            state = state.prepareDraft(playerId, playerConfig.draftSetup, cardRegistry, events)
             if (commanderEntityIds.isNotEmpty()) {
                 state = state.updateEntity(playerId) { c ->
                     c.with(
@@ -514,13 +563,23 @@ class GameInitializer(
         }
 
         // 5. Draw initial hands
-        for (playerId in playerIds) {
-            val (newState, drawEvents) = if (config.useHandSmoother) {
-                drawSmoothedHand(state, playerId, config.startingHandSize, config.handSmootherCandidates)
-            } else {
-                drawCards(state, playerId, config.startingHandSize)
+        for ((index, playerId) in playerIds.withIndex()) {
+            val rules = config.players[index].conspiracies()
+            val initial = rules.mapNotNull { it.startingHand }.minOrNull() ?: config.startingHandSize
+            val extras = if (config.skipMulligans) 0 else rules.sumOf { it.additionalHands }
+            if (extras > 0) {
+                state = state.updateEntity(playerId) {
+                    it.with(requireNotNull(it.get<MulliganStateComponent>()).copy(extraHands = extras))
+                }
             }
-            state = newState
+            val (newState, drawEvents) = if (config.useHandSmoother && extras == 0) {
+                drawSmoothedHand(state, playerId, initial, config.handSmootherCandidates)
+            } else {
+                drawCards(state, playerId, initial + extras * 7)
+            }
+            state = if (extras > 0 && drawEvents.any { it is DrawFailedEvent }) {
+                newState.updateEntity(playerId) { it.with(AttemptedDrawFromEmptyLibraryComponent) }
+            } else newState
             events.addAll(drawEvents)
         }
 
@@ -536,6 +595,11 @@ class GameInitializer(
             )
         }
 
+        if (config.planarDeck.isNotEmpty() || config.schemeDeck.isNotEmpty()) {
+            state = com.wingedsheep.engine.mechanics.variants.VariantDeckService.setup(
+                state, cardRegistry, config.planarDeck, config.schemeDeck
+            )
+        }
         return InitializationResult(state, events, playerIds, resolvedSeed)
     }
 
@@ -812,7 +876,7 @@ class GameInitializer(
     companion object {
         /**
          * Draw an opening hand of [count] cards for [playerId] — game setup and a restarted game
-         * (CR 727) alike.
+         * (CR 728) alike.
          */
         internal fun drawCards(
             state: GameState,

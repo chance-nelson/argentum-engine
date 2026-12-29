@@ -65,6 +65,9 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun withChosenColor() = withCardPredicate(CardPredicate.HasChosenColor)
 
+    fun inDraftRecord(ability: com.wingedsheep.sdk.model.DraftAbility, field: com.wingedsheep.sdk.model.DraftField) =
+        withCardPredicate(CardPredicate.InDraftRecord(ability, field))
+
     /** Restrict to monocolored objects (exactly one color). Colorless objects do not match. */
     fun monocolored() = withCardPredicate(CardPredicate.IsMonocolored)
 
@@ -399,6 +402,10 @@ interface ObjectFilterBuilder<out Self> {
     fun couldAttachTo(reference: EffectTarget.SingleEntity) =
         withCardPredicate(CardPredicate.CouldAttachTo(reference))
 
+    /** The exact enchant ability, as opposed to the legality of a specific attachment. */
+    fun withEnchantAbility(host: GameObjectFilter) =
+        withCardPredicate(CardPredicate.HasEnchantAbility(host))
+
     /** Legal hosts for an attachment entering the battlefield without targeting (Infectious Rage). */
     fun couldHost(attachment: EffectTarget.SingleEntity) =
         withCardPredicate(CardPredicate.CouldAttachTo(attachment, candidateIsHost = true))
@@ -553,6 +560,10 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun sharingNameWith(entity: EffectTarget.SingleEntity) =
         withCardPredicate(CardPredicate.SharesNameWith(entity))
+
+    /** "With the same name as a card spliced onto that spell." */
+    fun sharingNameWithCardSplicedOnto(spell: EffectTarget.SingleEntity) =
+        withCardPredicate(CardPredicate.SharesNameWith(spell, splicedOnto = true))
 
     /** Must have the same mana value as the referenced entity */
     fun sharingManaValueWith(entity: EffectTarget.SingleEntity) =
@@ -1025,6 +1036,9 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun notAttachedToBySource() = withStatePredicate(StatePredicate.Not(StatePredicate.IsAttachedToBySource))
 
+    /** Must not be held phased out by the effect's source — see [StatePredicate.PhasedOutBySource]. */
+    fun notPhasedOutBySource() = withStatePredicate(StatePredicate.Not(StatePredicate.PhasedOutBySource))
+
     /**
      * Must BE the permanent the effect's source is attached to (its enchanted/equipped
      * permanent). Source-relative — scopes a static ability on an Aura/Equipment to just its
@@ -1184,6 +1198,8 @@ interface ObjectFilterBuilder<out Self> {
     /** Must have the renowned designation (CR 702.112b) — see [StatePredicate.IsRenowned]. */
     fun renowned() = withStatePredicate(StatePredicate.IsRenowned)
 
+    fun inSector(sector: com.wingedsheep.sdk.core.Sector) = withStatePredicate(StatePredicate.InSector(sector))
+
     /** Must have the monstrous designation (CR 701.37b) — see [StatePredicate.IsMonstrous]. */
     fun monstrous() = withStatePredicate(StatePredicate.IsMonstrous)
 
@@ -1230,6 +1246,10 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun withCounter(counterType: CounterType, atLeast: Int = 1) =
         withStatePredicate(StatePredicate.HasCounter(counterType, atLeast))
+
+    /** Must have a sticker on it, of [kind] when given. */
+    fun withSticker(kind: com.wingedsheep.sdk.model.StickerKind? = null) =
+        withStatePredicate(StatePredicate.HasSticker(kind))
 
     /** Must not have a counter of the specified type. Other counter types are allowed. */
     fun withoutCounter(counterType: CounterType) =
@@ -1450,6 +1470,9 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun youDontControl() = withControllerPredicate(ControllerPredicate.Not(ControllerPredicate.ControlledByYou))
 
+    /** "Your team controls" includes you and all your teammates (CR 102.3). */
+    fun yourTeamControls() = withControllerPredicate(ControllerPredicate.Not(ControllerPredicate.ControlledByOpponent))
+
     /** Controlled by any player (no controller scope) */
     fun anyController() = withControllerPredicate(ControllerPredicate.ControlledByAny)
 
@@ -1491,6 +1514,10 @@ interface ObjectFilterBuilder<out Self> {
      */
     fun targetPlayerControls(target: EffectTarget) =
         withControllerPredicate(ControllerPredicate.ControlledByReferencedPlayer(target))
+
+    /** Controlled by an opponent of the referenced player, including in team games. */
+    fun opponentOfTargetPlayerControls(target: EffectTarget) =
+        withControllerPredicate(ControllerPredicate.ControlledByReferencedPlayer(target, opponentOf = true))
 
     /** Must be owned by you (for cards in graveyards/exile that don't have controllers) */
     fun ownedByYou() = withControllerPredicate(ControllerPredicate.OwnedByYou)

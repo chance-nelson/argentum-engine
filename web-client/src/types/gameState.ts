@@ -194,6 +194,7 @@ export interface ClientCard {
 
   /** Subtypes for display and filtering (e.g., "Human", "Warrior", "Forest") */
   readonly subtypes: readonly string[]
+  readonly attractionLights?: readonly number[]
 
   /** Card colors */
   readonly colors: readonly Color[]
@@ -340,7 +341,7 @@ export interface ClientCard {
   /** What's attached to this card (auras, equipment on this permanent) */
   readonly attachments: readonly EntityId[]
 
-  /** Cards exiled by this permanent via linked exile (e.g., Suspension Field) */
+  /** Exiled cards displayed with this permanent, including cards haunting it. */
   readonly linkedExile?: readonly EntityId[]
 
   /** Whether this card is face-down (for morph, manifest, hidden info) */
@@ -739,6 +740,16 @@ export interface ClientZone {
  * Matches backend ClientPlayer.kt
  */
 export interface ClientPlayer {
+  readonly attractionDeckSize?: number | null
+  /** The revealed copies, in the same order used for sticker selection. */
+  readonly stickerSheets?: readonly {
+    readonly number: number
+    readonly name: string
+    readonly imageUri: string
+    readonly labels: readonly string[]
+    readonly used: readonly number[]
+  }[]
+  readonly draftNotes?: readonly string[]
   readonly playerId: EntityId
   readonly name: string
   readonly life: number
@@ -774,6 +785,7 @@ export interface ClientPlayer {
    * badge is rendered.
    */
   readonly energyCounters?: number
+  readonly ticketCounters?: number
   readonly radCounters?: number
   /**
    * This player's experience counter total (CR 122.1 — a counter on a player). `0` means no badge

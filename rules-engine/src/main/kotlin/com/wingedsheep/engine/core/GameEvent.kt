@@ -26,6 +26,18 @@ import com.wingedsheep.sdk.scripting.OnceOnlyAbilityKind
 @Serializable
 sealed interface GameEvent
 
+@Serializable
+@SerialName("VariantDeckEvent")
+data class VariantDeckEvent(
+    val playerId: EntityId,
+    val kind: com.wingedsheep.sdk.scripting.VariantEventKind,
+    val cardId: EntityId? = null,
+    val cardName: String? = null,
+    /** Schemes already face up at this step of a multi-scheme instruction (CR 701.32c). */
+    val faceUpSchemes: List<EntityId>? = null,
+    val rollOrdinal: Int? = null,
+) : GameEvent
+
 /** A turn occurrence was replaced before it began; it consumes no turn number. */
 @Serializable
 @SerialName("TurnSkippedEvent")
@@ -165,6 +177,8 @@ enum class ZoneTransitionCause { PRIMARY, REPLACEMENT_ADDITIONAL, DURATION_RETUR
  * turn" (Leech Collector); for every other reason, the first life-losing event (stamped via
  * `DamageUtils.isFirstLifeLossThisTurn` before the per-turn life-lost marker is set) — "whenever an
  * opponent loses life for the first time during each of their turns" (Valgavoth, Harrower of Souls).
+ *
+ * [causeControllerId] is the controller of the spell or ability that caused it, null when none did.
  */
 @Serializable
 @SerialName("LifeChangedEvent")
@@ -174,7 +188,8 @@ data class LifeChangedEvent(
     val newLife: Int,
     val reason: LifeChangeReason,
     val firstThisTurn: Boolean = false,
-    val causeControllerId: EntityId? = null
+    val causeControllerId: EntityId? = null,
+    val causingSpell: com.wingedsheep.engine.state.components.stack.EntitySnapshot? = null
 ) : GameEvent
 
 @Serializable
@@ -264,6 +279,8 @@ data class DamageDealtEvent(
      * damage event into one.
      */
     val continuesInstruction: Boolean = false,
+    /** The source's first damage to any player this turn, read before this damage was recorded. */
+    val sourcesFirstToPlayersThisTurn: Boolean = false,
 ) : GameEvent
 
 /**
@@ -791,7 +808,9 @@ data class PermanentConnivedEvent(
 data class CreatureFoughtEvent(
     val creatureId: EntityId,
     val opponentId: EntityId,
-    val controllerId: EntityId
+    val controllerId: EntityId,
+    /** Another fighter in this same simultaneous fight instruction. */
+    val continuesInstruction: Boolean = false
 ) : GameEvent
 
 /**
@@ -1220,7 +1239,8 @@ data class AbilityResolvedEvent(
     val sourceName: String,
     val controllerId: EntityId,
     val description: String,
-    val abilityEntityId: EntityId? = null
+    val abilityEntityId: EntityId? = null,
+    val mentoredCreatureId: EntityId? = null
 ) : GameEvent
 
 /**
@@ -1499,9 +1519,9 @@ data class StepChangedEvent(
 ) : GameEvent
 
 /**
- * An effect restarted the game (CR 727). The old game ended with no winner, loser or draw, and a new
+ * An effect restarted the game (CR 728). The old game ended with no winner, loser or draw, and a new
  * one began with [startingPlayerId] — the controller of the restarting effect — taking the first turn
- * (CR 727.1a). Everything after this event belongs to the new game.
+ * (CR 728.1a). Everything after this event belongs to the new game.
  */
 @Serializable
 @SerialName("GameRestartedEvent")
@@ -1843,6 +1863,7 @@ data class PermanentUnattachedEvent(
     val attachmentName: String,
     val attachedToId: EntityId,
     val controllerId: EntityId,
+    val formerHost: com.wingedsheep.engine.state.ObjectRef? = null,
 ) : GameEvent
 
 /**
@@ -2221,7 +2242,9 @@ data class ExploitedEvent(
     val sacrificedId: EntityId,
     val sacrificedWasToken: Boolean,
     val sacrificedName: String,
-    val sourceName: String
+    val sourceName: String,
+    /** A returned permanent with the same entity id did not perform the old object's exploit. */
+    val exploiterIsCurrent: Boolean = true,
 ) : GameEvent
 
 /**
@@ -2882,6 +2905,27 @@ data class GiftGivenEvent(
 ) : GameEvent
 
 // =============================================================================
+// Sticker Events
+// =============================================================================
+
+/**
+ * A player put a sticker on something they own (CR 123).
+ *
+ * @property recipient The object it was put on
+ * @property text The sticker's own text, public like everything printed on it
+ * @property onCreature Whether the recipient was a creature at that moment
+ */
+@Serializable
+@SerialName("StickerPlacedEvent")
+data class StickerPlacedEvent(
+    val playerId: EntityId,
+    val recipient: EntityId,
+    val kind: com.wingedsheep.sdk.model.StickerKind,
+    val text: String,
+    val onCreature: Boolean,
+) : GameEvent
+
+// =============================================================================
 // Coin Flip Events
 // =============================================================================
 
@@ -3154,6 +3198,8 @@ data class DieRolledEvent(
     val sourceName: String = "Ability",
     val ignored: Boolean = false,
     val natural: Int = result,
+    val ordinalThisTurn: Int = 0,
+    val visitedAttractions: List<EntityId>? = null,
 ) : GameEvent
 
 /**

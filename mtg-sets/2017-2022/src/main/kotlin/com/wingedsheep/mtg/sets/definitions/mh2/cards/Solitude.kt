@@ -13,63 +13,40 @@ import com.wingedsheep.sdk.scripting.CostZone
 import com.wingedsheep.sdk.scripting.GameObjectFilter
 import com.wingedsheep.sdk.scripting.KeywordAbility
 import com.wingedsheep.sdk.scripting.filters.unified.TargetFilter
+import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
 
-/**
- * Solitude — Modern Horizons 2 #32 (canonical printing)
- * {3}{W}{W} · Creature — Elemental Incarnation · 3 / 2
- *
- * Flash
- * Lifelink
- * When this creature enters, exile up to one other target creature. That creature's controller
- * gains life equal to its power.
- * Evoke—Exile a white card from your hand.
- *
- * Flash and lifelink are [Keyword.FLASH] and [Keyword.LIFELINK]. The removal half is
- * `LuminatePrimordial`'s grammar narrowed to one target: [TargetFilter.Creature] with
- * [otherThanTriggeringEntity] ("other" — Solitude may not be its own target) and `optional = true`
- * ("up to one"), then life to the target's controller ([EffectTarget.TargetController]) equal to
- * [DynamicAmounts.powerOf] that target. The life effect is listed *before* the exile and so reads
- * power while the creature is still on the battlefield; that ordering is what makes it right for a
- * creature whose power comes from a defining characteristic or an enters trigger, and it is the same
- * order `SwordsToPlowshares` and `LuminatePrimordial` use.
- *
- * The evoke cost is [Endurance]'s non-mana form: [ManaCost.ZERO] plus
- * [Costs.additional.ExileCards] of a white card from hand, paid like Force of Will's pitch.
- */
 val Solitude = card("Solitude") {
     manaCost = "{3}{W}{W}"
     colorIdentity = "W"
     typeLine = "Creature — Elemental Incarnation"
     power = 3
     toughness = 2
-    oracleText = "Flash\nLifelink\nWhen this creature enters, exile up to one other target creature. " +
-        "That creature's controller gains life equal to its power.\n" +
+    oracleText = "Flash\n" +
+        "Lifelink\n" +
+        "When this creature enters, exile up to one other target creature. That creature's controller gains life equal to its power.\n" +
         "Evoke—Exile a white card from your hand."
 
     keywords(Keyword.FLASH, Keyword.LIFELINK)
+
+    triggeredAbility {
+        trigger = Triggers.self.enters()
+        val creature = target(TargetFilter.Creature.other(), optional = true)
+        effect = Effects.Exile(creature) then
+            Effects.GainLife(
+                DynamicAmounts.powerOf(creature),
+                EffectTarget.PlayerRef(Player.ControllerOf("that creature", creature))
+            )
+    }
+
     keywordAbility(
         KeywordAbility.Evoke(
             cost = ManaCost.ZERO,
             additionalCost = Costs.additional.ExileCards(
-                count = 1,
-                filter = GameObjectFilter.Any.withColor(Color.WHITE),
-                fromZone = CostZone.HAND,
-            ),
+                filter = GameObjectFilter.Any.withColor(Color.WHITE), fromZone = CostZone.HAND
+            )
         )
     )
-
-    triggeredAbility {
-        trigger = Triggers.self.enters()
-        target(TargetFilter.Creature.otherThanTriggeringEntity(), optional = true)
-        effect = Effects.ForEachTarget(
-            Effects.GainLife(
-                DynamicAmounts.powerOf(EffectTarget.ContextTarget(0)),
-                EffectTarget.TargetController,
-            ),
-            Effects.Exile(EffectTarget.ContextTarget(0)),
-        )
-    }
 
     metadata {
         rarity = Rarity.MYTHIC

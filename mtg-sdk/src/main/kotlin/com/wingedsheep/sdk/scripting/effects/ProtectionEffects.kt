@@ -235,8 +235,9 @@ fun ProtectionScope.protectsPlayers(): Boolean = when (this) {
     is ProtectionScope.Subtype, is ProtectionScope.Supertype,
     ProtectionScope.Everything, ProtectionScope.EachOpponent,
     ProtectionScope.Spells, ProtectionScope.ColoredSpells,
+    ProtectionScope.NoncreaturePermanents, ProtectionScope.MultipleCreatureTypes,
     ProtectionScope.PermanentsCastThisTurn, ProtectionScope.RingBearers,
-    is ProtectionScope.ManaValueParity, is ProtectionScope.ManaValue -> true
+    is ProtectionScope.WithCounter, is ProtectionScope.ManaValueParity, is ProtectionScope.ManaValue -> true
 }
 
 /** Human-readable "from X" phrase for a [ProtectionScope], reused in effect descriptions. */
@@ -257,10 +258,13 @@ fun ProtectionScope.protectionDescription(): String = when (this) {
     ProtectionScope.Spells -> "spells"
     ProtectionScope.ColoredSpells -> "colored spells"
     ProtectionScope.PermanentsCastThisTurn -> "permanents that were cast this turn"
+    ProtectionScope.NoncreaturePermanents -> "noncreature permanents"
+    ProtectionScope.MultipleCreatureTypes -> "creatures with two or more creature types"
     ProtectionScope.RingBearers -> "Ring-bearers"
     ProtectionScope.ActivatedAbilities -> "activated abilities"
     ProtectionScope.TriggeredAbilities -> "triggered abilities"
     is ProtectionScope.ManaValueParity -> "each ${parity.displayName} mana value"
+    is ProtectionScope.WithCounter -> describe()
     is ProtectionScope.ManaValue -> describe()
 }
 

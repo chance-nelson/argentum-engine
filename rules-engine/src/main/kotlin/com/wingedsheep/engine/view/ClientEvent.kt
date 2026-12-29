@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.view
 
+import com.wingedsheep.sdk.scripting.VariantEventKind
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.engine.core.*
@@ -792,6 +793,14 @@ sealed interface ClientEvent {
     // =========================================================================
 
     @Serializable
+    @SerialName("variantDeck")
+    data class VariantDeck(
+        val playerId: EntityId,
+        val cardId: EntityId?,
+        override val description: String
+    ) : ClientEvent
+
+    @Serializable
     @SerialName("dieRolled")
     data class DieRolled(
         val playerId: EntityId,
@@ -1247,11 +1256,11 @@ object ClientEventTransformer {
         }
     }
 
-    /** A player's display name, for log lines that name players in a multiplayer game. */
     /** The name every player may read for a player or a permanent. */
     private fun objectName(state: GameState?, id: EntityId): String? =
         playerName(state, id) ?: state?.let { faceDownDisplayName(it, id) ?: it.getEntity(id)?.get<CardComponent>()?.name }
 
+    /** A player's display name, for log lines that name players in a multiplayer game. */
     private fun playerName(state: GameState?, playerId: EntityId): String? =
         state?.getEntity(playerId)?.get<com.wingedsheep.engine.state.components.identity.PlayerComponent>()?.name
 
@@ -1418,7 +1427,8 @@ object ClientEventTransformer {
                 // within a library) is identified only to an owner who held the card in hand at
                 // one end. Anything else learns that a card moved, not which one: a reveal that
                 // makes it public arrives as its own event.
-                val hiddenOrigin = event.fromZone in HIDDEN_ZONES || event.fromFaceDownExile
+                // A conjured card comes from no zone at all, so one made in a hidden zone is just as unseen.
+                val hiddenOrigin = event.fromZone == null || event.fromZone in HIDDEN_ZONES || event.fromFaceDownExile
                 val hiddenMove = hiddenOrigin && event.toZone in HIDDEN_ZONES
                 val identified = !hiddenMove ||
                     (isYours && (event.fromZone == Zone.HAND || event.toZone == Zone.HAND))
@@ -1523,7 +1533,8 @@ object ClientEventTransformer {
             // engine now emits AbilityActivatedEvent for them too (so "whenever you activate an
             // ability" triggers can see them — Elrond, Moon-Reader), but they stay out of the log.
             // A line whose description is empty says nothing the ManaAddedEvent doesn't already.
-            is AbilityActivatedEvent -> if (event.isManaAbility) null else ClientEvent.AbilityActivated(
+            // A cycling activation is narrated by its CardCycledEvent.
+            is AbilityActivatedEvent -> if (event.isManaAbility || event.keyword == com.wingedsheep.sdk.core.Keyword.CYCLING) null else ClientEvent.AbilityActivated(
                 sourceId = event.sourceId,
                 sourceName = event.sourceName,
                 abilityDescription = "", // Description not available
@@ -1730,6 +1741,11 @@ object ClientEventTransformer {
 
             is DieRolledEvent -> ClientEvent.DieRolled(event.playerId, event.sides, event.result, event.sourceId, event.sourceName, event.playerId == viewingPlayerId, event.ignored, event.natural)
 
+            is StickerPlacedEvent -> ClientEvent.VariantDeck(
+                event.playerId, event.recipient,
+                "${playerName(state, event.playerId)} puts a sticker (${event.text}) on " +
+                    (objectName(state, event.recipient) ?: "an object")
+            )
             is CoinFlipEvent -> ClientEvent.CoinFlipped(
                 playerId = event.playerId,
                 heads = event.heads,
@@ -2117,6 +2133,23 @@ is PermanentsSacrificedEvent -> {
             is TargetsChosenEvent,
             is PlayerActionPermissionsChangedEvent,
             is PlayerActionTakenEvent -> null
+
+            is VariantDeckEvent -> {
+                val player = playerName(state, event.playerId)
+                val text = when (event.kind) {
+                    VariantEventKind.OPEN -> "$player opens ${event.cardName}"
+                    VariantEventKind.VISIT -> "$player visits ${event.cardName}"
+                    VariantEventKind.PRIZE -> "$player claims the prize of ${event.cardName}"
+                    VariantEventKind.ARRIVE -> "$player planeswalks to ${event.cardName}"
+                    VariantEventKind.ENCOUNTER -> "$player encounters ${event.cardName}"
+                    VariantEventKind.MOTION -> "$player sets ${event.cardName} in motion"
+                    VariantEventKind.CHAOS -> "Chaos ensues on ${event.cardName}"
+                    VariantEventKind.BLANK -> "$player rolled a blank"
+                    VariantEventKind.PLANESWALK_SYMBOL -> "$player rolled the Planeswalker symbol"
+                    else -> null
+                }
+                text?.let { ClientEvent.VariantDeck(event.playerId, event.cardId, it) }
+            }
         }
     }
 }

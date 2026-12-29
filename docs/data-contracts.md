@@ -142,6 +142,21 @@ Sent when the user interacts with the UI.
 }
 ```
 
+Preserve the server's replicate counts when submitting a cast. For example, a spell with
+printed replicate and two granted instances can pay its printed cost twice and one granted
+cost once. These action fields produce two triggers that make three copies in total.
+
+```json
+{
+  "declaredCostSlot": "REPLICATED",
+  "declaredCostTimes": 3,
+  "additionalCostPayment": { "replicatePayments": [2, 1, 0] }
+}
+```
+
+With just two instances, the server sends the second count as `declaredSecondCostTimes`.
+The first count is the total minus that second count.
+
 For an escape cast, the legal action includes `alternativeCostType: "ESCAPE"` and
 `escapeAbility`, the selected ability's mana cost and additional payment. Echo this payload
 unchanged when submitting the action: two escape abilities on the same card can carry different
@@ -565,11 +580,14 @@ sealed, or premade), then one N-player game".
   covers every entry path into live play; spectate and replay still seed theirs from their own
   rosters. Both `ClientPlayer` fields are additive with defaults (`null` / `false`), so they
   serialize away entirely outside a team mode.
-- **Free mulligan.** A game that begins with more than two players (any FFA pod) uses the CR 800.6
-  multiplayer mulligan: a player's *first* mulligan is free — it bottoms 0 cards and doesn't count
-  toward the mulligan limit. This is engine-internal; the existing `MulliganDecision.cardsToPutOnBottom`
-  already reflects the discounted count, so no client change is needed. Two-player games are
-  unaffected (plain London Mulligan).
+- **Free mulligans.** By default a game that begins with more than two players (any FFA pod) uses the
+  CR 103.5c multiplayer mulligan: a player's *first* mulligan is free — it bottoms 0 cards and doesn't
+  count toward the mulligan limit. Two-player games have none. The host of a casual Commander lobby can
+  override the allowance with `freeMulligans`: a nonnegative count, `-1` for unlimited, or omitted for
+  the default. It is sent on `createQuickGameLobby` / `updateLobbySettings`, changed in a quick lobby
+  by `setQuickGameFreeMulligans { count }`, and echoed on both lobby state messages. Turning on ranked or
+  leaving Commander rules clears it. `mulliganDecision` carries `freeMulligansRemaining` (`-1` =
+  unlimited) and `canMulligan`; its `cardsToPutOnBottom` counts only mulligans beyond the allowance.
 - **Start.** When the last deck is submitted (or the host starts a premade FFA lobby), the server
   creates one `GameSession` seating all players and broadcasts **`freeForAllGameStarting`**
   `{ lobbyId, gameSessionId, gameNumber, players: PlayerSeatInfo[] }` — the FFA counterpart of
@@ -638,6 +656,26 @@ loser's deck at 40. `SPOILS` means they were recorded on signed-in players' prof
 and both decks exactly as dealt — a Random pool and the AI's generated deck are replayed, not re-rolled. The new
 game arrives as an ordinary `gameCreated`; a replay that can't start answers with an `INVALID_ACTION` error and
 can be tried again. Each replay records its own recipe, so Play Again chains.
+
+## 3f. Supplementary decks (WebSocket / REST)
+
+`GET /api/unfinity` lists `attractions` with a name and `faces` (collector number, numbered lights,
+image URI), and `stickerSheets` with a number, name and image URI. A face's collector number pins
+its rules as well as its image.
+
+A constructed deck may include either or both optional fields below alongside its sideboard.
+`CreateGame`, `JoinGame`, `SubmitQuickGameLobbyDeck`, premade `SubmitSealedDeck`, the fixed AI deck
+spec and `POST /api/decks/validate` accept the same fields. `POST /api/decks/legal-formats` takes
+them in a separate `supplements` map keyed by the same deck IDs as `decks`.
+
+- `attractions` is an array of at least ten different Attraction names, each in the usual
+  `{"name":"Balloon Stand","printing":{"setCode":"UNF","collectorNumber":"200d"}}` entry shape.
+  Omitting `printing` selects the default face. Attractions cannot be in the main deck or sideboard.
+- `stickerSheets` lists at least ten different sheet numbers. The game selects three at random.
+
+An empty list has the same effect as omitting the field. Both lists are independent of deck size.
+The server retains the original lists for replay and reshuffles for a rematch. A scenario seat instead
+supplies its remaining Attractions in draw order and up to three already revealed sheet numbers.
 
 ## 4. Scenario Builder Payload (REST / HTTP)
 

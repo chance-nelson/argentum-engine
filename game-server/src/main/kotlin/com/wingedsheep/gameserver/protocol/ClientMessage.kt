@@ -1,5 +1,7 @@
 package com.wingedsheep.gameserver.protocol
 
+import com.wingedsheep.gameserver.lobby.DraftSelections
+import com.wingedsheep.gameserver.lobby.CommanderVariant
 import com.wingedsheep.engine.legalactions.OwnStackStop
 import com.wingedsheep.sdk.core.Step
 import com.wingedsheep.sdk.model.EntityId
@@ -54,6 +56,8 @@ sealed interface ClientMessage {
          * it isn't listed there. The deck validator checks its condition.
          */
         val companion: String? = null,
+        val attractions: List<DeckEntryDTO> = emptyList(),
+        val stickerSheets: List<Int> = emptyList(),
     ) : ClientMessage
 
     /**
@@ -74,6 +78,8 @@ sealed interface ClientMessage {
          * it isn't listed there. The deck validator checks its condition.
          */
         val companion: String? = null,
+        val attractions: List<DeckEntryDTO> = emptyList(),
+        val stickerSheets: List<Int> = emptyList(),
     ) : ClientMessage
 
     /**
@@ -107,7 +113,7 @@ sealed interface ClientMessage {
      */
     @Serializable
     @SerialName("keepHand")
-    data object KeepHand : ClientMessage
+    data class KeepHand(val handIndex: Int = 0) : ClientMessage
 
     /**
      * Mulligan: shuffle hand back and draw a new hand.
@@ -118,7 +124,7 @@ sealed interface ClientMessage {
 
     @Serializable
     @SerialName("exileAndRedraw")
-    data object ExileAndRedraw : ClientMessage
+    data class ExileAndRedraw(val handIndex: Int = 0) : ClientMessage
 
     /**
      * Choose which cards to put on the bottom of the library after keeping a mulliganed hand.
@@ -182,6 +188,9 @@ sealed interface ClientMessage {
          * it isn't listed there. The deck validator checks its condition.
          */
         val companion: String? = null,
+        val attractions: List<DeckEntryDTO> = emptyList(),
+        val stickerSheets: List<Int> = emptyList(),
+        val draftSelections: DraftSelections? = null,
     ) : ClientMessage
 
     // =========================================================================
@@ -249,7 +258,11 @@ sealed interface ClientMessage {
      */
     @Serializable
     @SerialName("makePick")
-    data class MakePick(val cardNames: List<String>) : ClientMessage
+    data class MakePick(
+        val cardNames: List<String>,
+        val draftAction: Int? = null,
+        val revision: Int? = null,
+    ) : ClientMessage
 
     /**
      * Take the current pile during Winston Draft.
@@ -361,6 +374,7 @@ sealed interface ClientMessage {
         val limitedCopyLimit: Boolean? = null,
         /** Commander Draft/Sealed only — "BRAWL" or "COMMANDER". */
         val commanderPreset: String? = null,
+        val freeMulligans: Int? = null,
         /** Toggle Chaos boosters: each pack pulls from the union of selected sets. */
         val chaosBoosters: Boolean? = null,
         /** Optional non-booster product ids selected per set code. */
@@ -440,6 +454,7 @@ sealed interface ClientMessage {
     data class SubmitMatchDeck(
         val deck: Map<String, Int>,
         val playFirst: Boolean? = null,
+        val draftSelections: DraftSelections? = null,
     ) : ClientMessage
 
     /** Between games: take back a ready, to keep sideboarding. */
@@ -524,11 +539,20 @@ sealed interface ClientMessage {
 
     /**
      * Set priority mode for the current game.
-     * Values: "auto", "stops", "fullControl"
+     * Values: "auto", "stops", "fullControl", "fast"
      */
     @Serializable
     @SerialName("setPriorityMode")
-    data class SetPriorityMode(val mode: String) : ClientMessage
+    data class SetPriorityMode(
+        val mode: String,
+        /** Apply saved stops atomically when starting in Fast. */
+        val stops: SetStopOverrides? = null,
+    ) : ClientMessage
+
+    /** Turn stamped so a delayed tap cannot arm the following turn. */
+    @Serializable
+    @SerialName("setNextResponse")
+    data class SetNextResponse(val enabled: Boolean, val turnNumber: Int) : ClientMessage
 
     /**
      * Set per-step stop overrides for the current game.
@@ -647,6 +671,7 @@ sealed interface ClientMessage {
         val ranked: Boolean = false,
         /** Play for ante (CR 407). Forced off when the lobby ends up [ranked]. */
         val playingForAnte: Boolean = false,
+        val freeMulligans: Int? = null,
     ) : ClientMessage
 
     /**
@@ -724,6 +749,8 @@ sealed interface ClientMessage {
          * it isn't listed there. The deck validator checks its condition.
          */
         val companion: String? = null,
+        val attractions: List<DeckEntryDTO> = emptyList(),
+        val stickerSheets: List<Int> = emptyList(),
         /**
          * The format the deck was built for — a saved deck's or an example's — as a
          * [com.wingedsheep.sdk.core.DeckFormat] name. A client claim: kept only when the deck is
@@ -774,6 +801,14 @@ sealed interface ClientMessage {
     @Serializable
     @SerialName("setQuickGameLobbyAnte")
     data class SetQuickGameLobbyAnte(val playingForAnte: Boolean) : ClientMessage
+
+    @Serializable
+    @SerialName("setQuickGameCommanderVariant")
+    data class SetQuickGameCommanderVariant(val variant: CommanderVariant) : ClientMessage
+
+    @Serializable
+    @SerialName("setQuickGameFreeMulligans")
+    data class SetQuickGameFreeMulligans(val count: Int) : ClientMessage
 
     /**
      * Set the deck-format restriction for the lobby (host-only). Null = no restriction.

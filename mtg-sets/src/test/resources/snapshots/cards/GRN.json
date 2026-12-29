@@ -512,7 +512,8 @@
                         }
                     }
                 },
-                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)"
+                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)",
+                "keyword": "MENTOR"
             },
             {
                 "id": "Aurelia, Exemplar of Justice:2",
@@ -668,7 +669,8 @@
                         }
                     }
                 },
-                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)"
+                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)",
+                "keyword": "MENTOR"
             }
         ]
     },
@@ -1041,7 +1043,8 @@
                         }
                     }
                 },
-                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)"
+                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)",
+                "keyword": "MENTOR"
             }
         ]
     },
@@ -1252,7 +1255,8 @@
                         }
                     }
                 },
-                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)"
+                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)",
+                "keyword": "MENTOR"
             }
         ],
         "activatedAbilities": [
@@ -2527,11 +2531,12 @@
                     "to": "Battlefield"
                 },
                 "effect": {
-                    "type": "ExileUntilLeaves",
+                    "type": "MoveUntilSourceLeaves",
                     "target": {
                         "type": "BoundVariable",
                         "name": "t0"
-                    }
+                    },
+                    "destination": "Exile"
                 },
                 "targetRequirement": {
                     "type": "TargetObject",
@@ -2539,32 +2544,6 @@
                         "baseFilter": "nonland permanent ctrl:opponent"
                     },
                     "id": "t0"
-                }
-            },
-            {
-                "id": "Conclave Tribunal:2",
-                "trigger": {
-                    "type": "ZoneChangeEvent",
-                    "from": "Battlefield"
-                },
-                "effect": {
-                    "type": "Composite",
-                    "effects": [
-                        {
-                            "type": "GatherCards",
-                            "source": "FromLinkedExile",
-                            "storeAs": "linked_return"
-                        },
-                        {
-                            "type": "MoveCollection",
-                            "from": "linked_return",
-                            "destination": {
-                                "type": "ToZone",
-                                "zone": "Battlefield"
-                            },
-                            "underOwnersControl": true
-                        }
-                    ]
                 }
             }
         ]
@@ -5944,7 +5923,8 @@
                         }
                     }
                 },
-                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)"
+                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)",
+                "keyword": "MENTOR"
             }
         ],
         "activatedAbilities": [
@@ -6790,7 +6770,8 @@
                         }
                     }
                 },
-                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)"
+                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)",
+                "keyword": "MENTOR"
             }
         ]
     },
@@ -8891,7 +8872,8 @@
                         }
                     }
                 },
-                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)"
+                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)",
+                "keyword": "MENTOR"
             },
             {
                 "id": "Legion Warboss:2",
@@ -9006,7 +8988,8 @@
                         }
                     }
                 },
-                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)"
+                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)",
+                "keyword": "MENTOR"
             },
             {
                 "id": "Light of the Legion:2",
@@ -10621,7 +10604,8 @@
                         }
                     }
                 },
-                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)"
+                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)",
+                "keyword": "MENTOR"
             }
         ]
     },
@@ -13487,7 +13471,8 @@
                         }
                     }
                 },
-                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)"
+                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)",
+                "keyword": "MENTOR"
             }
         ]
     },
@@ -13770,7 +13755,8 @@
                         }
                     }
                 },
-                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)"
+                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)",
+                "keyword": "MENTOR"
             }
         ],
         "activatedAbilities": [
@@ -14496,7 +14482,8 @@
                         }
                     }
                 },
-                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)"
+                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)",
+                "keyword": "MENTOR"
             },
             {
                 "id": "Truefire Captain:2",
@@ -16266,7 +16253,8 @@
                         }
                     }
                 },
-                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)"
+                "descriptionOverride": "Mentor (Whenever this creature attacks, put a +1/+1 counter on target attacking creature with lesser power.)",
+                "keyword": "MENTOR"
             }
         ],
         "staticAbilities": [

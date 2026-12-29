@@ -1,5 +1,7 @@
 package com.wingedsheep.engine.state.components.stack
 
+import com.wingedsheep.engine.state.components.identity.hasHiddenText
+import com.wingedsheep.engine.state.components.identity.triggersWithNotes
 import com.wingedsheep.engine.state.components.battlefield.chosenColors
 import com.wingedsheep.engine.state.components.identity.TextChanges
 import com.wingedsheep.engine.state.components.identity.TextReplacementComponent
@@ -111,6 +113,9 @@ data class EntitySnapshot(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val ownerId: EntityId? = null,
     override val counters: Map<CounterType, Int> = emptyMap(),
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val stickers: List<com.wingedsheep.engine.state.components.identity.PlacedSticker> = emptyList(),
     override val keywords: Set<String> = emptySet(),
     override val lostAllAbilities: Boolean = false,
     /**
@@ -386,10 +391,13 @@ data class EntitySnapshot(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val colorChoices: List<com.wingedsheep.sdk.core.Color> = emptyList(),
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val notedCardNames: Set<String> = emptySet(),
     /**
      * True if this permanent was face down (CR 708) when it left the battlefield.
      *
-     * Frozen because a card put into a graveyard is always turned face up (CR 708.4), so by the
+     * Frozen because a card put into a graveyard is always turned face up (CR 708.9), so by the
      * time a dies trigger is gated the `FaceDownComponent` is gone along with the battlefield
      * entity — "whenever a face-down creature you control dies" (Yarus, Roar of the Old Gods) can
      * only be answered from last-known information (CR 608.2h). Backs the last-known leg of
@@ -397,6 +405,10 @@ data class EntitySnapshot(
      * way [wasSuspected] does for the suspected designation.
      */
     val wasFaceDown: Boolean = false,
+    /** Whether another object's text had been given to it (CR 612.5), which it has even face down. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val hadExchangedText: Boolean = false,
     /**
      * True if this permanent's blitz cost was paid (CR 702.152a) as it left. Frozen because the
      * marker is stripped on departure, yet the blitz "when this permanent dies, draw a card" trigger
@@ -436,6 +448,12 @@ data class EntitySnapshot(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val manaValue: Int? = null,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val genericManaAmount: Int = 0,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val stickerTriggers: List<com.wingedsheep.sdk.scripting.TriggeredAbility> = emptyList(),
     /**
      * The types of mana this land could produce as it left the battlefield, granted abilities and
      * mana replacements included (Mana Web asks after a land that sacrificed itself). Null for a
@@ -491,6 +509,9 @@ data class EntitySnapshot(
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val statusWords: Set<com.wingedsheep.sdk.scripting.predicates.StatePredicate>? = null,
 ) : EntityView {
+    /** It was face down with nothing but its own, hidden, text: it had no abilities of its own (CR 708.2a). */
+    val hadHiddenText: Boolean get() = wasFaceDown && !hadExchangedText
+
     /** The last-known counterpart of [ProjectedState.abilitiesStrippedAt]. */
     val abilitiesStrippedAt: Long?
         get() = if (lostAllAbilities) lostAllAbilitiesTimestamp ?: Long.MAX_VALUE else null
@@ -508,6 +529,7 @@ data class EntitySnapshot(
                 entityId = entityId,
                 objectRef = state.objectRef(entityId),
                 wasFaceDown = state.getEntity(entityId)?.has<com.wingedsheep.engine.state.components.identity.FaceDownComponent>() == true,
+                hadExchangedText = state.getEntity(entityId)?.has<com.wingedsheep.engine.state.components.identity.TextBoxExchangeComponent>() == true,
                 battlefieldEntryTimestamp = state.getEntity(entityId)
                     ?.get<com.wingedsheep.engine.state.components.battlefield.BattlefieldEntryTimestampComponent>()?.timestamp,
                 manaValue = permanentManaValue(state, entityId),
@@ -523,6 +545,9 @@ data class EntitySnapshot(
                 controllerId = projected.getController(entityId),
                 ownerId = state.getEntity(entityId)?.get<CardComponent>()?.ownerId,
                 counters = countersOf(state, entityId),
+                genericManaAmount = genericManaAmount(state, entityId),
+                stickerTriggers = stickerTriggersOf(state, entityId),
+                stickers = state.getEntity(entityId)?.get<com.wingedsheep.engine.state.components.identity.StickersComponent>()?.placed.orEmpty(),
                 keywords = projected.getKeywords(entityId),
                 lostAllAbilities = projected.hasLostAllAbilities(entityId),
                 lostAllAbilitiesTimestamp = projected.abilitiesStrippedAt(entityId),
@@ -531,6 +556,7 @@ data class EntitySnapshot(
                 numberChoices = numberChoicesOf(state, entityId),
                 textChoices = textChoicesOf(state, entityId),
                 colorChoices = colorChoicesOf(state, entityId),
+                notedCardNames = notedCardNamesOf(state, entityId),
             )
         }
     }
@@ -549,6 +575,11 @@ internal fun textChoicesOf(state: GameState, entityId: EntityId): Map<com.winged
         ?.chosen.orEmpty().mapNotNull { (slot, value) ->
             (value as? com.wingedsheep.engine.state.components.battlefield.ChoiceValue.TextChoice)?.let { slot to it.text }
         }.toMap()
+
+/** Names chosen by this object's abilities as of the snapshot. */
+fun notedCardNamesOf(state: GameState, entityId: EntityId): Set<String> =
+    state.getEntity(entityId)?.get<com.wingedsheep.engine.state.components.battlefield.CastChoicesComponent>()
+        ?.notedCardNames.orEmpty()
 
 /** The colors in [entityId]'s cast-choices bag (WUBRG order), empty when none was chosen. */
 fun colorChoicesOf(state: GameState, entityId: EntityId): List<com.wingedsheep.sdk.core.Color> =
@@ -601,7 +632,9 @@ fun captureEntitySnapshots(
     EntitySnapshot(
         entityId = id,
         objectRef = state?.objectRef(id),
+        stickers = state?.getEntity(id)?.get<com.wingedsheep.engine.state.components.identity.StickersComponent>()?.placed.orEmpty(),
         wasFaceDown = state?.getEntity(id)?.has<com.wingedsheep.engine.state.components.identity.FaceDownComponent>() == true,
+        hadExchangedText = state?.getEntity(id)?.has<com.wingedsheep.engine.state.components.identity.TextBoxExchangeComponent>() == true,
         name = lastKnownName(state?.getEntity(id), projected, id),
         manaValue = state?.let { permanentManaValue(it, id) },
         timesMutated = state?.let { timesMutatedOf(it, id) }?.takeIf { it > 0 },
@@ -680,7 +713,9 @@ fun captureCardSnapshots(state: GameState, ids: List<EntityId>): List<EntitySnap
     EntitySnapshot(
         entityId = id,
         objectRef = state.objectRef(id),
-        name = card?.name,
+        stickers = state.getEntity(id)?.get<com.wingedsheep.engine.state.components.identity.StickersComponent>()?.placed.orEmpty(),
+        genericManaAmount = genericManaAmount(state, id),
+        name = state.getEntity(id)?.let { com.wingedsheep.engine.mechanics.ObjectNames.of(it) },
         ownerId = card?.ownerId,
         manaValue = card?.manaValue ?: 0,
         power = (card?.baseStats?.power as? CharacteristicValue.Fixed)?.value,
@@ -717,6 +752,8 @@ fun captureLastKnown(state: GameState, entityId: EntityId): EntitySnapshot {
         // counters on this artifact" (Glittering Stockpile) — freeze them here like the zone-exit
         // snapshot does (CR 113.7a).
         counters = countersOf(state, entityId),
+        stickers = state.getEntity(entityId)?.get<com.wingedsheep.engine.state.components.identity.StickersComponent>()?.placed.orEmpty(),
+        stickerTriggers = stickerTriggersOf(state, entityId),
         cardDefinitionId = container?.get<CardComponent>()?.cardDefinitionId,
         copyTriggeredAbilities = captureCopyTriggeredAbilities(state, entityId),
         textChanges = TextChanges.of(state, entityId),
@@ -751,6 +788,7 @@ fun captureLastKnown(state: GameState, entityId: EntityId): EntitySnapshot {
         numberChoices = numberChoicesOf(state, entityId),
         textChoices = textChoicesOf(state, entityId),
         colorChoices = colorChoicesOf(state, entityId),
+        notedCardNames = notedCardNamesOf(state, entityId),
     )
 }
 
@@ -847,11 +885,11 @@ val List<EntitySnapshot>.entityIds: List<EntityId>
 /** Freeze copy-added rules text while its battlefield text-changing effects still apply. */
 fun captureCopyTriggeredAbilities(state: GameState, entityId: EntityId): List<com.wingedsheep.sdk.scripting.TriggeredAbility> {
     val container = state.getEntity(entityId) ?: return emptyList()
-    val abilities = container.get<CardComponent>()?.copyTriggeredAbilities.orEmpty()
+    val abilities = if (container.hasHiddenText) {
+        container.get<com.wingedsheep.engine.state.components.identity.FaceDownModeComponent>()?.triggersWithNotes().orEmpty()
+    } else container.get<CardComponent>()?.copyTriggeredAbilities.orEmpty()
     if (abilities.isEmpty()) return abilities
-    if (container.has<com.wingedsheep.engine.state.components.identity.FaceDownComponent>() ||
-        state.projectedState.hasLostAllAbilities(entityId)
-    ) return emptyList()
+    if (state.projectedState.hasLostAllAbilities(entityId)) return emptyList()
     return abilities.applyTextReplacement(TextChanges.of(state, entityId))
 }
 
@@ -895,4 +933,21 @@ internal fun attackingOrBlockingAlone(state: GameState, entityId: EntityId): Boo
         val permanent = state.getEntity(other) ?: return@none false
         if (attacking) permanent.has<AttackingComponent>() else permanent.has<BlockingComponent>()
     }
+}
+
+/** The generic mana in the object's mana cost. A face-down object has no mana cost (CR 708.2a). */
+internal fun genericManaAmount(state: GameState, entityId: EntityId): Int {
+    val card = state.getEntity(entityId) ?: return 0
+    if (card.isFaceDownObject) return 0
+    val cost = card.get<CardComponent>()?.manaCost ?: return 0
+    return cost.withXAs(card.get<SpellOnStackComponent>()?.xValue ?: 0).genericAmount
+}
+
+internal fun stickerTriggersOf(state: GameState, id: EntityId): List<com.wingedsheep.sdk.scripting.TriggeredAbility> {
+    val grants = state.stickerGrants.triggered
+    if (grants.isEmpty()) return emptyList()
+    val stripped = state.projectedState.abilitiesStrippedAt(id)
+    return grants.filter {
+        it.entityId == id && com.wingedsheep.engine.mechanics.durations.GrantDurationGate.triggeredGrantLive(state, it, stripped)
+    }.map { it.ability }
 }

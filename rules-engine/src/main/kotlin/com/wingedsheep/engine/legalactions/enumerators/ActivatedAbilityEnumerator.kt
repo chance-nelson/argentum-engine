@@ -1,5 +1,6 @@
 package com.wingedsheep.engine.legalactions.enumerators
 
+import com.wingedsheep.engine.state.components.identity.hasHiddenText
 import com.wingedsheep.engine.handlers.actions.ability.hasTapCost
 import com.wingedsheep.engine.state.components.battlefield.GainedEnchantRestrictionComponent
 import com.wingedsheep.sdk.scripting.ActivatedAbility
@@ -31,6 +32,7 @@ import com.wingedsheep.engine.mechanics.cost.CostPaymentService
 import com.wingedsheep.engine.legalactions.utils.AbilityCostReduction
 import com.wingedsheep.engine.legalactions.utils.CostEnumerationUtils
 import com.wingedsheep.engine.legality.LegalityKernel
+import com.wingedsheep.engine.legalactions.utils.StaticGrantedAbility
 import com.wingedsheep.engine.legalactions.utils.TargetEnumerationUtils
 import com.wingedsheep.engine.state.ZoneKey
 import com.wingedsheep.engine.state.components.battlefield.*
@@ -97,7 +99,7 @@ class ActivatedAbilityEnumerator(
             // not to the hidden card (Etrata, Deadly Fugitive grants face-down creatures you control
             // a turn-up ability). Handled below by folding face-down into the same own-vs-granted
             // split the lost-all-abilities case uses, so this is not an early `continue`.
-            val isFaceDown = container.has<FaceDownComponent>()
+            val isFaceDown = container.hasHiddenText
 
             // Activated abilities of permanents matching a PreventActivatedAbilities filter
             // (Cursed Totem etc.) can't be activated, including those granted by static effects;
@@ -125,7 +127,7 @@ class ActivatedAbilityEnumerator(
             // execute.
             val cardDef = context.cardRegistry.getCard(cardComponent.cardDefinitionId)
             // Include granted activated abilities alongside the card's own abilities (both temporary and static)
-            val grantedAbilities = state.grantedActivatedAbilities
+            val grantedAbilities = state.activeActivatedGrants
                 .filter { it.entityId == entityId && !GrantDurationGate.activatedGrantLost(projected, it) }
                 .map { it.abilityIn(state) }
             val staticGrants = context.castPermissionUtils.getStaticGrantedAbilitiesWithGranter(entityId, state)
@@ -135,6 +137,7 @@ class ActivatedAbilityEnumerator(
             // Which permanent granted each statically-granted ability, so a cost that names the
             // granter (AbilityCost.TapGrantingPermanent) can be gated on *its* state, not the host's.
             val granterByAbilityId = staticGrants.associate { it.ability.id to it.granterId }
+            val granterLabels = granterLabels(state, staticGrants)
             val emblemOwnAbilities = container.get<EmblemOwnedActivatedAbilityComponent>()?.abilities.orEmpty()
             val allAbilities = grantedAbilities + staticAbilities + emblemAbilities + emblemOwnAbilities
 
@@ -195,7 +198,7 @@ class ActivatedAbilityEnumerator(
                     val tracker = container.get<AbilityActivatedThisTurnComponent>()
                     if (tracker != null && tracker.loyaltyActivationCount > 0) {
                         val allowance = context.castPermissionUtils.getLoyaltyAllowance(state, playerId, entityId)
-                        if (tracker.hasReachedLoyaltyLimit(allowance)) continue
+                        if (tracker.hasReachedLoyaltyLimit(allowance, playerId, ability.id)) continue
                     }
                     // Check loyalty cost payability for negative costs — as totalled, so Carth
                     // the Lion's [+1] surcharge lets a [−3] go with two loyalty.
@@ -256,7 +259,8 @@ class ActivatedAbilityEnumerator(
                 // prefix from [effectiveCost] so the menu reflects what the player will actually pay.
                 // Cards with an explicit descriptionOverride keep it (we can't safely splice a cost
                 // into custom text).
-                val displayDescription = AbilityCostReduction.describe(ability, effectiveCost, ability.cost)
+                val displayDescription = AbilityCostReduction.describe(ability, effectiveCost, ability.cost) +
+                    granterLabels[ability.id].orEmpty()
                 val abilityInertReason = inertReason(context, ability.effect, entityId)
 
                 // Ability payment context — lets the solver consider restricted mana that's
@@ -670,6 +674,7 @@ class ActivatedAbilityEnumerator(
                             xConstrainsTargetManaValue = targetReqInfos.size == 1 && firstReqInfo.xConstrainsManaValue,
                             xConstrainsTargetManaValueExactly = targetReqInfos.size == 1 && firstReqInfo.xConstrainsManaValueExactly,
                             xConstrainsTargetPower = targetReqInfos.size == 1 && firstReqInfo.xConstrainsPower,
+                            xConstrainsTargetPowerAtMost = targetReqInfos.size == 1 && firstReqInfo.xConstrainsPowerAtMost,
                             xConstrainsTargetCount = targetReqInfos.size == 1 && firstReqInfo.xConstrainsCount,
                             xConstrainsTargetCountExactly = targetReqInfos.size == 1 && firstReqInfo.xConstrainsCountExactly,
                             additionalCostInfo = costInfo,
@@ -826,7 +831,7 @@ class ActivatedAbilityEnumerator(
         }
         when (cost) {
             is AbilityCost.Tap -> {
-                if (container.has<TappedComponent>()) return null
+                if (!state.canTapForCost(entityId, container)) return null
                 if (projected.isCreature(entityId) &&
                     SummoningSicknessRules.blocksTapOrUntapCost(entityId, container, projected)
                 ) return null
@@ -844,7 +849,7 @@ class ActivatedAbilityEnumerator(
                 val attachedId = container.get<com.wingedsheep.engine.state.components.battlefield.AttachedToComponent>()?.targetId
                 if (attachedId == null) return null
                 val attachedEntity = state.getEntity(attachedId) ?: return null
-                if (attachedEntity.has<TappedComponent>()) return null
+                if (!state.canTapForCost(attachedId, attachedEntity)) return null
             }
             // "Tap <the granting Equipment>" — an already-tapped (or departed) granter makes
             // the whole granted ability unactivatable (Fishing Pole).
@@ -992,7 +997,7 @@ class ActivatedAbilityEnumerator(
                 for (subCost in compositeCost.costs) {
                     when (subCost) {
                         is AbilityCost.Tap -> {
-                            if (container.has<TappedComponent>()) {
+                            if (!state.canTapForCost(entityId, container)) {
                                 costCanBePaid = false
                                 break
                             }
@@ -1166,7 +1171,7 @@ class ActivatedAbilityEnumerator(
                                 break
                             }
                             val attachedEntity = state.getEntity(attachedId)
-                            if (attachedEntity == null || attachedEntity.has<TappedComponent>()) {
+                            if (attachedEntity == null || !state.canTapForCost(attachedId, attachedEntity)) {
                                 costCanBePaid = false
                                 break
                             }
@@ -1607,6 +1612,7 @@ class ActivatedAbilityEnumerator(
                 costType = "DiscardCard",
                 validDiscardTargets = discardTargets,
                 discardCount = discardCost.count,
+                discardDistinctNames = discardCost.distinctNames,
                 discardSameName = discardCost.sameName,
                 counterRemovalCreatures = counterRemovalCreatures
             )
@@ -1766,6 +1772,25 @@ class ActivatedAbilityEnumerator(
     }
 
     /**
+     * Tells apart the same ability granted by several permanents of one name, by its id: "(Rakdos Riteknife #2,
+     * 3 blood counters)". They are numbered in the order they became attached or entered.
+     */
+    private fun granterLabels(
+        state: com.wingedsheep.engine.state.GameState,
+        grants: List<StaticGrantedAbility>,
+    ): Map<AbilityId, String> = grants
+        .groupBy { it.ability.description }.values
+        .filter { it.size > 1 && it.first().ability.namesGranter }
+        .flatMap { alike ->
+            alike.asReversed().mapIndexed { index, grant ->
+                val granter = state.getEntity(grant.granterId)
+                val counters = granter?.get<CountersComponent>()?.counters.orEmpty().filterValues { it > 0 }
+                    .map { (type, count) -> ", $count ${type.printed} counter${if (count == 1) "" else "s"}" }
+                grant.ability.id to " (${granter?.get<CardComponent>()?.name} #${index + 1}${counters.joinToString("")})"
+            }
+        }.toMap()
+
+    /**
      * Is [granterId] a permanent that is on the battlefield and untapped? The payability gate for
      * [AbilityCost.TapGrantingPermanent]; an unresolved granter (null) is treated as unpayable,
      * since the cost names a specific permanent that must still be there to tap (CR 201.5a).
@@ -1782,7 +1807,7 @@ class ActivatedAbilityEnumerator(
         if (granterId == null) return false
         val granter = state.getEntity(granterId) ?: return false
         if (granterId !in state.getBattlefield()) return false
-        return !granter.has<TappedComponent>()
+        return state.canTapForCost(granterId, granter)
     }
 
 }

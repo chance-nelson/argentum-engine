@@ -64,6 +64,26 @@ enum class TapSymbolInCost { WITH, WITHOUT }
 enum class AbilityTriggerCause { ATTACK, PERMANENT_ENTERING, FINAL_SAGA_CHAPTER, TURNED_FACE_UP }
 
 /**
+ * What makes a player's life total change, the cause axis of [EventPattern.LifeGainEvent] and
+ * [EventPattern.LifeLossEvent].
+ */
+@Serializable
+enum class LifeChangeCause {
+    /** Anything at all. */
+    Any,
+
+    /**
+     * A spell or ability that player controls: "if a spell or ability would cause its controller to gain life"
+     * (Rain of Gore), "whenever a spell or ability you control causes you to lose exactly 1 life" (Sahir). It covers
+     * what the spell or ability instructs, a life total it sets, and lifelink on damage it deals. It excludes what
+     * another player's spell or ability does to them, lifelink on combat damage (a turn-based action, not a spell
+     * or ability), and life gained or paid as a cost. A loss from damage never counts, whatever dealt it: a
+     * deals-damage trigger reads that.
+     */
+    OwnSpellOrAbility,
+}
+
+/**
  * Represents a game event type used by both replacement effects and triggered abilities.
  *
  * This is compositional - events are specified by combining an event type
@@ -86,6 +106,28 @@ enum class AbilityTriggerCause { ATTACK, PERMANENT_ENTERING, FINAL_SAGA_CHAPTER,
 @Serializable
 sealed interface EventPattern : TextReplaceable<EventPattern> {
     val description: String
+
+    /**
+     * [player] put a sticker on something: of [kind] when given, never of [excludeKind], and only on
+     * a creature with [onCreature].
+     */
+    @Serializable
+    @SerialName("StickerPlaced")
+    data class StickerPlaced(
+        val player: Player,
+        val kind: com.wingedsheep.sdk.model.StickerKind? = null,
+        val onCreature: Boolean = false,
+        val excludeKind: com.wingedsheep.sdk.model.StickerKind? = null,
+    ) : EventPattern {
+        override val description: String get() = "Whenever ${player.description} put a sticker" +
+            (kind?.let { " (${it.label})" } ?: "") + (if (onCreature) " on a creature" else "")
+    }
+
+    @Serializable
+    @SerialName("VariantEvent")
+    data class Variant(val kind: VariantEventKind) : EventPattern {
+        override val description: String get() = kind.description
+    }
 
     /** Matches when any constituent event pattern matches. */
     @SerialName("AnyOfEvents")
@@ -210,8 +252,11 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
         val movedByOpponentEffect: Boolean = false,
         /** Require the departing battlefield object to match a record on this source. */
         val recordedAs: String? = null,
-        /** A zone to omit from an otherwise unrestricted origin, e.g. non-battlefield cards. */
-        val excludeFrom: Zone? = null,
+        /** Origins to omit from an otherwise unrestricted change, including entry from no zone. */
+        @Serializable(with = ExcludedZoneSerializer::class)
+        val excludeFrom: Set<Zone> = emptySet(),
+        /** One trigger for cards entering the same destination in a simultaneous instruction. */
+        val batch: Boolean = false,
     ) : EventPattern {
         override val description: String = buildString {
             append(describeObjectForEvent(filter))
@@ -235,7 +280,10 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
                     Zone.SIDEBOARD -> append("be put into a sideboard")
                     Zone.ANTE -> append("be anted")
                 }
-                if (excludeFrom != null) append(" from anywhere other than ${excludeFrom.displayName}")
+                if (excludeFrom.isNotEmpty()) {
+                    append(" from anywhere other than ")
+                    append(excludeFrom.joinToString(" or ") { it.displayName })
+                }
                 if (from != null && to != Zone.GRAVEYARD) {
                     append(" from ${from.displayName}")
                 }
@@ -461,7 +509,8 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
      * card (Glowing One), binding that card as the triggering entity. [batch] is "one or more
      * [cardFilter] cards are milled": once per mill instruction, however many players it made mill
      * (CR 603.2c — "each player mills a card" is one event), with the matching cards as the
-     * trigger's captured collection (Mirelurk Queen, The Wise Mothman).
+     * trigger's captured collection (Mirelurk Queen, The Wise Mothman). "An opponent mills one or
+     * more cards" fires once for each opponent who milled (Lo and Li, Royal Advisors).
      */
     @SerialName("MillEvent")
     @Serializable
@@ -575,16 +624,33 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
      * When a player would gain life.
      *
      * [firstTimeEachTurn] restricts the match to the first life-gaining event for that player this
-     * turn — "whenever you gain life for the first time each turn" (Leech Collector).
+     * turn — "whenever you gain life for the first time each turn" (Leech Collector). [cause] restricts
+     * it by what makes the player gain the life ([LifeChangeCause]).
      */
     @SerialName("LifeGainEvent")
     @Serializable
     data class LifeGainEvent(
         val player: Player = Player.You,
-        val firstTimeEachTurn: Boolean = false
+        val firstTimeEachTurn: Boolean = false,
+        val cause: LifeChangeCause = LifeChangeCause.Any,
+        /** A trigger can require that the spell causing the gain match this filter. */
+        val causedBySpell: GameObjectFilter? = null
     ) : EventPattern {
-        override val description: String = "${player.description} would gain life" +
-            if (firstTimeEachTurn) " for the first time each turn" else ""
+        override val description: String = (if (causedBySpell != null)
+            "a ${causedBySpell.description} spell causes ${player.description} to gain life"
+        else when (cause) {
+            LifeChangeCause.Any -> "${player.description} would gain life"
+            LifeChangeCause.OwnSpellOrAbility -> when (player) {
+                Player.Each, Player.Any -> "a spell or ability would cause its controller to gain life"
+                Player.You -> "a spell or ability you control would cause you to gain life"
+                else -> "a spell or ability would cause its controller (${player.description}) to gain life"
+            }
+        }) + if (firstTimeEachTurn) " for the first time each turn" else ""
+
+        override fun applyTextReplacement(replacer: TextReplacer): EventPattern {
+            val filter = causedBySpell?.applyTextReplacement(replacer)
+            return if (filter === causedBySpell) this else copy(causedBySpell = filter)
+        }
     }
 
     /**
@@ -595,8 +661,11 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
      * players lost life in it. [exactAmount] narrows a batch trigger to "one or more [players] each
      * lose exactly N life" (Ob Nixilis, Captive Kingpin): a matching player's simultaneous losses are
      * summed — three 1/1s dealing combat damage at once are one loss of 3 — and the trigger fires
-     * once if at least one of them totals exactly N. Only a batch can carry it, because the exact
-     * amount is a property of the whole simultaneous loss.
+     * once if at least one of them totals exactly N. Without a [cause] only a batch can carry it,
+     * because the exact amount is a property of the whole simultaneous loss.
+     *
+     * [cause] restricts a per-event trigger to what makes the player lose the life ([LifeChangeCause]);
+     * [exactAmount] then reads that one loss.
      *
      * [firstTimeEachTurn] restricts a per-event trigger to the losing player's first life-loss event
      * this turn — the life-loss twin of [LifeGainEvent.firstTimeEachTurn]. It is turn history, not a
@@ -614,10 +683,11 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
         val batch: Boolean = false,
         val exactAmount: Int? = null,
         val firstTimeEachTurn: Boolean = false,
-        val causedByYourEffectOnly: Boolean = false,
+        val cause: LifeChangeCause = LifeChangeCause.Any,
     ) : EventPattern {
         init {
-            require(exactAmount == null || batch || causedByYourEffectOnly) { "LifeLossEvent.exactAmount needs batch = true" }
+            require(exactAmount == null || batch || cause != LifeChangeCause.Any) { "LifeLossEvent.exactAmount needs batch = true or a cause" }
+            require(!batch || cause == LifeChangeCause.Any) { "LifeLossEvent.cause is per-event only (batch = false)" }
             require(exactAmount == null || exactAmount > 0) { "LifeLossEvent.exactAmount must be positive" }
             require(!firstTimeEachTurn || !batch) { "LifeLossEvent.firstTimeEachTurn is per-event only (batch = false)" }
         }
@@ -629,6 +699,15 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
                 else -> player.description
             }
             when {
+                cause == LifeChangeCause.OwnSpellOrAbility -> {
+                    val amount = if (exactAmount != null) "exactly $exactAmount life" else "life"
+                    val loss = when (player) {
+                        Player.You -> "a spell or ability you control would cause you to lose $amount"
+                        Player.Each, Player.Any -> "a spell or ability would cause its controller to lose $amount"
+                        else -> "a spell or ability would cause its controller (${player.description}) to lose $amount"
+                    }
+                    loss + if (firstTimeEachTurn) " for the first time each turn" else ""
+                }
                 exactAmount != null -> "$players each lose exactly $exactAmount life"
                 batch -> "$players lose life"
                 firstTimeEachTurn -> "${player.description} would lose life for the first time each turn"
@@ -1046,9 +1125,12 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
     @SerialName("FoughtEvent")
     @Serializable
     data class FoughtEvent(
-        val filter: GameObjectFilter = GameObjectFilter.Any
+        val filter: GameObjectFilter = GameObjectFilter.Any,
+        /** "One or more" counts simultaneous fighters once, including multiple simultaneous pairs. */
+        val batch: Boolean = false
     ) : EventPattern {
-        override val description: String = "${describeObjectForEvent(filter)} fights"
+        override val description: String = if (batch) "one or more ${filter.description} fight"
+            else "${describeObjectForEvent(filter)} fights"
 
         override fun applyTextReplacement(replacer: TextReplacer): EventPattern {
             val newFilter = filter.applyTextReplacement(replacer)
@@ -2933,6 +3015,13 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
         override val description: String = "a mana ability of this permanent resolves"
     }
 
+    /** A mentor ability resolved with a legal target, even if its counter was prevented. */
+    @Serializable
+    @SerialName("Mentored")
+    data object Mentored : EventPattern {
+        override val description: String = "equipped creature mentors a creature"
+    }
+
     /**
      * When a permanent becomes untapped.
      * Binding SELF = "whenever this becomes untapped".
@@ -4056,11 +4145,14 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
          */
         val naturalResult: Int? = null,
         val highestNatural: Boolean = false,
+        val ordinalThisTurn: Int? = null,
+        val visitRoll: Boolean = false,
     ) : EventPattern {
         init {
             require(player in setOf(Player.You, Player.EachOpponent, Player.Each, Player.Any)) {
                 "Die-roll triggers require you, an opponent, or any player"
             }
+            require(ordinalThisTurn == null || (!batch && ordinalThisTurn > 0))
             require(naturalResult == null || naturalResult >= 1) { "A die's natural result is at least 1" }
             require(minimumResult == null || maximumResult == null || minimumResult <= maximumResult) {
                 "A die-result interval must not be inverted"
@@ -4070,6 +4162,8 @@ sealed interface EventPattern : TextReplaceable<EventPattern> {
             }
         }
         override val description: String = when {
+            visitRoll -> "${player.description} rolls to visit Attractions"
+            ordinalThisTurn != null -> "${player.description} rolls die number $ordinalThisTurn this turn"
             batch -> "${player.description} rolls one or more dice"
             highestNatural -> "${player.description} rolls the highest natural result"
             naturalResult != null -> "${player.description} rolls a natural $naturalResult"

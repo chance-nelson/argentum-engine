@@ -27,6 +27,8 @@ import com.wingedsheep.sdk.scripting.text.replaceColorWords
  */
 @Serializable
 enum class TurnTracker {
+    DICE_ROLLED,
+    ATTRACTIONS_VISITED,
     /** Count of all creatures (including tokens) that died under a player's control this turn. */
     CREATURES_DIED,
     /**
@@ -265,6 +267,8 @@ enum class TurnTracker {
      * exiles it) doesn't count. Welcome the Dead sums the two: "from your hand or library".
      */
     CARDS_PUT_INTO_GRAVEYARD_FROM_HAND,
+    /** Counts cards by origin, including spells from the stack and cards from exile. */
+    CARDS_PUT_INTO_GRAVEYARD_NOT_FROM_BATTLEFIELD,
     /**
      * Number of cards put into the player's graveyard **from anywhere** this turn — every zone
      * (battlefield, stack, hand, library, exile, command), keyed on the card's owner, tokens excluded
@@ -279,6 +283,7 @@ enum class TurnTracker {
      * Powers "equal to the number of cards you've drawn this turn" (Duelist of the Mind).
      */
     CARDS_DRAWN,
+    CARDS_DRAWN_LAST_TURN,
     /**
      * Number of cards the player has discarded this turn (CR 701.8). Backed by
      * `CardsDiscardedThisTurnComponent`, reset to an empty list for every player at the start of
@@ -442,6 +447,8 @@ enum class TurnTracker {
     LIBRARY_SEARCHES;
 
     fun descriptionFor(player: Player): String = when (this) {
+        DICE_ROLLED -> "dice rolled by ${player.description} this turn"
+        ATTRACTIONS_VISITED -> "Attractions visited by ${player.description} this turn"
         CREATURES_DIED -> "the number of creatures that died under ${player.possessive} control this turn"
         NONTOKEN_CREATURES_DIED -> "the number of nontoken creatures that died under ${player.possessive} control this turn"
         CREATURES_LEFT_BATTLEFIELD -> "the number of creatures that left the battlefield under ${player.possessive} control this turn"
@@ -490,10 +497,13 @@ enum class TurnTracker {
             "the number of creature cards put into ${player.possessive} graveyard this turn"
         CARDS_PUT_INTO_GRAVEYARD_FROM_LIBRARY ->
             "the number of cards that were put into ${player.possessive} graveyard from their library this turn"
+        CARDS_PUT_INTO_GRAVEYARD_NOT_FROM_BATTLEFIELD ->
+            "the number of cards put into ${player.possessive} graveyard from anywhere other than the battlefield this turn"
         CARDS_PUT_INTO_GRAVEYARD_FROM_HAND ->
             "the number of cards that were put into ${player.possessive} graveyard from their hand this turn"
         CARDS_PUT_INTO_GRAVEYARD ->
             "the number of cards put into ${player.possessive} graveyard from anywhere this turn"
+        CARDS_DRAWN_LAST_TURN -> "the number of cards ${player.description} drew last turn"
         CARDS_DRAWN -> "the number of cards ${player.description} have drawn this turn"
         CARDS_DISCARDED -> "the number of cards ${player.description} have discarded this turn"
         CARDS_PUT_INTO_EXILE -> "the number of cards put into exile this turn"
@@ -543,6 +553,7 @@ enum class TurnTracker {
 enum class ContextPropertyKey(val description: String) {
     /** The final result of the individual die roll that caused this trigger. */
     TRIGGER_DIE_RESULT("the die roll's result"),
+    MOST_MATCHING_STORED_DICE("the greatest number of stored results with the same value"),
     /**
      * The highest final result among the dice of the roll that caused a one-or-more-dice trigger
      * (`DieRolledEvent(batch = true)`) — "if any of those results was 10 or higher" compares it.
@@ -913,6 +924,17 @@ sealed interface DynamicAmount : TextReplaceable<DynamicAmount> {
     @Serializable
     data class StartingLifeTotal(val player: Player) : DynamicAmount {
         override val description: String = "${player.possessive} starting life total"
+    }
+
+    /**
+     * A count or a yes/no result (1 or 0) from the player's draft (CR 905.2b).
+     * StartingDeckSize counts the final deck. VariableReference reads one resolution, not
+     * persistent notes shared across all copies, including those controlled by a new player.
+     */
+    @SerialName("DraftCount")
+    @Serializable
+    data class DraftCount(val ability: com.wingedsheep.sdk.model.DraftAbility) : DynamicAmount {
+        override val description: String = "the number you noted during the draft"
     }
 
     /** Number of cards the player began the game with, including designated commanders. */
@@ -2219,8 +2241,15 @@ sealed interface DynamicAmount : TextReplaceable<DynamicAmount> {
      */
     @SerialName("TurnTracking")
     @Serializable
-    data class TurnTracking(val player: Player, val tracker: TurnTracker) : DynamicAmount {
-        override val description: String = tracker.descriptionFor(player)
+    data class TurnTracking(
+        val player: Player,
+        val tracker: TurnTracker,
+        /** Match the final result, regardless of the die's number of sides. */
+        val dieResult: Int? = null
+    ) : DynamicAmount {
+        init { require(dieResult == null || tracker == TurnTracker.DICE_ROLLED) }
+        override val description: String = tracker.descriptionFor(player) +
+            (dieResult?.let { " with result $it" } ?: "")
     }
 
     /**
@@ -2336,7 +2365,7 @@ sealed interface DynamicAmount : TextReplaceable<DynamicAmount> {
      * that dealt combat damage more than once (double strike) counts once. The damage-time record
      * holds the source's controller, creature-ness, card types, legendary-ness, subtypes and name, so
      * [sourceFilter] may use `youControl()` / `opponentControls()`, `Creature`, `legendary()`,
-     * `withSubtype(...)`, `named(...)` and `or` unions of them; anything else fails closed. "You" in
+     * `withSubtype(...)`, `named(...)`, `sourceItself()` and `or` unions of them; anything else fails closed. "You" in
      * the filter is the evaluating context's controller. Summed when [player] resolves to several
      * players.
      *
@@ -2555,14 +2584,15 @@ sealed interface DynamicAmount : TextReplaceable<DynamicAmount> {
     @Serializable
     data class PermanentsEnteredUnderControlThisTurn(
         val player: Player,
-        val filter: GameObjectFilter
+        val filter: GameObjectFilter,
+        val excludeSource: Boolean = false
     ) : DynamicAmount {
         override fun applyTextReplacement(replacer: TextReplacer): DynamicAmount {
             val new = filter.applyTextReplacement(replacer)
             return if (new === filter) this else copy(filter = new)
         }
         override val description: String =
-            "the number of ${filter.description} permanents that entered the battlefield under " +
+            "the number of ${if (excludeSource) "other " else ""}${filter.description} permanents that entered the battlefield under " +
                 "${player.possessive} control this turn"
     }
 

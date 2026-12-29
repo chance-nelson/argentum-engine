@@ -89,14 +89,10 @@ enum class CopySourceRead {
  *   Human Villain creature in addition to his other types" mean the same thing on both paths.
  *   Exceptions ride the copy's base `CardComponent`, so they persist exactly as long as the copy
  *   does and are themselves copiable (CR 707.2).
- * @property retainActivatingAbility The "and this ability" half of the same exception: the copy
- *   keeps the very activated ability that created it. The copy replaces the permanent's
- *   `CardComponent` wholesale, so the printed ability would otherwise be gone with the rest of the
- *   original card — this re-grants it through the durable granted-activated-ability record
- *   (`Duration.Permanent`), which is keyed by entity and therefore survives further copies. The
- *   grant is idempotent: activating the ability again off a copy re-reads the already-granted
- *   instance rather than stacking a second one. No-op when the effect isn't resolving from an
- *   activated ability. Not a characteristic, so it stays here rather than on [CopyExceptions].
+ * @property retainActivatingAbility For “except it has this ability”, add the resolving activated
+ *   ability to the copy's copiable characteristics for the same duration as the copy. A second
+ *   permanent copying this one inherits that ability. A later copy effect can obscure it.
+ *   Has no effect outside an activated ability.
  */
 @SerialName("EachPermanentBecomesCopyOfTarget")
 @Serializable
@@ -175,8 +171,13 @@ data class EachPermanentBecomesCopyOfTargetEffect(
 data class CopyCardIntoCollectionEffect(
     val source: EffectTarget = EffectTarget.ContextTarget(0),
     val storeAs: String,
+    /** Instead of a game object, copy the Oracle card named by this pipeline choice (CR 707.13). */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val namedBy: String? = null,
 ) : Effect {
-    override val description: String = "Copy ${source.description}"
+    override val description: String = if (namedBy != null) "Create a copy of the card with the chosen name"
+        else "Copy ${source.description}"
 }
 
 /**
@@ -245,20 +246,15 @@ data class BecomeCopyOfLinkedExileEffect(
  * the previous rules text of the other. A layer 3 text-changing effect (CR 613.1c) — names, mana
  * costs, type lines, colors and power/toughness stay where they were; only the abilities move.
  *
- * Both objects must be face-up permanents on the battlefield as the exchange happens; if either isn't,
- * nothing is exchanged (CR 701.12a for one that's gone; a face-down side is an engine limit — offer
- * only face-up creatures). The exchange locks in: either permanent leaving the battlefield later
+ * Both objects must still be different permanents on the battlefield when the exchange
+ * happens. The exchange locks in: either permanent leaving the battlefield later
  * leaves the other's new text alone, and a permanent that leaves takes back its own printed text
  * (CR 400.7). Granted abilities (layer 6) aren't rules text and stay on the permanent they were
  * granted to. Text-changing effects aren't copiable values (CR 707.2), so a copy of an exchanged
  * permanent copies its printed text.
  *
- * The exchange lasts indefinitely — "As Deadpool enters, you may exchange his text box and another
- * creature's" (Deadpool, Trading Card) runs it as the
- * [com.wingedsheep.sdk.scripting.EntersWithChoice.then] of its as-enters creature choice, with
- * [second] = [EffectTarget.ChosenCreature]. A
- * duration-bounded exchange ("for as long as this enchantment remains on the battlefield") would
- * need a duration axis; no card asks for one yet.
+ * The exchange is indefinite by default (Deadpool, Trading Card). For
+ * [Duration.WhileSourceOnBattlefield] both text changes end together when the source leaves.
  *
  * Closest existing types: [ExchangeControlEffect] exchanges a layer 2 characteristic through two
  * floating effects, which can't carry a whole set of abilities; the copy effects
@@ -270,8 +266,13 @@ data class BecomeCopyOfLinkedExileEffect(
 @Serializable
 data class ExchangeTextBoxesEffect(
     val first: EffectTarget,
-    val second: EffectTarget
+    val second: EffectTarget,
+    val duration: Duration = Duration.Permanent,
 ) : Effect {
+    init {
+        require(duration == Duration.Permanent || duration is Duration.WhileSourceOnBattlefield)
+    }
     override val description: String =
-        "Exchange the text boxes of ${first.description} and ${second.description}"
+        "Exchange the text boxes of ${first.description} and ${second.description}" +
+            if (duration == Duration.Permanent) "" else " ${duration.description}"
 }

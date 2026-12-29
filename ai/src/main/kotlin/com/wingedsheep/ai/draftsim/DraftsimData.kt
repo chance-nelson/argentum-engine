@@ -55,9 +55,9 @@ data class DraftsimSetTables(
  *
  * **Provenance.** Most tables are vendored from the Draftsim bundle, but not all of them are:
  * Draftsim's simulator never covered the pre-2004 sets or original Dominaria, so `ATQ`, `SCG`,
- * `LGN`, `POR`, `DOM`, `MRD`, `DST`, `ONS`, `JUD`, `TOR`, `INV`, `PLS`, `APC` and `ODY` are **first-party**, hand-curated on the same 0–5
- * scale. So are `KHM`, `ZNR`, `M21`, `ELD`, `LRW`, `RAV`, `CHK`, `J22`, `LEA`, `LEB`, `LEG`, `ARN`, `DRK`,
- * `FEM`, `PTK`, `P02`, `S99`, `RIX`, `HOU`, `XLN`, `AKH`, `KLD`, `AER`, `EMN`, `SOI`, `OGW`, `BFZ`, `ORI`, `FRF`, `DTK`, `M15`, `JOU`, `THS`, `DGM`, `M14`, `GTC`, `M13`, `RTR`, `DKA`, `ISD`, `M12`, `NPH`, `MBS`, `SOM`, `M11`, `ROE`, `ZEN`, `M10`, `ARB`, `CON`, `ALA`, `EVE`, `SHM`, `MOR`, `10E`, `PLC`, `FUT`, `TSP`, `CSP`, `MMQ`, `PCY`, `UDS`, `NEM`, `ULG`, `USG`, `EXO`, `STH`, `TMP`, `WTH`, `VIS`, `MIR`, `ALL`, `HML` and `ICE`, which the vendored bundle
+ * `LGN`, `POR`, `DOM`, `MRD`, `DST`, `5DN`, `ONS`, `JUD`, `TOR`, `INV`, `PLS`, `APC` and `ODY` are **first-party**, hand-curated on the same 0–5
+ * scale. So are `CNS`, `CN2`, `BBD`, `MH1`, `MH2`, `KHM`, `ZNR`, `M21`, `ELD`, `LRW`, `GPT`, `RAV`, `CHK`, `JMP`, `J22`, `LEA`, `LEB`, `LEG`, `ARN`, `DRK`,
+ * `FEM`, `PTK`, `P02`, `S99`, `RIX`, `HOU`, `XLN`, `AKH`, `KLD`, `AER`, `EMN`, `SOI`, `OGW`, `BFZ`, `ORI`, `FRF`, `DTK`, `M15`, `JOU`, `THS`, `DGM`, `M14`, `GTC`, `M13`, `RTR`, `DKA`, `ISD`, `M12`, `NPH`, `MBS`, `SOM`, `M11`, `ROE`, `ZEN`, `M10`, `ARB`, `CON`, `ALA`, `EVE`, `SHM`, `MOR`, `8ED`, `10E`, `PLC`, `FUT`, `TSP`, `CSP`, `DIS`, `MMQ`, `PCY`, `UDS`, `NEM`, `ULG`, `USG`, `EXO`, `STH`, `TMP`, `WTH`, `VIS`, `MIR`, `ALL`, `HML` and `ICE`, which the vendored bundle
  * doesn't ship (`LEA`/`LEB` are almost entirely carried from `30A`), and `STX`, `MAT` and the Commander, duel-deck
  * and treasure-chest products `PIP`, `BLC`, `NCC`, `NEC`, `C15`, `C17`, `CMD`, `DDQ` and `PZ2`. Those
  * last nine aren't drafted; they rate only the cards our registry implements, on the same limited scale,
@@ -150,8 +150,28 @@ object DraftsimData {
     private fun loadRatings(code: String): Map<String, Double> {
         val text = readResource("/draftai/ratings/$code.json") ?: return emptyMap()
         // Keys are already in nameKey form; re-key defensively so any stray "//" name still resolves.
-        return json.decodeFromString<Map<String, Double>>(text)
+        val ratings = json.decodeFromString<Map<String, Double>>(text)
             .mapKeys { (k, _) -> nameKey(k) }
+        return if (code == "UNF") unfinityAliases(ratings) else ratings
+    }
+
+    /**
+     * Draftsim splits Attraction light patterns into lettered printings, uses a wider blank
+     * for sticker names, and omits the quotation marks on "Lifetime" Pass Holder. Keep the
+     * vendored keys and supply the Oracle names too. The digital Goblin uses its paper rating.
+     */
+    private fun unfinityAliases(ratings: Map<String, Double>): Map<String, Double> = buildMap {
+        putAll(ratings)
+        val printing = Regex(" [a-f]$")
+        val blank = Regex(" {8,}")
+        for ((name, rating) in ratings) {
+            if (blank.containsMatchIn(name)) putIfAbsent(nameKey(name.replace(blank, " _____ ")), rating)
+        }
+        ratings.filterKeys { printing.containsMatchIn(it) }
+            .entries.groupBy({ it.key.replace(printing, "") }, { it.value })
+            .forEach { (name, variants) -> putIfAbsent(name, variants.average()) }
+        ratings["lifetime pass holder"]?.let { putIfAbsent("\"lifetime\" pass holder", it) }
+        ratings["goblin"]?.let { putIfAbsent("\"name sticker\" goblin", it) }
     }
 
     private fun loadArchetypes(code: String): Map<String, DraftsimArchetypeRecord> {

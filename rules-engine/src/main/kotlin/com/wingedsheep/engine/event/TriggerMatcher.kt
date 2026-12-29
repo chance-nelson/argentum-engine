@@ -1,5 +1,7 @@
 package com.wingedsheep.engine.event
 
+import com.wingedsheep.sdk.scripting.VariantEventKind
+import com.wingedsheep.engine.core.VariantDeckEvent
 import com.wingedsheep.engine.handlers.predicates.matchesFilterTree
 import com.wingedsheep.engine.state.components.stack.ActivatedAbilityOnStackComponent
 import com.wingedsheep.engine.state.components.stack.TriggeredAbilityOnStackComponent
@@ -17,6 +19,7 @@ import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.state.ObjectRef
 import com.wingedsheep.engine.state.components.identity.isCopyOfSpell
 import com.wingedsheep.engine.state.components.battlefield.CountersComponent
 import com.wingedsheep.engine.state.components.battlefield.chosenSubtype
@@ -125,7 +128,8 @@ class TriggerMatcher(
         event: EngineGameEvent,
         sourceId: EntityId,
         controllerId: EntityId,
-        state: GameState
+        state: GameState,
+        departedSource: ObjectRef? = null,
     ): Boolean {
         // ATTACHED triggers are generally handled by AttachmentTriggerDetector, not the main loop.
         // Combat exceptions need the full BlockersDeclaredEvent block map that the per-entity
@@ -141,6 +145,7 @@ class TriggerMatcher(
             !(trigger is EventPattern.BlockEvent && trigger.attackerFilter != null) &&
             trigger !is EventPattern.BecomesBlockedEvent &&
             trigger !is EventPattern.BlocksOrBecomesBlockedByEvent &&
+            trigger !is EventPattern.Mentored &&
             trigger !is EventPattern.BecomesUnblockedEvent
         ) return false
         val subject = onlySubjectOf(event)
@@ -149,9 +154,9 @@ class TriggerMatcher(
 
         return when (trigger) {
             is EventPattern.AnyOf -> trigger.events.indices.any { index ->
-                matchesTrigger(trigger.events[index], trigger.bindingAt(index, binding), event, sourceId, controllerId, state)
+                matchesTrigger(trigger.events[index], trigger.bindingAt(index, binding), event, sourceId, controllerId, state, departedSource)
             }
-            is EventPattern.ZoneChangeEvent -> matchesZoneChangeTrigger(trigger, binding, event, sourceId, controllerId, state)
+            is EventPattern.ZoneChangeEvent -> matchesZoneChangeTrigger(trigger, binding, event, sourceId, controllerId, state, departedSource)
             is EventPattern.DrawEvent -> matchesDrawEvent(trigger, event, sourceId, controllerId, state)
             // MillEvent is also the ModifyKeywordActionAmount announcement filter; as a trigger
             // it observes the cards a mill moved (CardsMilledEvent).
@@ -481,12 +486,7 @@ class TriggerMatcher(
             // SELF only: "whenever a mana ability of this creature resolves", whoever activated it.
             is EventPattern.ManaAbilityResolved ->
                 event is com.wingedsheep.engine.core.ManaAbilityResolvedEvent && event.sourceId == sourceId
-            is EventPattern.LifeGainEvent -> {
-                event is LifeChangedEvent &&
-                    event.reason == com.wingedsheep.engine.core.LifeChangeReason.LIFE_GAIN &&
-                    matchesPlayer(state, trigger.player, event.playerId, controllerId, sourceId) &&
-                    (!trigger.firstTimeEachTurn || event.firstThisTurn)
-            }
+            is EventPattern.LifeGainEvent -> matchesLifeGainEvent(trigger, event, sourceId, controllerId, state)
             EventPattern.VotingFinished -> event is com.wingedsheep.engine.core.VotingFinishedEvent
             is EventPattern.RingTemptedEvent -> {
                 event is com.wingedsheep.engine.core.RingTemptedEvent &&
@@ -503,6 +503,12 @@ class TriggerMatcher(
             }
             // Retaking the initiative still triggers (CR 726.5); becoming the monarch again emits
             // no event at all, so a monarch match is always a real hand-off (CR 725.3).
+            is EventPattern.Variant -> event is VariantDeckEvent &&
+                event.kind == trigger.kind && controllerId == event.playerId &&
+                (event.faceUpSchemes == null || sourceId !in state.variants?.schemes.orEmpty() || sourceId in event.faceUpSchemes) &&
+                (binding == TriggerBinding.ANY || event.cardId == sourceId ||
+                    (event.kind == VariantEventKind.ROLL || event.kind == VariantEventKind.BLANK) &&
+                        sourceId in state.variants?.planes.orEmpty())
             is EventPattern.DesignationTakenEvent -> when (trigger.designation) {
                 com.wingedsheep.sdk.core.PlayerDesignation.INITIATIVE ->
                     event is com.wingedsheep.engine.core.InitiativeTakenEvent &&
@@ -605,6 +611,7 @@ class TriggerMatcher(
             }
             is EventPattern.RandomChoiceEvent -> event is com.wingedsheep.engine.core.PlayerActionTakenEvent &&
                 event.randomChoice && matchesPlayer(state, trigger.player, event.playerId, controllerId, sourceId)
+            is EventPattern.StickerPlaced -> matchesStickerPlaced(trigger, binding, event, sourceId, controllerId, state)
             is EventPattern.CoinFlippedEvent ->
                 event is com.wingedsheep.engine.core.CoinFlipEvent && !event.ignored &&
                     (trigger.won == null || if (trigger.won == true) event.won else event.lost) &&
@@ -724,7 +731,7 @@ class TriggerMatcher(
                 event is LifeChangedEvent &&
                     event.reason != com.wingedsheep.engine.core.LifeChangeReason.LIFE_GAIN &&
                     event.oldLife > event.newLife &&
-                    (!trigger.causedByYourEffectOnly || event.causeControllerId == controllerId) &&
+                    trigger.cause.admits(event.playerId, event.causeControllerId) &&
                     (trigger.exactAmount == null || event.oldLife - event.newLife == trigger.exactAmount) &&
                     matchesPlayer(state, trigger.player, event.playerId, controllerId, sourceId) &&
                     (!trigger.firstTimeEachTurn || event.firstThisTurn)
@@ -811,6 +818,11 @@ class TriggerMatcher(
                 matchesCountersPlacedAxes(trigger, event, binding, sourceId, controllerId, state)
             }
             is EventPattern.CountersRemovedEvent -> matchesCountersRemovedEvent(trigger, binding, event, sourceId, controllerId, state)
+            EventPattern.Mentored ->
+                event is com.wingedsheep.engine.core.AbilityResolvedEvent &&
+                    event.mentoredCreatureId != null && state.getEntity(sourceId)
+                        ?.get<com.wingedsheep.engine.state.components.battlefield.AttachedToComponent>()
+                        ?.targetId == event.sourceId
             is EventPattern.SagaChapterResolvedEvent -> {
                 if (event !is SagaChapterResolvedEvent) return false
                 // "of a Saga you control" — the resolving Saga's controller must match the
@@ -824,6 +836,25 @@ class TriggerMatcher(
 
     // Branches of [matchesTrigger], kept out of its body so it stays below HotSpot's 8000-byte limit for JIT
     // compilation (see MethodSizeTest).
+
+    private fun matchesLifeGainEvent(
+        trigger: EventPattern.LifeGainEvent,
+        event: EngineGameEvent,
+        sourceId: EntityId,
+        controllerId: EntityId,
+        state: GameState,
+    ): Boolean {
+        if (event !is LifeChangedEvent || event.reason != com.wingedsheep.engine.core.LifeChangeReason.LIFE_GAIN ||
+            !matchesPlayer(state, trigger.player, event.playerId, controllerId, sourceId) ||
+            !trigger.cause.admits(event.playerId, event.causeControllerId) ||
+            (trigger.firstTimeEachTurn && !event.firstThisTurn)
+        ) return false
+        val filter = trigger.causedBySpell ?: return true
+        val spell = event.causingSpell ?: return false
+        return predicateEvaluator.matchesSnapshot(
+            state, spell, filter, PredicateContext(controllerId = controllerId, sourceId = sourceId), zone = Zone.STACK
+        )
+    }
 
     private fun matchesDrawEvent(
         trigger: EventPattern.DrawEvent,
@@ -1290,6 +1321,20 @@ class TriggerMatcher(
         )
     }
 
+    private fun matchesStickerPlaced(
+        trigger: EventPattern.StickerPlaced,
+        binding: TriggerBinding,
+        event: EngineGameEvent,
+        sourceId: EntityId,
+        controllerId: EntityId,
+        state: GameState,
+    ): Boolean =
+        event is com.wingedsheep.engine.core.StickerPlacedEvent &&
+            matchesPlayer(state, trigger.player, event.playerId, controllerId, sourceId) &&
+            (binding != TriggerBinding.SELF || event.recipient == sourceId) &&
+            (trigger.kind == null || trigger.kind == event.kind) &&
+            (!trigger.onCreature || event.onCreature) && trigger.excludeKind != event.kind
+
     private fun matchesDieRolledEvent(
         trigger: EventPattern.DieRolledEvent,
         event: EngineGameEvent,
@@ -1297,6 +1342,13 @@ class TriggerMatcher(
         controllerId: EntityId,
         state: GameState,
     ): Boolean {
+        // A planar roll is a roll of one die, with no numerical result (CR 901.9d).
+        if (event is VariantDeckEvent && event.kind == VariantEventKind.ROLL) {
+            return !trigger.visitRoll && trigger.minimumResult == null && trigger.maximumResult == null &&
+                (trigger.ordinalThisTurn == null || event.rollOrdinal == trigger.ordinalThisTurn) &&
+                !trigger.highestNatural && trigger.naturalResult == null &&
+                matchesPlayer(state, trigger.player, event.playerId, controllerId, sourceId)
+        }
         return if (trigger.batch) {
             event is com.wingedsheep.engine.core.DiceRolledEvent &&
                 matchesPlayer(state, trigger.player, event.playerId, controllerId)
@@ -1305,6 +1357,8 @@ class TriggerMatcher(
                 matchesPlayer(state, trigger.player, event.playerId, controllerId, sourceId) &&
                 (trigger.minimumResult?.let { event.result >= it } ?: true) &&
                 (trigger.maximumResult?.let { event.result <= it } ?: true) &&
+                (!trigger.visitRoll || event.visitedAttractions != null) &&
+                (trigger.ordinalThisTurn == null || event.ordinalThisTurn == trigger.ordinalThisTurn) &&
                 (!trigger.highestNatural || event.natural == event.sides) &&
                 (trigger.naturalResult?.let { event.natural == it } ?: true)
         }
@@ -1786,7 +1840,8 @@ class TriggerMatcher(
      * player ("whenever a player mills a nonland card", CR 603.2c — one event, several
      * occurrences); or, for [EventPattern.MillEvent.batch], a single firing for the whole mill
      * instruction carrying the matching cards as its captured collection ("whenever one or more
-     * nonland cards are milled"). Empty when nothing matches.
+     * nonland cards are milled"), or one for each opponent who milled when it names "an opponent"
+     * (Lo and Li, Royal Advisors). Empty when nothing matches.
      */
     fun millTriggerContexts(
         trigger: EventPattern.MillEvent,
@@ -1799,10 +1854,14 @@ class TriggerMatcher(
         if (matching.isEmpty()) return emptyList()
         val ownerOf = event.cardIds.zip(event.ownerIds).toMap()
         if (trigger.batch) {
-            return listOf(TriggerContext(
-                triggeringPlayerId = matching.map { ownerOf.getValue(it) }.distinct().singleOrNull(),
-                capturedEntityIds = matching
-            ))
+            val firings = if (trigger.player == Player.EachOpponent) matching.groupBy { ownerOf.getValue(it) }.values
+                else listOf(matching)
+            return firings.map { cards ->
+                TriggerContext(
+                    triggeringPlayerId = cards.map { ownerOf.getValue(it) }.distinct().singleOrNull(),
+                    capturedEntityIds = cards
+                )
+            }
         }
         return matching.map { TriggerContext(triggeringEntityId = it, triggeringPlayerId = ownerOf.getValue(it)) }
     }
@@ -1913,7 +1972,8 @@ class TriggerMatcher(
         event: EngineGameEvent,
         sourceId: EntityId,
         controllerId: EntityId,
-        state: GameState
+        state: GameState,
+        departedSource: ObjectRef? = null,
     ): Boolean {
         if (event !is ZoneChangeEvent) return false
 
@@ -1923,7 +1983,7 @@ class TriggerMatcher(
         // Match zones
         if (trigger.from != null && event.fromZone != trigger.from) return false
         if (trigger.to != null && event.toZone != trigger.to) return false
-        if (trigger.excludeFrom != null && event.fromZone == trigger.excludeFrom) return false
+        if (event.fromZone in trigger.excludeFrom) return false
         if (trigger.excludeTo != null && event.toZone == trigger.excludeTo) return false
         // "if it wasn't sacrificed" (Urza's Miter, CR 701.21) — reject sacrifice deaths.
         if (trigger.excludeSacrifice && event.wasSacrificed) return false
@@ -1932,13 +1992,12 @@ class TriggerMatcher(
         ) return false
         if (trigger.destroyedByOpponent && event.destroyedBy?.let { state.areOpponents(controllerId, it) } != true) return false
         trigger.recordedAs?.let { key ->
+            // Only a source that actually left uses its departed visit. An ability of a card
+            // watching from exile (haunt) reads that exile object, even after a later re-exile.
             val source = when {
                 event.entityId == sourceId -> event.oldObject
-                sourceId in state.getBattlefield() -> state.objectRef(sourceId)
-                // The source left in the same event and looks back (CR 603.10a): its records are
-                // filed under the permanent it was.
-                else -> state.objectIdentities[sourceId]?.previousGeneration
-                    ?.let { com.wingedsheep.engine.state.ObjectRef(sourceId, it) }
+                departedSource != null -> departedSource
+                else -> state.objectRef(sourceId)
             }
             val scope = com.wingedsheep.engine.handlers.effects.library.SourceObjectRecords.scopeKey(source ?: return false)
             val recorded = state.sourceObjectRecords[scope]?.slots?.get(key) ?: return false
@@ -2390,6 +2449,7 @@ class TriggerMatcher(
                 DamagePredicate.SourceSoleTargetIsRecipient -> {
                     event.sourceTargetIdsAtDamage?.singleOrNull() == event.targetId
                 }
+                DamagePredicate.SourcesFirstToPlayersThisTurn -> event.sourcesFirstToPlayersThisTurn
             }
         }
         return combatMatches && recipientMatches && sourceMatches && excessMatches && requirementsMatch
@@ -2463,6 +2523,10 @@ class TriggerMatcher(
         if (trigger.firstUpkeepOfGame) {
             val active = state.activePlayerId ?: return false
             if (state.controlAtUpkeepStart[active]?.previous != null) return false
+            // "The first upkeep" is global. A qualified first upkeep is per player.
+            // Teammates who share the turn share that upkeep.
+            if (trigger.player == Player.Each &&
+                !state.sharedTurnTeam(active).containsAll(state.controlAtUpkeepStart.keys)) return false
         }
         return matchesPlayerForStep(trigger.player, controllerId, state, sourceId)
     }
@@ -2493,7 +2557,8 @@ class TriggerMatcher(
             Player.EachAttackedPlayer -> com.wingedsheep.engine.mechanics.combat.CombatDefenders.attackedPlayersInApnapOrder(state).any { state.isActiveTurnFor(it) }
             Player.You -> state.isActiveTurnFor(controllerId)
             Player.Each -> true
-            Player.EachOpponent -> !state.isActiveTurnFor(controllerId)
+            // A teammate's own turn (Team vs. Team, CR 808.4) is not an opponent's.
+            Player.EachOpponent -> state.activePlayerId?.let { state.areOpponents(it, controllerId) } ?: true
             // A shared team turn (CR 805) is your turn too, so it is not "another player's" step.
             Player.EachOtherPlayer -> !state.isActiveTurnFor(controllerId)
             Player.EachTeammate -> state.getTeammates(controllerId).any { state.isActiveTurnFor(it) }
@@ -3106,11 +3171,15 @@ class TriggerMatcher(
 
 /**
  * The leaves-the-battlefield atoms of [trigger] — a zone change from the battlefield, or such an
- * atom inside a disjunction. Empty for every other trigger.
+ * atom inside a disjunction, or "is put into a library from anywhere" (Wan Shi Tong, All-Knowing), which
+ * looks back at a permanent it moves the same way (CR 603.10a). Empty for every other trigger.
  */
 internal fun battlefieldExitAtoms(trigger: EventPattern): List<EventPattern.ZoneChangeEvent> = when (trigger) {
     is EventPattern.ZoneChangeEvent ->
-        if (trigger.from == Zone.BATTLEFIELD) listOf(trigger) else emptyList()
+        if (trigger.from == Zone.BATTLEFIELD || putsIntoHiddenZoneFromAnywhere(trigger)) listOf(trigger) else emptyList()
     is EventPattern.AnyOf -> trigger.events.flatMap(::battlefieldExitAtoms)
     else -> emptyList()
 }
+
+private fun putsIntoHiddenZoneFromAnywhere(trigger: EventPattern.ZoneChangeEvent): Boolean =
+    trigger.from == null && Zone.BATTLEFIELD !in trigger.excludeFrom && (trigger.to == Zone.LIBRARY || trigger.to == Zone.HAND)

@@ -52,7 +52,10 @@ data class AddDynamicCountersEffect(
     val counterType: CounterType,
     val amount: DynamicAmount,
     val target: EffectTarget,
-    val asCost: Boolean = false
+    val asCost: Boolean = false,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val fromKeyword: com.wingedsheep.sdk.core.Keyword? = null
 ) : Effect {
     override val description: String =
         "Put ${amount.description} ${counterType.printed} counters on ${target.description}"
@@ -904,9 +907,16 @@ data class RemoveCountersFromAmongEffect(
     val counterType: CounterType,
     val filter: GameObjectFilter,
     val storeAmountAs: String,
+    /** Optional limit shared by all chosen permanents. */
+    val maxTotal: Int? = null,
 ) : Effect {
+    init {
+        require(maxTotal == null || maxTotal > 0)
+    }
+
     override val description: String =
-        "Remove any number of ${counterType.printed} counters from among " +
+        "Remove " + (maxTotal?.let { "up to $it" } ?: "any number of") +
+            " ${counterType.printed} counters from among " +
             com.wingedsheep.sdk.scripting.describeObjectsForEvent(filter)
 
     override fun applyTextReplacement(replacer: TextReplacer): Effect {

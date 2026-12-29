@@ -207,7 +207,8 @@ data class ConditionalStaticAbility(
  * **Scope.** Only [SUPPORTED_ZONES] are accepted — the zones the engine scans for these
  * abilities — and only two kinds of wrapped ability function from them: abilities that project
  * through the layer system (keyword grants, stat changes, …), read by the state projector, and
- * spell-cost modifiers ([ModifySpellCost]), read by the cost calculator. The engine refuses any
+ * spell-cost modifiers ([ModifySpellCost]), read by the cost calculator. A conspiracy in the command
+ * zone may also carry [PlayersCantCastSpells] and [SpendAnyManaTypeForSpells]. The engine refuses any
  * other wrapped ability rather than letting it sit inert. Widen the readers and this list
  * together when a card needs it.
  *
@@ -1888,20 +1889,25 @@ data class RetainUnspentColoredMana(val color: Color) : StaticAbility {
 }
 
 /**
- * The "legend rule" (CR 704.5j) doesn't apply to permanents matching [filter] that the controller
- * of this permanent controls (Spider-Verse: "The 'legend rule' doesn't apply to Spiders you
+ * The "legend rule" (CR 704.5j) doesn't apply to permanents matching [filter] — by default only
+ * those the controller of this permanent controls (Spider-Verse: "The 'legend rule' doesn't apply to Spiders you
  * control"). Such permanents are excluded from the legend-rule duplicate grouping in
  * `LegendRuleCheck`, so the controller may keep multiple same-named copies. May be wrapped in a
  * [ConditionalStaticAbility]; `LegendRuleCheck` then honours it only while the condition holds
  * (Brothers Yamazaki: "If there are exactly two permanents named Brothers Yamazaki on the
- * battlefield, …").
+ * battlefield, …"). [controllerOnly] = false drops "you control": every player's permanents matching
+ * [filter] are exempt (Mirror Gallery: "The 'legend rule' doesn't apply").
  */
 @SerialName("LegendRuleDoesNotApplyTo")
 @Serializable
 data class LegendRuleDoesNotApplyTo(
-    val filter: GameObjectFilter
+    val filter: GameObjectFilter,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val controllerOnly: Boolean = true,
 ) : StaticAbility {
-    override val description: String = "The \"legend rule\" doesn't apply to ${filter.description} you control"
+    override val description: String = "The \"legend rule\" doesn't apply to ${filter.description}" +
+        if (controllerOnly) " you control" else ""
 
     override fun applyTextReplacement(replacer: TextReplacer): StaticAbility {
         val newFilter = filter.applyTextReplacement(replacer)
@@ -2216,9 +2222,12 @@ data class RollAdditionalDice(
     val extraDice: Int = 1,
     /** A planar-only replacement ignores chosen dice, never numeric results. */
     val planarOnly: Boolean = false,
+    /** A floating player grant. Its controller chooses a roll to ignore, then the grant expires. */
+    val nextRollChosenByGrantor: Boolean = false,
 ) : StaticAbility {
     override val description: String =
-        if (planarOnly) "If you would roll one or more planar dice, roll $extraDice more and ignore $extraDice"
+        if (nextRollChosenByGrantor) "The next time this player rolls dice this turn, roll $extraDice more and you choose $extraDice to ignore"
+        else if (planarOnly) "If you would roll one or more planar dice, roll $extraDice more and ignore $extraDice"
         else if (extraDice == 1) "If you would roll one or more dice, instead roll that many dice plus one and ignore the lowest roll"
         else "If you would roll one or more dice, instead roll that many dice plus $extraDice and ignore the $extraDice lowest rolls"
 }
