@@ -20,9 +20,11 @@ import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What a match series run was asked to play — everything a report needs, recoverable from the
@@ -210,12 +212,17 @@ object MatchSeries {
         val label: String,
         val startedNanos: Long,
         val writeDrawRow: ((elapsedMs: Long) -> Unit)? = null,
+        /** This game's own hard cap; null uses the run-wide one the watchdog was started with. */
+        val hardCapNanos: Long? = null,
     )
 
     /** Grace past the per-game cap before a still-running game thread counts as runaway. */
     internal const val HARD_CAP_GRACE_MS = 60_000L
 
     private const val WATCHDOG_POLL_MS = 15_000L
+
+    /** The per-game cap when a batch or feed spec names none. */
+    internal val DEFAULT_GAME_TIMEOUT = 900.seconds
 
     /**
      * Pure watchdog decision (tested): every game whose thread has been running past the hard
@@ -226,7 +233,7 @@ object MatchSeries {
         nowNanos: Long,
         hardCapNanos: Long,
     ): List<RunningGame> = running.entries
-        .filter { nowNanos - it.value.startedNanos > hardCapNanos }
+        .filter { nowNanos - it.value.startedNanos > (it.value.hardCapNanos ?: hardCapNanos) }
         .map { it.value }
 
     /** The label of the first runaway game, or null when none has (tested). */
@@ -328,17 +335,7 @@ object MatchSeries {
         try {
             val futures = mutableListOf<Future<*>>()
             for (game in games) {
-                val config = MatchSeriesConfig(
-                    bots = listOf(game.deckA, game.deckB),
-                    gamesPerMatchup = 1,
-                    seed = game.seed,
-                    agentName = game.agentName,
-                    maxTurns = game.maxTurns,
-                    threads = 1,
-                    outDir = out,
-                    gameTimeout = game.gameTimeout,
-                    vsPool = false,
-                )
+                val config = singleGameConfig(game, out)
                 futures.add(
                     pool.submit {
                         val thread = Thread.currentThread()
@@ -370,6 +367,124 @@ object MatchSeries {
             results.close()
         }
         return rows
+    }
+
+    private fun singleGameConfig(game: BatchGame, out: File) = MatchSeriesConfig(
+        bots = listOf(game.deckA, game.deckB),
+        gamesPerMatchup = 1,
+        seed = game.seed,
+        agentName = game.agentName,
+        maxTurns = game.maxTurns,
+        threads = 1,
+        outDir = out,
+        gameTimeout = game.gameTimeout,
+        vsPool = false,
+    )
+
+    /** One entry of a feed file: a game to play, or why its spec could not be turned into one. */
+    class FeedEntry(val gameId: String, val game: Result<BatchGame>)
+
+    /** Created in the feed directory by the client to end a [playFeed] run. */
+    const val FEED_CLOSE = "CLOSE"
+
+    /** Written by [playFeed]: one JSON object per finished game, `{gameId, row}` or `{gameId, error}`. */
+    const val FINISHED = "finished.jsonl"
+
+    /**
+     * Batch mode without the batch boundary: plays games as they are dropped into [feedDir], in
+     * one long-lived JVM, until the client creates [FEED_CLOSE] there. A distributed client can
+     * then top the pool up while the slow games of an earlier batch are still running, and pays
+     * for JVM startup and the card registry once rather than per batch.
+     *
+     * Feed files are `*.json`, consumed in name order and deleted once read; the client must
+     * create them by atomic rename. Every game ends in exactly one [FINISHED] line, appended
+     * after its log is closed, so a line means the game's log is complete. A game that throws or
+     * has an invalid deck reports an error and costs nobody else their game.
+     *
+     * [clientAlive] is the orphan guard: when it turns false, nobody is left to feed the run or
+     * submit its results, and it stops without waiting for games in flight. Returns the number
+     * of finished games.
+     */
+    fun playFeed(
+        feedDir: File,
+        registry: CardRegistry,
+        outDir: File,
+        threads: Int,
+        readFeed: (File) -> List<FeedEntry>,
+        clientAlive: () -> Boolean = { true },
+        pollMs: Long = 250,
+    ): Int {
+        val out = outDir.apply { mkdirs() }
+        File(out, GAMES_DIR).mkdirs()
+        feedDir.mkdirs()
+        val finished = File(out, FINISHED).bufferedWriter()
+        val done = AtomicInteger()
+        fun finish(gameId: String, key: String, value: String) = synchronized(finished) {
+            finished.logLine(buildJsonObject { put("gameId", gameId); put(key, value) }.toString())
+            finished.flush()
+            done.incrementAndGet()
+        }
+
+        val pool = Executors.newFixedThreadPool(threads.coerceAtLeast(1))
+        val running = ConcurrentHashMap<Thread, RunningGame>()
+        // Games arrive after the watchdog starts, so each carries its own hard cap.
+        val watchdog = startWatchdog(DEFAULT_GAME_TIMEOUT, running)
+
+        fun play(game: BatchGame) {
+            val thread = Thread.currentThread()
+            running[thread] = RunningGame(
+                "${game.gameId} (seed ${game.seed})", System.nanoTime(),
+                writeDrawRow = { ms -> finish(game.gameId, "row", watchdogDrawRow(game, ms)) },
+                hardCapNanos = game.gameTimeout
+                    ?.let { (it.inWholeMilliseconds + HARD_CAP_GRACE_MS) * 1_000_000L }
+                    ?: Long.MAX_VALUE,
+            )
+            try {
+                val row = playOneGame(
+                    singleGameConfig(game, out), registry, 0, 0, 1, game.seed, 0, logTag = game.gameId
+                )
+                running.remove(thread) // before reporting: the watchdog must not add a second line
+                finish(game.gameId, "row", row)
+            } catch (e: Throwable) {
+                running.remove(thread)
+                e.printStackTrace()
+                finish(game.gameId, "error", e.toString())
+                if (e is OutOfMemoryError) {
+                    // The heap is no longer trustworthy; let the client start a fresh JVM.
+                    System.err.println("OUT-OF-MEMORY in ${game.gameId}: halting the run (exit 4).")
+                    Runtime.getRuntime().halt(4)
+                }
+            }
+        }
+
+        try {
+            while (true) {
+                // Look for the close marker before listing: anything fed ahead of it is then seen.
+                val closing = File(feedDir, FEED_CLOSE).exists()
+                val files = feedDir.listFiles { f -> f.name.endsWith(".json") }.orEmpty().sortedBy { it.name }
+                for (file in files) {
+                    for (entry in readFeed(file)) {
+                        entry.game
+                            .onSuccess { game -> pool.execute { play(game) } }
+                            .onFailure { finish(entry.gameId, "error", it.message ?: it.toString()) }
+                    }
+                    check(file.delete()) { "Cannot delete feed file $file; it would be played again." }
+                }
+                if (closing) break
+                if (!clientAlive()) {
+                    System.err.println("The feeding client is gone — stopping.")
+                    pool.shutdownNow()
+                    return done.get()
+                }
+                Thread.sleep(pollMs)
+            }
+            pool.shutdown()
+            pool.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)
+        } finally {
+            pool.shutdown()
+            watchdog?.interrupt()
+        }
+        return done.get()
     }
 
     /**

@@ -64,6 +64,26 @@ over the recipe fallbacks. Decks are validated against the registry before the f
 a bad card name is a spec error, not a game result. The runaway watchdog applies with the
 batch's longest per-game cap.
 
+### Feed mode
+
+A batch keeps its slots idle while its slowest game finishes, and every batch pays JVM startup
+and the card registry again. A spec with a `feedDir` (and no games) starts one long-lived run
+instead:
+
+```json
+{"feedDir": "/work/s1/feed", "outDir": "/work/s1/out", "threads": 8, "clientPid": 1, "games": []}
+```
+
+- **In:** the client drops batch specs (only `games` is read) into `feedDir` as `*.json`, by
+  atomic rename. They are played in name order on the shared pool and deleted once read.
+- **Out:** `finished.jsonl` in `outDir` gets one line per game, `{"gameId", "row"}` or
+  `{"gameId", "error"}`, after its log in `games/` is complete. There is no `results.csv`.
+- **End:** a file named `CLOSE` in `feedDir` lets the games in flight finish and ends the run. If
+  `clientPid` is set and that process is gone, the run stops at once.
+
+An invalid deck or a crashing game reports an error for that game only. The runaway watchdog
+judges each game by its own cap, and still halts the JVM.
+
 ## Deck files
 
 | Shape | Example |

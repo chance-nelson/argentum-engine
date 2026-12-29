@@ -41,7 +41,12 @@ tasks.withType<Test>().configureEach {
     // The whole AI suite runs in one test JVM; at the shared 2g default it sat at the heap's edge,
     // so one more scenario-backed test class tipped it into GC thrash (property-test timeouts,
     // then OutOfMemoryError in PuzzleSuiteTest). Give it headroom.
-    if (System.getProperty("eclCollect") != "true") maxHeapSize = "3g"
+    // A distributed worker playing many games at once raises it with `-PaiTestHeap=12g`, and can add
+    // JVM flags with `-PaiTestJvmArgs="..."`.
+    if (System.getProperty("eclCollect") != "true") {
+        maxHeapSize = project.findProperty("aiTestHeap") as String? ?: "3g"
+    }
+    (project.findProperty("aiTestJvmArgs") as String?)?.split(' ')?.filter { it.isNotBlank() }?.let { jvmArgs(it) }
 }
 
 // The test classes that play whole games or read every card: a dozen of ~850, but over half the

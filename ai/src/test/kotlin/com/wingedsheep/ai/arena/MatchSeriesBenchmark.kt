@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.TimeSource
 
@@ -44,6 +45,8 @@ import kotlin.time.TimeSource
  * - `matchSeriesBatchSpec=FILE` — batch mode: play a JSON spec of unrelated games (the unit a
  *   distributed client pulls from the command-and-control queue). Each game carries its own two
  *   decks (as card->count maps), seed, agent, turn cap and timeout; see docs/ai/match-series.md.
+ *   A spec naming a `feedDir` starts feed mode instead: one long-lived run that plays further
+ *   specs as the client drops them there.
  */
 class MatchSeriesBenchmark : FunSpec({
 
@@ -144,10 +147,10 @@ class MatchSeriesBenchmark : FunSpec({
 
     test("match series: play a batch of unrelated games").config(
         enabled = batchSpecPath != null,
-        timeout = 8.hours,
+        timeout = BATCH_TEST_TIMEOUT,
     ) {
         val spec = batchJson.decodeFromString<BatchSpecFile>(File(batchSpecPath!!).readText())
-        require(spec.games.isNotEmpty()) { "Batch spec has no games." }
+        require(spec.games.isNotEmpty() || spec.feedDir != null) { "Batch spec has no games." }
         val ids = spec.games.map { it.gameId }
         require(ids.distinct().size == ids.size) { "Batch game ids must be unique: $ids" }
 
@@ -164,7 +167,7 @@ class MatchSeriesBenchmark : FunSpec({
         val defaultAgent = System.getProperty("matchSeriesAgent") ?: "live"
         ArenaAgents.resolve(defaultAgent) // fail before the first game if the agent name is wrong
 
-        val batchGames = spec.games.map { g ->
+        fun gameOf(g: BatchGameSpec) =
             MatchSeries.BatchGame(
                 gameId = g.gameId,
                 deckA = deckOf(g.deckA),
@@ -172,9 +175,9 @@ class MatchSeriesBenchmark : FunSpec({
                 seed = g.seed,
                 agentName = g.agent ?: defaultAgent,
                 maxTurns = g.maxTurns ?: 50,
-                gameTimeout = (g.timeoutSec ?: 900L).takeIf { it > 0 }?.seconds,
+                gameTimeout = (g.timeoutSec?.seconds ?: MatchSeries.DEFAULT_GAME_TIMEOUT)
+                    .takeIf { it.isPositive() },
             )
-        }
         val outDir = File(
             spec.outDir ?: System.getProperty("matchSeriesDir") ?: "build/match-series-batch"
         )
@@ -182,6 +185,29 @@ class MatchSeriesBenchmark : FunSpec({
             ?: System.getProperty("matchSeriesThreads")?.toIntOrNull()
             ?: Runtime.getRuntime().availableProcessors().coerceAtMost(8)
 
+        if (spec.feedDir != null) {
+            require(spec.games.isEmpty()) { "A feed spec takes its games from feedDir, not \"games\"." }
+            println("=== MATCH SERIES FEED: $threads threads, games from ${spec.feedDir} ===")
+            val played = MatchSeries.playFeed(
+                feedDir = File(spec.feedDir),
+                registry = registry,
+                outDir = outDir,
+                threads = threads,
+                readFeed = { file ->
+                    batchJson.decodeFromString<BatchSpecFile>(file.readText()).games.map { g ->
+                        MatchSeries.FeedEntry(g.gameId, runCatching { gameOf(g).also { ArenaAgents.resolve(it.agentName) } })
+                    }
+                },
+                clientAlive = {
+                    spec.clientPid == null ||
+                        ProcessHandle.of(spec.clientPid).map { it.isAlive }.orElse(false)
+                },
+            )
+            println("Feed closed: $played games")
+            return@config
+        }
+
+        val batchGames = spec.games.map(::gameOf)
         println("=== MATCH SERIES BATCH: ${batchGames.size} games, $threads threads, " +
             "default agent $defaultAgent (per-game agents win) ===")
         println("  Output: ${outDir.absolutePath}")
@@ -223,6 +249,9 @@ private fun requireProperty(name: String): String =
     System.getProperty(name)?.takeIf { it.isNotBlank() }
         ?: error("Missing required system property: $name")
 
+/** A feed run lives as long as its client keeps it (which recycles it well inside this). */
+private val BATCH_TEST_TIMEOUT = 7.days
+
 private val batchJson = Json { ignoreUnknownKeys = true }
 
 /** The `matchSeriesBatchSpec` file: unrelated games, each self-contained. */
@@ -231,6 +260,10 @@ private data class BatchSpecFile(
     val games: List<BatchGameSpec>,
     val outDir: String? = null,
     val threads: Int? = null,
+    /** Feed mode: play the specs that appear in this directory (see [MatchSeries.playFeed]). */
+    val feedDir: String? = null,
+    /** Feed mode: stop when this process is gone. */
+    val clientPid: Long? = null,
 )
 
 @Serializable
