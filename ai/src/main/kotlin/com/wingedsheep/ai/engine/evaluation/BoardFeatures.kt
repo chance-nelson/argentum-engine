@@ -20,6 +20,8 @@ import com.wingedsheep.ai.engine.sidesFor
 import com.wingedsheep.engine.state.ComponentContainer
 import com.wingedsheep.engine.handlers.PredicateContext
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.core.GameMath
+import com.wingedsheep.engine.core.math
 import com.wingedsheep.engine.state.components.battlefield.GrantsCantLoseGameFromLifeComponent
 import com.wingedsheep.engine.state.components.battlefield.chosenSubtype
 import com.wingedsheep.engine.state.permissions.MayPlayPermission
@@ -186,7 +188,7 @@ object LibraryClock : BoardFeature {
     private fun sideValue(state: GameState, side: List<EntityId>, threatened: Boolean): Double =
         side.sumOf {
             val size = state.getLibrary(it).size
-            libraryValue(size) + if (threatened) depletionValue(size) else 0.0
+            libraryValue(size, state.math) + if (threatened) depletionValue(size) else 0.0
         }
 
     /** Small, smooth progress toward decking, only while the opposing side has a mill engine. */
@@ -206,8 +208,8 @@ object LibraryClock : BoardFeature {
     private const val DECAY = 0.25
 
     /** What a library of [cards] is worth to its owner, in life units; 0 from [SAFE_CARDS] up. */
-    fun libraryValue(cards: Int): Double =
-        if (cards >= SAFE_CARDS) 0.0 else EMPTY_LIBRARY * Math.pow(DECAY, cards.coerceAtLeast(0).toDouble())
+    fun libraryValue(cards: Int, math: GameMath = GameMath.LEGACY): Double =
+        if (cards >= SAFE_CARDS) 0.0 else EMPTY_LIBRARY * math.pow(DECAY, cards.coerceAtLeast(0).toDouble())
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -715,6 +717,7 @@ object BoardPresence : BoardFeature {
             projected, entityId, card, intents, controller,
             crew = VehicleBody.crewInForce(projected.getKeywords(entityId), intents.definition(card.name)?.let(VehicleBody::printedCrew)),
             keywords = projected.getKeywords(entityId),
+            math = state.math,
             alternativeCrewReady = alternativeCrewReady(state, projected, entityId, container, card, intents, controller),
         )
         if (vehicle != null) return maxOf(0.5, vehicle + abilityOverBaseline(prior))
@@ -725,7 +728,7 @@ object BoardPresence : BoardFeature {
         else intents.definition(card.name)?.let(SelfAnimation::body)
         if (animated != null) {
             val body = animated.share * creatureBodyValue(
-                animated.power, animated.toughness, emptySet(), diminishingReturns = true,
+                animated.power, animated.toughness, emptySet(), diminishingReturns = true, math = state.math,
             ).coerceAtLeast(0.0)
             return maxOf(0.5, body + abilityOverBaseline(prior))
         }
@@ -806,6 +809,7 @@ object BoardPresence : BoardFeature {
         controller: EntityId,
         crew: Int?,
         keywords: Set<String>,
+        math: GameMath,
         /** The controller can pay the Vehicle's alternative crew cost ([VehicleBody.alternativeCrewCosts]). */
         alternativeCrewReady: Boolean = false,
     ): Double? {
@@ -816,7 +820,7 @@ object BoardPresence : BoardFeature {
             if (it != vehicleId && projected.isCreature(it)) (projected.getPower(it) ?: 0).coerceAtLeast(0) else 0
         }
         return VehicleBody.share(crew, crewPower) *
-            creatureBodyValue(power, toughness, keywords, diminishingReturns = true).coerceAtLeast(0.0)
+            creatureBodyValue(power, toughness, keywords, diminishingReturns = true, math = math).coerceAtLeast(0.0)
     }
 
     /**
@@ -956,7 +960,7 @@ object BoardPresence : BoardFeature {
             val toughness = card.baseStats?.baseToughness ?: return null
             // Printed flags ride along, as projection carries them on the battlefield ("can't be blocked").
             val keywords = card.baseKeywords.mapTo(mutableSetOf()) { it.name } + card.baseFlags.map { it.name }
-            return creatureBodyValue(power, toughness, keywords).coerceAtLeast(0.1)
+            return creatureBodyValue(power, toughness, keywords, math = state.math).coerceAtLeast(0.1)
         }
 
         val intent = intents.forName(card.name) ?: return null
@@ -975,6 +979,7 @@ object BoardPresence : BoardFeature {
             projected, null, card, intents, casterId,
             crew = intents.definition(card.name)?.let(VehicleBody::printedCrew),
             keywords = card.baseKeywords.mapTo(mutableSetOf()) { it.name } + card.baseFlags.map { it.name },
+            math = state.math,
         )
         if (vehicle != null) return maxOf(0.5, vehicle + abilityOverBaseline(prior))
         return maxOf(0.5, prior)
@@ -1029,14 +1034,15 @@ object BoardPresence : BoardFeature {
         statContext: StatContext? = null,
         /** Soften stats past their knees even with no board to read — the vacuum card reading. */
         diminishingReturns: Boolean = statContext != null,
+        math: GameMath = GameMath.LEGACY,
     ): Double {
         val p: Double
         val sp: Double
         val st: Double
         if (diminishingReturns) {
-            p = StatRelevance.softPower(power)
-            sp = StatRelevance.softPower(settledPower)
-            st = StatRelevance.softToughness(settledToughness)
+            p = StatRelevance.softPower(power, math)
+            sp = StatRelevance.softPower(settledPower, math)
+            st = StatRelevance.softToughness(settledToughness, math)
         } else {
             p = power.toDouble()
             sp = settledPower.toDouble()
@@ -1138,7 +1144,9 @@ object BoardPresence : BoardFeature {
 
         // Everything that is a property of the card's own body — stats, keywords, DEFENDER — is
         // [creatureBodyValue]; everything below is a property of this permanent in this position.
-        var value = creatureBodyValue(strikingPower, toughness, keywords, settledPower, settledToughness, statContext)
+        var value = creatureBodyValue(
+            strikingPower, toughness, keywords, settledPower, settledToughness, statContext, math = state.math,
+        )
         if (projected.getStaticAbilities(entityId).any(::isSelfTargetLock)) value += SELF_TARGET_LOCK_VALUE
 
         if (!projected.cantBlock(entityId)) {
@@ -1157,7 +1165,7 @@ object BoardPresence : BoardFeature {
             projected.cantAttack(entityId) &&
             Keyword.DEFENDER.name !in keywords
         ) {
-            val wasted = if (statContext != null) StatRelevance.softPower(power) else power.toDouble()
+            val wasted = if (statContext != null) StatRelevance.softPower(power, state.math) else power.toDouble()
             value -= wasted * 0.8 // can't attack, power mostly wasted
         }
 

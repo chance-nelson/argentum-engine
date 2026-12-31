@@ -22,7 +22,8 @@ import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.model.GameRng
-import kotlin.math.exp
+import com.wingedsheep.engine.core.GameMath
+import com.wingedsheep.engine.core.math
 
 /**
  * How a player acts inside a playout.
@@ -123,7 +124,7 @@ class PlayoutPolicy(
         // instants do not, and the softmax is what makes "usually act, sometimes hold" a
         // distribution instead of a rule.
         val scores = candidates.map { priorityScore(state, it, playerId) } + (if (forced) emptyList() else listOf(PASS_SCORE))
-        val (index, nextRng) = sample(scores, settings.temperature, rng)
+        val (index, nextRng) = sample(scores, settings.temperature, rng, state.math)
         if (index == candidates.size) return PassPriority(playerId) to nextRng
 
         // X first, then targets: an X-cost spell's legal targets can depend on the X chosen
@@ -193,10 +194,12 @@ class PlayoutPolicy(
      * Shifted by the max before exponentiating — the standard guard, and load-bearing here because
      * `DEAD_CARD_PENALTY` and a large mana value can put several points between the extremes.
      */
-    internal fun sample(scores: List<Double>, temperature: Double, rng: GameRng): Pair<Int, GameRng> {
+    internal fun sample(
+        scores: List<Double>, temperature: Double, rng: GameRng, math: GameMath = GameMath.LEGACY,
+    ): Pair<Int, GameRng> {
         if (scores.size == 1) return 0 to rng
         val max = scores.max()
-        val weights = scores.map { exp((it - max) / temperature) }
+        val weights = scores.map { math.exp((it - max) / temperature) }
         val total = weights.sum()
         if (!total.isFinite() || total <= 0.0) return rng.nextInt(scores.size)
         val (roll, nextRng) = rng.nextDouble()

@@ -267,6 +267,7 @@ object TableGameRunner {
                 format = setup.format,
                 teams = setup.teams,
                 attackMode = setup.attackMode,
+                deterministicMath = hasEffortAgent,
             )
         )
 

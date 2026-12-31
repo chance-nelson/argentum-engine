@@ -1740,13 +1740,15 @@ class DecisionResponder(
         decision: ChooseColorDecision,
         playerId: EntityId
     ): DecisionResponse {
+        val colors = if (state.deterministicMath) decision.availableColors.sorted() else decision.availableColors.toList()
+
         if (decision.minColors > 1) {
             // "Choose two colors" (Tablet of the Guilds): a one-color simulation can't answer it,
             // and what the pick pays off is the colours this player casts — rank by own demand.
             val weights = priors?.let {
                 it.colorWeights(state, playerId, it.polarityOf(state, decision.context.sourceId, ChoicePriors.Polarity.OWN))
             }.orEmpty()
-            return decision.answerWith(decision.availableColors.sortedByDescending { weights[it] ?: 0.0 })
+            return decision.answerWith(colors.sortedByDescending { weights[it] ?: 0.0 })
         }
         priors?.let { priors ->
             // Most colour choices are invisible to a one-step simulation — the colour a land will
@@ -1754,12 +1756,12 @@ class DecisionResponder(
             // first one (white) used to win. Break the tie towards the colour that matters.
             val polarity = priors.polarityOf(state, decision.context.sourceId, ChoicePriors.Polarity.OPPONENT)
             val weights = priors.colorWeights(state, playerId, polarity)
-            val best = bestWithTieBreak(decision.availableColors.toList(), { weights[it] ?: 0.0 }) { color ->
+            val best = bestWithTieBreak(colors, { weights[it] ?: 0.0 }) { color ->
                 evaluateChoice(state,simulator.simulateDecision(state, ColorChosenResponse(decision.id, color)), playerId)
             }
             return ColorChosenResponse(decision.id, best)
         }
-        val best = decision.availableColors.maxByOrNull { color ->
+        val best = colors.maxByOrNull { color ->
             evaluateResult(state,
                 simulator.simulateDecision(state, ColorChosenResponse(decision.id, color)),
                 playerId

@@ -2,16 +2,11 @@ package com.wingedsheep.engine.mechanics.dexterity
 
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.model.GameRng
+import com.wingedsheep.engine.core.GameMath
 import kotlinx.serialization.Serializable
-import kotlin.math.cos
 import kotlin.math.floor
-import kotlin.math.hypot
-import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * The numbers a flick is scored against, sent with the decision so the client draws the same spin
@@ -99,15 +94,15 @@ object FlipPhysics {
     }
 
     /** The release velocity, clamped to [MAX_SPEED] and with non-numbers read as no flick at all. */
-    private fun clampVelocity(vx: Double, vy: Double): Pair<Double, Double> {
+    private fun clampVelocity(vx: Double, vy: Double, math: GameMath): Pair<Double, Double> {
         if (!vx.isFinite() || !vy.isFinite()) return 0.0 to 0.0
-        val speed = hypot(vx, vy)
+        val speed = math.hypot(vx, vy)
         return if (speed <= MAX_SPEED) vx to vy else vx * MAX_SPEED / speed to vy * MAX_SPEED / speed
     }
 
     /** Where a flick released at ([vx], [vy]) mm/s carries to before spin and scatter. */
-    fun carry(table: FlipTable, vx: Double, vy: Double): Pair<Double, Double> {
-        val (cx, cy) = clampVelocity(vx, vy)
+    fun carry(table: FlipTable, vx: Double, vy: Double, math: GameMath = GameMath.LEGACY): Pair<Double, Double> {
+        val (cx, cy) = clampVelocity(vx, vy, math)
         return (table.handX + cx * FLIGHT_TIME) to (table.handY + cy * FLIGHT_TIME)
     }
 
@@ -119,8 +114,8 @@ object FlipPhysics {
     fun skid(spin: Double): Double = max(0.0, clampSpin(spin) - CLEAN_SPIN_TO) * SKID_PER_SPIN
 
     /** Standard deviation (mm) of where a flick that carries [distance] mm with [spin] lands. */
-    fun scatter(distance: Double, spin: Double): Double =
-        BASE_SCATTER + SCATTER_PER_MM * distance + SLOPPY_SCATTER * (1.0 - spinQuality(spin)).pow(1.6)
+    fun scatter(distance: Double, spin: Double, math: GameMath = GameMath.LEGACY): Double =
+        BASE_SCATTER + SCATTER_PER_MM * distance + SLOPPY_SCATTER * math.pow(1.0 - spinQuality(spin), 1.6)
 
     /** Roll where the flick lands. Returns the landing and the advanced RNG. */
     fun land(
@@ -129,15 +124,16 @@ object FlipPhysics {
         velocityY: Double,
         spin: Double,
         rng: GameRng,
+        math: GameMath = GameMath.LEGACY,
     ): Pair<FlipLanding, GameRng> {
-        val (vx, vy) = clampVelocity(velocityX, velocityY)
-        val speed = hypot(vx, vy)
+        val (vx, vy) = clampVelocity(velocityX, velocityY, math)
+        val speed = math.hypot(vx, vy)
         val w = clampSpin(spin)
-        val (cx, cy) = carry(table, vx, vy)
+        val (cx, cy) = carry(table, vx, vy, math)
         val distance = speed * FLIGHT_TIME
         val (ux, uy) = if (speed < 1.0) 0.0 to -1.0 else vx / speed to vy / speed
         val skid = skid(w)
-        val sigma = scatter(distance, w)
+        val sigma = scatter(distance, w, math)
 
         var r = rng
         fun uniform(): Double { val (d, next) = r.nextDouble(); r = next; return d }
@@ -145,7 +141,7 @@ object FlipPhysics {
             // Box–Muller; 1 - u keeps the log argument away from zero.
             val u1 = 1.0 - uniform()
             val u2 = uniform()
-            return sqrt(-2.0 * ln(u1)) * cos(2.0 * Math.PI * u2)
+            return math.sqrt(-2.0 * math.ln(u1)) * math.cos(2.0 * Math.PI * u2)
         }
 
         val x = cx + ux * skid + gaussian() * sigma
@@ -162,13 +158,13 @@ object FlipPhysics {
      * it (an attachment only where it shows from under its host). Rotated-rectangle overlap by the
      * separating-axis test.
      */
-    fun touched(table: FlipTable, landing: FlipLanding): List<EntityId> =
-        table.cards.filter { overlaps(landing, it) }.map { it.entityId }
+    fun touched(table: FlipTable, landing: FlipLanding, math: GameMath = GameMath.LEGACY): List<EntityId> =
+        table.cards.filter { overlaps(landing, it, math) }.map { it.entityId }
 
-    fun overlaps(landing: FlipLanding, card: FlipTableCard): Boolean {
-        val theta = Math.toRadians(landing.rotation)
-        val c = cos(theta)
-        val s = sin(theta)
+    fun overlaps(landing: FlipLanding, card: FlipTableCard, math: GameMath = GameMath.LEGACY): Boolean {
+        val theta = math.toRadians(landing.rotation)
+        val c = math.cos(theta)
+        val s = math.sin(theta)
         val hw = FlipTableLayout.CARD_WIDTH / 2
         val hh = FlipTableLayout.CARD_HEIGHT / 2
         // The landed card's corners.

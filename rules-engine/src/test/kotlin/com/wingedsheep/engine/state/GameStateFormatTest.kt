@@ -47,6 +47,12 @@ class GameStateFormatTest : FunSpec({
         restored.pendingDecision shouldBe current.pendingDecision
     }
 
+    test("strict replay arithmetic roundtrips without adding a field to legacy snapshots") {
+        json.encodeToJsonElement(GameState()).jsonObject.containsKey("deterministicMath") shouldBe false
+        val replay = current.copy(deterministicMath = true)
+        json.decodeFromString<GameState>(json.encodeToString(replay)) shouldBe replay
+    }
+
     test("explicit current reader rejects the obsolete root field even when null") {
         val encoded = json.parseToJsonElement(json.encodeToString(GameState())).jsonObject
         shouldThrow<UnsupportedGameStateFormatException> {

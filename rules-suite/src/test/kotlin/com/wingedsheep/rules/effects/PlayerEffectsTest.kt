@@ -318,6 +318,17 @@ class PlayerEffectsTest : RulesTest({
             battlefield shouldBe emptyList()
             listOf(you.life, opponent.life) shouldBe listOf(20, 20)
         }
+        fact("a restart retains explicit replay arithmetic") {
+            driver.replaceState(state.copy(deterministicMath = true))
+            you.does(Effects.RestartGame())
+            state.deterministicMath shouldBe true
+        }
+        fact("a subgame retains explicit replay arithmetic, as does its discontinued main game") {
+            driver.replaceState(state.copy(deterministicMath = true))
+            you.does(Effects.PlaySubgame())
+            state.deterministicMath shouldBe true
+            state.mainGame!!.deterministicMath shouldBe true
+        }
         rule("730.1", "an effect can start a subgame with the libraries as decks") {
             you.controls(creature(1, 1))
             you.does(Effects.PlaySubgame())

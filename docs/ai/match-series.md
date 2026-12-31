@@ -149,6 +149,14 @@ determine play. Mulligans are skipped. `maxTurns` is per seat; the engine-define
 remain deterministic outcomes. CPU speed, elapsed duration, worker count and completion order are
 not replay inputs.
 
+Explicit effort also initializes immutable `GameState.deterministicMath=true`. Evaluation,
+rollout probabilities and seeded flip aiming/physics then use `StrictMath` algorithms rather than
+CPU/JIT-dependent transcendental intrinsics. Copies, saved states, restarts and subgames retain the
+mode; there is no global or thread-local switch. Direct engine/AI callers outside the arena must
+initialize this flag as well as counted effort for every AI seat to use the complete contract.
+Legacy states default to false, omit the field in snapshots, and retain their existing arithmetic.
+Replay color ties and color-weight aggregation also use enum order, not hash-set/hash-map order.
+
 Each effort-mode log's `meta` contains the complete `replaySpec` and its full SHA-256
 `replaySpecHash`. It includes sorted mainboards/sideboards, seats, limits, actual evaluation-weight
 hash, and registry and build fingerprints. The build fingerprint covers logical project
@@ -171,7 +179,19 @@ letters, digits, `_`, `.` or `-`, so log filenames cannot collide through saniti
 Regression checks cover reordered games/deck maps, one versus two game threads, deliberate action
 delays, secret choices, canonical state/response ordering, and retry/interruption behavior. These are
 bounded fixtures, not proof of unchanged AI strength or a universal cross-machine guarantee.
+Numeric regressions compare exact bits before and after warmup; fresh JVM checks must also compare
+interpreted and compiled execution on the same artifact and runtime.
 Keep REPLAY-v1 measurements separate from legacy LIVE baselines.
+
+`ReplayMathTest` is a short, independent numeric probe. Save its XML after each of these runs
+and compare the `REPLAY-NUMERIC` digest; the second flag affects only the test JVM, not Gradle:
+
+```bash
+just test-class ReplayMathTest -PquickTestJvm=false --no-daemon --max-workers=2
+just test-class ReplayMathTest -PquickTestJvm=false -PaiTestJvmArgs=-Xint --no-daemon --max-workers=2
+```
+
+The override removes `test-class`'s default C1-only shortcut from the compiled comparison.
 
 The checked-in `ai/src/test/resources/arena/replay-v1-batch.json` is the synthetic
 32-card, six-turn regression fixture, **not** a format-legal or representative strength benchmark.
@@ -190,6 +210,8 @@ JAVA_TOOL_OPTIONS=-XX:ActiveProcessorCount=2 \
 workload with full canonical hashes but no full event JSONL logs. It does not measure production
 C2 throughput. `MODE=legacy` gives both seats the timed profile; `replay` gives both explicit
 effort; `mixed` gives one each, crossing agent/deck assignments and both seats for each seed.
+Mixed games share strict arithmetic, including the timed seat, but that seat's clock exits remain:
+they are strength/cost comparisons, not deterministic REPLAY-v1 games.
 The supplied batch games must declare the candidate effort/version. `TRIALS` uses seeds
 `fixtureSeed + 17 * trial`; mixed mode produces four games per fixture/seed, the others two.
 Two warmup games (four in mixed mode) are excluded. Interruptions/exceptions abort without

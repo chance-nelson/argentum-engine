@@ -22,6 +22,7 @@ import com.wingedsheep.engine.handlers.effects.permanent.counters.ProliferateExe
 import com.wingedsheep.engine.handlers.effects.permanent.counters.MoveChosenCountersFlow
 import com.wingedsheep.engine.handlers.effects.permanent.counters.RemoveAnyNumberOfCountersFlow
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.core.math
 import com.wingedsheep.sdk.model.EntityId
 
 /**
@@ -89,10 +90,10 @@ class MiscContinuationResumer(
         val table = continuation.table
         val (landing, rolled) = state.nextRandom {
             com.wingedsheep.engine.mechanics.dexterity.FlipPhysics.land(
-                table, response.velocityX, response.velocityY, response.spin, this
+                table, response.velocityX, response.velocityY, response.spin, this, state.math,
             )
         }
-        val touched = com.wingedsheep.engine.mechanics.dexterity.FlipPhysics.touched(table, landing)
+        val touched = com.wingedsheep.engine.mechanics.dexterity.FlipPhysics.touched(table, landing, state.math)
         val eligible = table.cards.filter { it.eligible }.map { it.entityId }.toSet()
         // The decision froze the game, so the table's permanents are still on the battlefield.
         val affected = if (landing.turnedOver) touched.filter { it in eligible } else emptyList()

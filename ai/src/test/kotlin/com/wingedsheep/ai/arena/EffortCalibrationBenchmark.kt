@@ -5,6 +5,8 @@ import com.wingedsheep.ai.insight.AiDecisionKind
 import com.wingedsheep.ai.insight.AiInsightSink
 import io.kotest.core.spec.style.FunSpec
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
@@ -80,6 +82,11 @@ class EffortCalibrationBenchmark : FunSpec({
             put("javaVersion", System.getProperty("java.runtime.version"))
             put("javaVendor", System.getProperty("java.vendor"))
             put("availableProcessors", Runtime.getRuntime().availableProcessors())
+            put("maxHeapBytes", Runtime.getRuntime().maxMemory())
+            put("jvmArgs", JsonArray(ManagementFactory.getRuntimeMXBean().inputArguments
+                .filter { it.startsWith("-X") }.map(::JsonPrimitive)))
+            put("gcNames", JsonArray(ManagementFactory.getGarbageCollectorMXBeans().map { JsonPrimitive(it.name) }))
+            put("strictArithmetic", mode != "legacy")
             put("fullCanonicalHashes", true)
             put("fullEventLogs", false)
             put("deckMapOrdering", "card-name")

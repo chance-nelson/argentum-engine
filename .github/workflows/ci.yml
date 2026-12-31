@@ -169,6 +169,7 @@ jobs:
           path: |
             ai/build/test-results/test/TEST-com.wingedsheep.ai.arena.MatchSeriesEffortTest.xml
             ai/build/test-results/test/TEST-com.wingedsheep.ai.arena.ReplaySpecTest.xml
+            ai/build/test-results/test/TEST-com.wingedsheep.ai.arena.ReplayMathTest.xml
           if-no-files-found: error
           retention-days: 14
 

@@ -75,6 +75,8 @@ internal class ChoicePriors(private val cardRegistry: CardRegistry) {
                 }
                 weights
             }
+        }.let { weights ->
+            if (state.deterministicMath) weights.toSortedMap(compareBy { it.ordinal }) else weights
         }
 
     /**

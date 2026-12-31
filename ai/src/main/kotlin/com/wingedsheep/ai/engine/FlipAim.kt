@@ -7,13 +7,11 @@ import com.wingedsheep.engine.mechanics.dexterity.FlipLanding
 import com.wingedsheep.engine.mechanics.dexterity.FlipPhysics
 import com.wingedsheep.engine.mechanics.dexterity.FlipTableCard
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.core.GameMath
+import com.wingedsheep.engine.core.math
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.sdk.model.EntityId
 import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
@@ -53,6 +51,7 @@ object FlipAim {
         hand: Random = Random(decision.id.hashCode()),
     ): FlipThrowResponse {
         val table = decision.table
+        val math = state.math
         val projected = state.projectedState
         val worth = table.cards.filter { it.eligible }.associate { card ->
             val value = 1.0 + (state.getEntity(card.entityId)?.get<CardComponent>()
@@ -65,21 +64,21 @@ object FlipAim {
             targets.drop(i + 1).mapNotNull { b ->
                 val (ax, ay) = centre(a)
                 val (bx, by) = centre(b)
-                if (hypot(ax - bx, ay - by) <= PAIR_REACH) (ax + bx) / 2 to (ay + by) / 2 else null
+                if (math.hypot(ax - bx, ay - by) <= PAIR_REACH) (ax + bx) / 2 to (ay + by) / 2 else null
             }
         }
 
-        val offsets = spread(samples)
+        val offsets = spread(samples, math)
         fun expected(x: Double, y: Double): Double {
-            val distance = hypot(x - table.handX, y - table.handY)
-            val handSigma = distance * hypot(SPEED_SPREAD, ANGLE_SPREAD)
-            val sigma = hypot(FlipPhysics.scatter(distance, FlipPhysics.IDEAL_SPIN), handSigma)
+            val distance = math.hypot(x - table.handX, y - table.handY)
+            val handSigma = distance * math.hypot(SPEED_SPREAD, ANGLE_SPREAD)
+            val sigma = math.hypot(FlipPhysics.scatter(distance, FlipPhysics.IDEAL_SPIN, math), handSigma)
             var total = 0.0
             for ((dx, dy) in offsets) for (rotation in ROTATIONS) {
                 val landing = FlipLanding(x + dx * sigma, y + dy * sigma, rotation, halfTurns = 2)
                 for (card in table.cards) {
                     val w = worth[card.entityId] ?: continue
-                    if (FlipPhysics.overlaps(landing, card)) total += w
+                    if (FlipPhysics.overlaps(landing, card, math)) total += w
                 }
             }
             return total / (offsets.size * ROTATIONS.size)
@@ -88,22 +87,22 @@ object FlipAim {
         val best = candidates.map { it to expected(it.first, it.second) }.maxByOrNull { it.second }
         val (x, y) = if (best != null && best.second > 0.0) best.first else table.width / 2 to -2 * table.height
         val (vx, vy) = FlipPhysics.flickToward(table, x, y)
-        val speed = hypot(vx, vy) * (1.0 + gaussian(hand) * SPEED_SPREAD)
-        val angle = kotlin.math.atan2(vy, vx) + gaussian(hand) * ANGLE_SPREAD
-        val spin = FlipPhysics.IDEAL_SPIN + gaussian(hand) * SPIN_SPREAD
-        return FlipThrowResponse(decision.id, speed * cos(angle), speed * sin(angle), spin)
+        val speed = math.hypot(vx, vy) * (1.0 + gaussian(hand, math) * SPEED_SPREAD)
+        val angle = math.atan2(vy, vx) + gaussian(hand, math) * ANGLE_SPREAD
+        val spin = FlipPhysics.IDEAL_SPIN + gaussian(hand, math) * SPIN_SPREAD
+        return FlipThrowResponse(decision.id, speed * math.cos(angle), speed * math.sin(angle), spin)
     }
 
-    private fun gaussian(random: Random): Double =
-        sqrt(-2.0 * kotlin.math.ln(1.0 - random.nextDouble())) * cos(2.0 * PI * random.nextDouble())
+    private fun gaussian(random: Random, math: GameMath): Double =
+        math.sqrt(-2.0 * math.ln(1.0 - random.nextDouble())) * math.cos(2.0 * PI * random.nextDouble())
 
     private fun centre(card: FlipTableCard) = card.x to (card.hitTop + card.hitBottom) / 2
 
     /** A deterministic, roughly unit-normal spread of [n] points (a sunflower over the normal's CDF). */
-    private fun spread(n: Int): List<Pair<Double, Double>> = List(n) { i ->
+    private fun spread(n: Int, math: GameMath): List<Pair<Double, Double>> = List(n) { i ->
         val u = (i + 0.5) / n
-        val r = sqrt(-2.0 * kotlin.math.ln(1.0 - u))
-        val angle = i * PI * (3.0 - sqrt(5.0))
-        r * cos(angle) to r * sin(angle)
+        val r = math.sqrt(-2.0 * math.ln(1.0 - u))
+        val angle = i * PI * (3.0 - math.sqrt(5.0))
+        r * math.cos(angle) to r * math.sin(angle)
     }
 }

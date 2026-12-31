@@ -9,6 +9,7 @@ import com.wingedsheep.engine.legalactions.EnumerationMode
 import com.wingedsheep.engine.legalactions.LegalActionEnumerator
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.core.math
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.model.GameRng
 import kotlin.math.abs
@@ -168,5 +169,6 @@ class PlayoutEngine(
         WinProbability.squash(
             evaluator.evaluate(state, state.projectedState, playerId) - baseline,
             winProbabilityScale,
+            state.math,
         )
 }

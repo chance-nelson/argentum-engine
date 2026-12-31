@@ -4,6 +4,7 @@ import com.wingedsheep.ai.engine.budget.BudgetTier
 import com.wingedsheep.ai.engine.budget.DecisionBudget
 import com.wingedsheep.ai.engine.evaluation.BoardEvaluator
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.core.math
 import com.wingedsheep.sdk.model.EntityId
 import kotlin.math.max
 
@@ -171,7 +172,7 @@ class RolloutCandidateEvaluator(
                 val staticLeaf = rootedStatic.evaluate(
                     afterActions[index], afterActions[index].projectedState, playerId
                 )
-                WinProbability.squash(staticLeaf - baseline, winProbabilityScale)
+                WinProbability.squash(staticLeaf - baseline, winProbabilityScale, root.math)
             }
             val sample = samples[index]
             val mean = if (prior > 0.0) {
@@ -181,9 +182,9 @@ class RolloutCandidateEvaluator(
             } else {
                 sample.mean()
             }
-            val rolloutDelta = WinProbability.logit(mean, winProbabilityScale)
+            val rolloutDelta = WinProbability.logit(mean, winProbabilityScale, root.math)
             if (w <= 0.0) return@map baseline + rolloutDelta
-            val staticDelta = WinProbability.logit(staticProbability, winProbabilityScale)
+            val staticDelta = WinProbability.logit(staticProbability, winProbabilityScale, root.math)
             baseline + w * staticDelta + (1.0 - w) * rolloutDelta
         }
     }

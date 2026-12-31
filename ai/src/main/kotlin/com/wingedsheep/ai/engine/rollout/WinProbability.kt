@@ -1,9 +1,8 @@
 package com.wingedsheep.ai.engine.rollout
 
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.core.GameMath
 import com.wingedsheep.sdk.model.EntityId
-import kotlin.math.exp
-import kotlin.math.ln
 
 /**
  * The bridge between the evaluator's raw score space and the probability space rollouts average in.
@@ -58,7 +57,7 @@ object WinProbability {
     const val DRAW: Double = 0.5
 
     /** Logistic squash of a raw evaluator score into a win probability. */
-    fun squash(score: Double, scale: Double = SCALE): Double {
+    fun squash(score: Double, scale: Double = SCALE, math: GameMath = GameMath.LEGACY): Double {
         require(scale.isFinite() && scale > 0.0) { "Win-probability scale must be positive and finite" }
         if (score.isNaN()) return DRAW
         // The guard matters: the static evaluator's terminal sentinel is `Double.MAX_VALUE / 2`,
@@ -66,7 +65,7 @@ object WinProbability {
         // explicit branch documents the intent and skips the arithmetic.
         if (score >= TERMINAL_RAW) return WIN - EPSILON
         if (score <= -TERMINAL_RAW) return LOSS + EPSILON
-        return 1.0 / (1.0 + exp(-score / scale))
+        return 1.0 / (1.0 + math.exp(-score / scale))
     }
 
     /**
@@ -75,11 +74,11 @@ object WinProbability {
      * Clamped to [EPSILON] either side, so a proven win comes back as a large finite number rather
      * than an infinity that would break every comparison it touches.
      */
-    fun logit(p: Double, scale: Double = SCALE): Double {
+    fun logit(p: Double, scale: Double = SCALE, math: GameMath = GameMath.LEGACY): Double {
         require(scale.isFinite() && scale > 0.0) { "Win-probability scale must be positive and finite" }
         if (p.isNaN()) return 0.0
         val clamped = p.coerceIn(EPSILON, 1.0 - EPSILON)
-        return scale * ln(clamped / (1.0 - clamped))
+        return scale * math.ln(clamped / (1.0 - clamped))
     }
 
     /**
