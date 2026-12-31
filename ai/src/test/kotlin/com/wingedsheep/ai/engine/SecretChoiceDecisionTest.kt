@@ -1,6 +1,8 @@
 package com.wingedsheep.ai.engine
 
 import com.wingedsheep.engine.core.CardsSelectedResponse
+import com.wingedsheep.ai.engine.budget.EffortBudgetPolicy
+import com.wingedsheep.ai.engine.budget.LegacyBudgetPolicy
 import com.wingedsheep.engine.core.ChooseOptionDecision
 import com.wingedsheep.engine.core.DecisionContext
 import com.wingedsheep.engine.core.NumberChosenResponse
@@ -67,6 +69,36 @@ class SecretChoiceDecisionTest : FunSpec({
         val responder = DecisionResponder(GameSimulator(d.cardRegistry), AIPlayer.defaultEvaluator(), secretChoiceRandom = Random(42))
         val response = responder.respond(state, state.pendingDecision!!, d.player2) as NumberChosenResponse
         response.number shouldBe 0
+    }
+
+    test("effort secret commitments replay after unrelated decisions and changed private answers") {
+        val d = driver()
+        val effect = SecretChoiceEffect(choice = SecretChoice.Number(
+            minValue = 1, maxValue = DynamicAmount.Fixed(100),
+            matchedEffect = Effects.GainLife(10), unmatchedEffect = Effects.LoseLife(10),
+        ))
+        fun state(hidden: Int) = DecisionHandler().createNumberDecision(
+            state = d.state, playerId = d.player2, sourceId = null, sourceName = null,
+            prompt = "Secretly choose a number", minValue = 1, maxValue = 100,
+            answer = SecretChoiceContinuation(effect, EffectContext(null, d.player1), d.player2,
+                remainingPlayers = emptyList(), numbers = mapOf(d.player1 to hidden)),
+        ).state
+        fun responder() = DecisionResponder(
+            GameSimulator(d.cardRegistry), AIPlayer.defaultEvaluator(),
+            budgetPolicy = EffortBudgetPolicy(16, LegacyBudgetPolicy),
+        )
+        val first = responder()
+        val position = state(1)
+        val expected = first.respond(position, position.pendingDecision!!, d.player2)
+        val unrelated = position.copy(rng = position.rng.copy(state = position.rng.state + 100))
+
+        repeat(20) {
+            first.respond(unrelated, unrelated.pendingDecision!!, d.player2)
+            first.respond(position, position.pendingDecision!!, d.player2) shouldBe expected
+        }
+
+        val other = state(99)
+        responder().respond(other, other.pendingDecision!!, d.player2) shouldBe expected
     }
 
     test("a bid that punishes the lowest goes above the floor, unpredictably and within a third of our life") {

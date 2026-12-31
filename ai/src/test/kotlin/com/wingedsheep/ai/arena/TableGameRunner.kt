@@ -126,6 +126,7 @@ data class TableGameOutcome(
     val illegalActions: Map<String, Int>,
     /** Set only when the runner was asked to record one. */
     val actionStreamHash: String?,
+    val finalStateHash: String? = null,
 ) {
     /** Whether the seat at [seat] was on the winning team. */
     fun seatWon(seat: Int): Boolean = winnerTeam != null && setup.teamOfSeat[seat] == winnerTeam
@@ -237,6 +238,8 @@ object TableGameRunner {
          * many games were cut this way. `FrozenBaselineTest` and the harness tests leave it null.
          */
         gameTimeout: Duration? = null,
+        /** Full action and canonical state hashes for explicit deterministic replay mode. */
+        fullReplayHashes: Boolean = false,
     ): TableGameOutcome {
         require(agents.size == setup.seats && decks.size == setup.seats) {
             "${setup.id} has ${setup.seats} seats but got ${agents.size} agents / ${decks.size} decks."
@@ -446,7 +449,9 @@ object TableGameRunner {
             drawReason = drawReason,
             exception = exception,
             illegalActions = illegalActions.toMap(),
-            actionStreamHash = stream?.digest()?.joinToString("") { "%02x".format(it) }?.take(16),
+            actionStreamHash = stream?.digest()?.joinToString("") { "%02x".format(it) }
+                ?.take(if (fullReplayHashes) 64 else 16),
+            finalStateHash = if (fullReplayHashes) ReplaySpec.hashState(state) else null,
         )
     }
 }

@@ -9,6 +9,7 @@ import com.wingedsheep.ai.engine.advisor.CardAdvisorRegistry
 import com.wingedsheep.ai.engine.budget.BudgetPolicy
 import com.wingedsheep.ai.engine.budget.DecisionBudget
 import com.wingedsheep.ai.engine.budget.LegacyBudgetPolicy
+import com.wingedsheep.ai.engine.budget.EffortBudgetPolicy
 import com.wingedsheep.ai.engine.evaluation.BoardEvaluator
 import com.wingedsheep.ai.engine.evaluation.BoardPresence
 import com.wingedsheep.ai.engine.evaluation.CardAdvantage
@@ -193,11 +194,12 @@ class DecisionResponder(
      */
     private fun lowestPaysExtraBid(
         state: GameState, decision: ChooseNumberDecision, bid: SecretChoice.Number?, playerId: EntityId,
+        random: Random,
     ): Int? {
         if (bid?.lowestEffect == null || bid.highestEffect != null || bid.eachEffect !is LoseLifeEffect) return null
         val most = minOf(state.lifeTotal(playerId) / 3, decision.maxValue)
         val least = decision.minValue + 1
-        return if (most < least) null else secretChoiceRandom.nextInt(least, most + 1)
+        return if (most < least) null else random.nextInt(least, most + 1)
     }
 
     fun respond(state: GameState, decision: PendingDecision, playerId: EntityId): DecisionResponse {
@@ -207,20 +209,26 @@ class DecisionResponder(
             it.question.id == decision.id
         }?.answer as? SecretChoiceContinuation
         if (secret != null) {
+            val random = if (budgetPolicy is EffortBudgetPolicy) {
+                Random(state.rng.state xor (playerId.value.hashCode().toLong() shl 32) xor
+                    decision.id.hashCode().toLong() xor 0x534543524554L)
+            } else secretChoiceRandom
+
             when (decision) {
                 is ChooseNumberDecision -> {
                     val numeric = secret.effect.choice as? SecretChoice.Number
                     // Ranked bids can cost the chosen amount of life. Stay at the allowed floor
                     // rather than risking a lethal bid or consulting opponents' hidden numbers.
-                    lowestPaysExtraBid(state, decision, numeric, playerId)?.let { return NumberChosenResponse(decision.id, it) }
+                    lowestPaysExtraBid(state, decision, numeric, playerId, random)
+                        ?.let { return NumberChosenResponse(decision.id, it) }
                     val ranked = numeric != null && (numeric.eachEffect != null || numeric.highestEffect != null ||
                         numeric.lowestEffect != null || numeric.tiedEffect != null)
                     return NumberChosenResponse(decision.id, if (ranked) decision.minValue else
-                        secretChoiceRandom.nextLong(decision.minValue.toLong(), decision.maxValue.toLong() + 1).toInt())
+                        random.nextLong(decision.minValue.toLong(), decision.maxValue.toLong() + 1).toInt())
                 }
                 is SelectCardsDecision -> return respondSecretEntity(state, decision, playerId)
                 is ChooseOptionDecision -> if (secret.effect.choice is SecretChoice.Word) {
-                    return OptionChosenResponse(decision.id, secretChoiceRandom.nextInt(decision.options.size))
+                    return OptionChosenResponse(decision.id, random.nextInt(decision.options.size))
                 }
                 else -> {}
             }

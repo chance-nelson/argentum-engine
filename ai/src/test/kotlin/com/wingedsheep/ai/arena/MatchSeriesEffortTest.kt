@@ -8,6 +8,9 @@ import java.io.File
 import java.io.StringWriter
 import java.nio.file.Files
 import java.util.concurrent.ExecutionException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
@@ -22,8 +25,11 @@ class MatchSeriesEffortTest : FunSpec({
     fun game(id: String, seed: Long) =
         MatchSeries.BatchGame(id, a, b, seed, "live", 6, null, effort = 16)
 
-    fun out() = Files.createTempDirectory("match-effort").toFile()
+    val dirs = mutableListOf<File>()
+    fun out() = Files.createTempDirectory("match-effort").toFile().also { dirs += it }
     fun normalized(row: String) = row.split(',').toMutableList().also { it[9] = "duration" }
+
+    afterSpec { dirs.forEach { it.deleteRecursively() } }
 
     test("LIVE effort replays identical streams after game and card-map order changes").config(timeout = 10.minutes) {
         val games = listOf(game("one", 111), game("two", 222))
@@ -50,7 +56,46 @@ class MatchSeriesEffortTest : FunSpec({
         original.forEach { row ->
             row.split(',')[15] shouldBe ""
             row.split(',')[13] shouldBe "0"
+            row.split(',')[16].length shouldBe 64
         }
+        val log = File(first, "${MatchSeries.GAMES_DIR}/one.jsonl").readLines()
+            .map { Json.parseToJsonElement(it).jsonObject }
+        val meta = log.first()
+        ReplaySpec.hash(meta.getValue("replaySpec")) shouldBe meta.getValue("replaySpecHash").jsonPrimitive.content
+        log.last().getValue("finalStateHash").jsonPrimitive.content.length shouldBe 64
+    }
+
+    test("replay identity ignores machine guard and paths but distinguishes seed and effort") {
+        val base = game("identity", 111)
+        fun spec(game: MatchSeries.BatchGame) = ReplaySpec.create(
+            MatchSeriesConfig(
+                listOf(game.deckA, game.deckB), 1, game.seed, game.agentName, game.maxTurns,
+                1, File("unused"), game.gameTimeout, effort = game.effort,
+            ), game.deckA, game.deckB, game.seed, ReplayProvenance("build", "cards"),
+        )
+        val identity = ReplaySpec.hash(spec(base))
+        ReplaySpec.hash(spec(base.copy(gameTimeout = 1.minutes,
+            deckA = base.deckA.copy(source = File("/different/path"))))) shouldBe identity
+        (ReplaySpec.hash(spec(base.copy(seed = 112))) != identity) shouldBe true
+        (ReplaySpec.hash(spec(base.copy(effort = 32))) != identity) shouldBe true
+    }
+
+    test("feed retries are idempotent and conflicting specs cannot overwrite a replay").config(timeout = 10.minutes) {
+        val feed = out()
+        val results = out()
+        val base = game("duplicate", 111)
+        File(feed, "1.json").writeText("")
+        File(feed, MatchSeries.FEED_CLOSE).writeText("")
+        val done = MatchSeries.playFeed(
+            feed, registry.value, results, threads = 2,
+            readFeed = { listOf(base, base, base.copy(seed = 222))
+                .map { MatchSeries.FeedEntry(it.gameId, Result.success(it)) } },
+        )
+        val entries = File(results, MatchSeries.FINISHED).readLines()
+            .map { Json.parseToJsonElement(it).jsonObject }
+        done shouldBe 2
+        entries.count { "row" in it } shouldBe 1
+        entries.count { it["error"]?.jsonPrimitive?.content == "conflicting replay specification" } shouldBe 1
     }
 
     test("replay timeout is a non-final attempt with no result row") {
