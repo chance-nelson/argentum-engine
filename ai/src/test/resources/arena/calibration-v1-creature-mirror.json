@@ -1,0 +1,25 @@
+{
+  "games": [
+    {
+      "gameId": "creature-mirror", "seed": 134,
+      "deckA": {
+        "name": "green-a",
+        "cards": {
+          "Forest": 24, "Grizzly Bears": 4, "Giant Growth": 4, "Llanowar Elves": 4,
+          "Elvish Mystic": 4, "Elvish Visionary": 4, "Rancor": 4,
+          "Leatherback Baloth": 4, "Scavenging Ooze": 4, "Wildborn Preserver": 4
+        }
+      },
+      "deckB": {
+        "name": "green-b",
+        "cards": {
+          "Forest": 24, "Grizzly Bears": 4, "Giant Growth": 4, "Llanowar Elves": 4,
+          "Elvish Mystic": 4, "Elvish Visionary": 4, "Rancor": 4,
+          "Leatherback Baloth": 4, "Scavenging Ooze": 4, "Wildborn Preserver": 4
+        }
+      },
+      "agent": "live", "maxTurns": 50, "timeoutSec": 0,
+      "effort": 16, "effortVersion": "seed-effort-v1"
+    }
+  ]
+}

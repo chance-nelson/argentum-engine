@@ -90,6 +90,9 @@ tasks.withType<Test>().configureEach {
         "matchSeries", "matchSeriesBots", "matchSeriesGames", "matchSeriesSeed", "matchSeriesAgent",
         "matchSeriesMaxTurns", "matchSeriesThreads", "matchSeriesDir", "matchSeriesGameTimeoutSec",
         "matchSeriesReport", "matchSeriesVsPool", "matchSeriesPool", "matchSeriesBatchSpec",
+        "matchSeriesEffort", "matchSeriesEffortVersion",
+        "effortCalibrationSpec", "effortCalibrationMode", "effortCalibrationTrials",
+        "effortCalibrationDir", "effortCalibrationInsights",
         // game-server's ReplayLogExport (`just ai-replay-logs`): server replays → AI-review logs.
         "replayLog", "replayLogDir",
         // `just ai-reading-audit`: the AI card-reading audit (ai/.../audit/AiReadingAuditBenchmark);

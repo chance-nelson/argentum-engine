@@ -3,12 +3,17 @@ package com.wingedsheep.ai.arena
 import com.wingedsheep.ai.engine.budget.EffortBudgetPolicy
 import com.wingedsheep.ai.engine.evaluation.EvalWeights
 import com.wingedsheep.engine.core.engineSerializersModule
+import com.wingedsheep.engine.core.DecisionResponse
+import com.wingedsheep.engine.core.GameAction
+import com.wingedsheep.engine.core.PendingDecision
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.sdk.model.CardDefinition
 import com.wingedsheep.sdk.serialization.CardSerialization
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.PolymorphicKind
+import kotlinx.serialization.descriptors.getPolymorphicDescriptors
 import kotlinx.serialization.descriptors.StructureKind
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -18,6 +23,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.security.MessageDigest
 import java.util.zip.ZipFile
@@ -27,6 +33,12 @@ data class ReplayProvenance(val engineFingerprint: String, val registryFingerpri
     companion object {
         private val engineFingerprint by lazy {
             val hashes = sortedMapOf<String, String>()
+            for (property in listOf("java.runtime.version", "java.vendor")) {
+                hashes["runtime/$property"] = ReplaySpec.hash(
+                    System.getProperty(property, "").toByteArray(Charsets.UTF_8),
+                )
+            }
+
             for (root in System.getProperty("java.class.path").split(File.pathSeparator).map(::File)) {
                 if (root.isDirectory) {
                     root.walkTopDown().filter { it.isFile }.forEach { file ->
@@ -36,10 +48,14 @@ data class ReplayProvenance(val engineFingerprint: String, val registryFingerpri
                         }
                     }
                 } else if (root.extension == "jar") {
-                    val projectJar = root.name.startsWith("ai-") || root.name.startsWith("rules-engine-") ||
-                        root.name.startsWith("mtg-sdk") || root.name.startsWith("mtg-sets")
                     ZipFile(root).use { zip ->
-                        zip.entries().asSequence().filter { !it.isDirectory }.forEach { entry ->
+                        val entries = zip.entries().asSequence().filter { !it.isDirectory }.toList()
+                        val projectJar = entries.any { it.name.startsWith("com/wingedsheep/") }
+                        if (!projectJar && !root.name.startsWith("gradle-")) {
+                            hashes["dependency/${root.name}"] = ReplaySpec.hash(root.readBytes())
+                        }
+
+                        entries.forEach { entry ->
                             if (entry.name.startsWith("com/wingedsheep/") ||
                                 projectJar && !entry.name.startsWith("META-INF/")
                             ) {
@@ -120,32 +136,63 @@ object ReplaySpec {
         else -> element
     }
 
-    private fun canonical(element: JsonElement, descriptor: SerialDescriptor): JsonElement = when (element) {
-        is JsonObject -> JsonObject(element.toSortedMap().mapValues { (key, value) ->
-            if (descriptor.kind == StructureKind.MAP) {
-                canonical(value, descriptor.getElementDescriptor(1))
-            } else {
-                val index = descriptor.getElementIndex(key)
-                if (index >= 0) canonical(value, descriptor.getElementDescriptor(index)) else canonical(value)
-            }
-        })
-        is JsonArray -> when (descriptor.kind) {
-            StructureKind.MAP -> {
-                check(element.size % 2 == 0)
-                val pairs = element.chunked(2).map { (key, value) ->
-                    listOf(canonical(key, descriptor.getElementDescriptor(0)),
-                        canonical(value, descriptor.getElementDescriptor(1)))
-                }.sortedBy { it[0].toString() }
-                JsonArray(pairs.flatten())
-            }
-            StructureKind.LIST -> {
-                val children = element.map { canonical(it, descriptor.getElementDescriptor(0)) }
-                JsonArray(if (descriptor.serialName.endsWith("Set")) children.sortedBy { it.toString() } else children)
-            }
-            else -> canonical(element)
+    private fun canonical(element: JsonElement, descriptor: SerialDescriptor): JsonElement {
+        if (element is JsonObject && descriptor.kind == PolymorphicKind.SEALED) {
+            val alternatives = descriptor.getElementDescriptor(1)
+            val type = element["type"]?.jsonPrimitive?.content
+            val index = type?.let(alternatives::getElementIndex) ?: -1
+            if (index >= 0) return canonical(element, alternatives.getElementDescriptor(index))
         }
-        else -> element
+        if (element is JsonObject && descriptor.kind == PolymorphicKind.OPEN) {
+            val type = element["type"]?.jsonPrimitive?.content
+            val actual = stateJson.serializersModule.getPolymorphicDescriptors(descriptor)
+                .firstOrNull { it.serialName == type }
+            if (actual != null) return canonical(element, actual)
+        }
+
+        return when (element) {
+            is JsonObject -> JsonObject(element.toSortedMap().mapValues { (key, value) ->
+                if (descriptor.kind == StructureKind.MAP) {
+                    canonical(value, descriptor.getElementDescriptor(1))
+                } else {
+                    val index = descriptor.getElementIndex(key)
+                    if (index >= 0) canonical(value, descriptor.getElementDescriptor(index)) else canonical(value)
+                }
+            })
+            is JsonArray -> when (descriptor.kind) {
+                StructureKind.MAP -> {
+                    check(element.size % 2 == 0)
+                    val pairs = element.chunked(2).map { (key, value) ->
+                        listOf(canonical(key, descriptor.getElementDescriptor(0)),
+                            canonical(value, descriptor.getElementDescriptor(1)))
+                    }.sortedBy { it[0].toString() }
+                    JsonArray(pairs.flatten())
+                }
+                StructureKind.LIST -> {
+                    val children = element.map { canonical(it, descriptor.getElementDescriptor(0)) }
+                    JsonArray(if (descriptor.serialName.endsWith("Set")) children.sortedBy { it.toString() } else children)
+                }
+                else -> canonical(element)
+            }
+            else -> element
+        }
     }
+
+    fun canonicalProcessed(processed: ProcessedAction): JsonElement = canonical(buildJsonObject {
+        put("seat", processed.seat)
+        put("turn", processed.turn)
+        put("step", processed.step)
+        put("accepted", processed.error == null)
+        processed.action?.let {
+            put("action", canonical(stateJson.encodeToJsonElement(it), GameAction.serializer().descriptor))
+        }
+        processed.decision?.let {
+            put("decision", canonical(stateJson.encodeToJsonElement(it), PendingDecision.serializer().descriptor))
+        }
+        processed.response?.let {
+            put("response", canonical(stateJson.encodeToJsonElement(it), DecisionResponse.serializer().descriptor))
+        }
+    })
 
     fun canonicalCard(card: CardDefinition): JsonElement = canonical(
         CardSerialization.compactJson.encodeToJsonElement(card), CardDefinition.serializer().descriptor,

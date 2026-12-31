@@ -1,0 +1,18 @@
+{
+  "games": [
+    {
+      "gameId": "one", "seed": 111,
+      "deckA": {"name": "a", "cards": {"Forest": 20, "Grizzly Bears": 8, "Giant Growth": 4}},
+      "deckB": {"name": "b", "cards": {"Forest": 20, "Grizzly Bears": 8, "Giant Growth": 4}},
+      "agent": "live", "maxTurns": 6, "timeoutSec": 0,
+      "effort": 16, "effortVersion": "seed-effort-v1"
+    },
+    {
+      "gameId": "two", "seed": 222,
+      "deckA": {"name": "a", "cards": {"Forest": 20, "Grizzly Bears": 8, "Giant Growth": 4}},
+      "deckB": {"name": "b", "cards": {"Forest": 20, "Grizzly Bears": 8, "Giant Growth": 4}},
+      "agent": "live", "maxTurns": 6, "timeoutSec": 0,
+      "effort": 16, "effortVersion": "seed-effort-v1"
+    }
+  ]
+}

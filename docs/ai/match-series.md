@@ -1,9 +1,9 @@
 # Match Series — Bot-vs-Bot Games From Deck Files
 
 `just match-series` plays a configurable number of games between bots, where each bot **is a deck
-file**: a Forge `.dck` or a JSON decklist supplied per bot. Every action in every game is logged,
-every run is reproducible from its seed, and every finished (or killed) run is analyzable after
-the fact.
+file**: a Forge `.dck` or a JSON decklist supplied per bot. Every action in every game is logged.
+Explicit seed-and-effort mode supports deterministic replay; legacy timed runs remain available
+but are not guaranteed reproducible from a seed alone.
 
 ```bash
 # One .dck and one .json deck, 10 games, seats swapped (positional: BOTS GAMES SEED)
@@ -54,7 +54,8 @@ formats, with logs named by `gameId` so repeated pairs never overwrite each othe
     {"gameId": "g7-c3-r1-0", "seed": 123456789,
      "deckA": {"name": "g7_c03", "cards": {"Lightning Bolt": 4, "Forest": 24}},
      "deckB": {"name": "ref1", "cards": {"Counterspell": 4, "Island": 24}},
-     "agent": "live", "maxTurns": 50, "timeoutSec": 900}
+     "agent": "live", "maxTurns": 50, "timeoutSec": 900,
+     "effort": 16, "effortVersion": "seed-effort-v1"}
   ]
 }
 ```
@@ -118,21 +119,102 @@ Into `matchSeriesDir` (default `ai/build/match-series`):
 
 ## Reproducibility
 
-The same config replays the same games. Three things make that true, and `MatchSeriesTest` pins
-them byte-for-byte (same seed → identical logs; different seed → different games):
+### Explicit REPLAY-v1
 
-1. **The engine's randomness is seeded.** `GameConfig.seed` drives turn order, library shuffles,
-   coin flips, and every "at random" choice. Game seeds derive from the series seed by a fixed
-   formula, so a rerun needs nothing but the same flags.
-2. **The AI does not read a clock.** Rollout seeds derive from the root state
-   (`RolloutCandidateEvaluator`), the same property the arena's thread-count invariance rests on.
-3. **Mulligans are skipped** (as everywhere in the arena harness), so no decision depends on
-   information the seat order chose.
+Set `effort` to an integer in **1..1024** and `effortVersion` to **`seed-effort-v1`**
+on every batch/feed game. Omitting the version with an explicit effort resolves to that version;
+unknown versions, invalid efforts, and a version without an effort are configuration errors.
+For series recipes, supply JVM properties:
 
-The one exception is `TIMEOUT_SEC`: a game ended by its wall-clock cap depends on machine load
-and is **not** reproducible from its seed. The default cap is 900s so one runaway game cannot
-hold a run hostage; every capped game is a `timeout(...)` draw, counted in its row and in the
-report. Pass `TIMEOUT_SEC=0` for a strictly reproducible run.
+```bash
+JAVA_TOOL_OPTIONS="-DmatchSeriesEffort=16 -DmatchSeriesEffortVersion=seed-effort-v1" \
+    just match-series "a=d1.dck,b=d2.dck" 6 7 live
+```
+
+Effort is **per decision**, not a game-wide counter or a runtime conversion from milliseconds.
+The profile still chooses its tier and heuristics. Each positive targeting, blocking, attack-search
+and rollout allowance becomes `max(1, floor((allowance * effort + 8) / 16))`; zero remains zero.
+Existing algorithms retain their local counter scopes: bounds reset for each decision/search
+invocation, including nested searches, rather than sharing a new game-wide token pool. Total work
+therefore also depends deterministically on the position and candidate count. Exhausted rollout candidates
+retain static evaluations; exhaustion cannot select a clock-dependent partial result. Decision and
+combat clock exits are disabled. **16 preserves declared profile quotas**, not necessarily the work
+historically completed before a timeout; it is a compatibility starting point, not a calibrated
+claim of equivalent strength or higher throughput.
+
+The replay contract fixes seed, effort/version, decks and seats, resolved agent/profile/budget and
+evaluation weights, engine/runtime dependencies, registry, and deterministic limits. Deck maps are
+sorted before initialization; the seeded engine and state/seat/decision-derived AI randomness
+determine play. Mulligans are skipped. `maxTurns` is per seat; the engine-defined action/stuck caps
+remain deterministic outcomes. CPU speed, elapsed duration, worker count and completion order are
+not replay inputs.
+
+Each effort-mode log's `meta` contains the complete `replaySpec` and its full SHA-256
+`replaySpecHash`. It includes sorted mainboards/sideboards, seats, limits, actual evaluation-weight
+hash, and registry and build fingerprints. The build fingerprint covers logical project
+class/resource contents, runtime dependency JARs, JVM runtime version and vendor, not absolute paths
+or timestamps. Use the same runtime build when comparing hosts.
+
+`actionStreamHash` is a full SHA-256 of newline-delimited canonical processed-action records
+(including rejected actions and fallback actions), followed by the stable `END` summary. Records
+include seat, turn, step, complete action/decision/response and acceptance; diagnostic error text,
+events and timing are excluded. Canonical serialization sorts maps and sets, including polymorphic
+components, but preserves ordered lists. `end.finalStateHash` covers the complete serialized final
+state. Compare **all three hashes**, plus outcomes, rather than duration or attempt diagnostics.
+
+Wall-time timeouts, watchdogs and engine exceptions are **interrupted/non-final attempts** in this
+mode: no result row or `end` record may become fitness evidence. Retry the same complete spec.
+Feed mode suppresses repeated completed IDs with the same spec, rejects a different spec for an
+already claimed ID, and releases interrupted claims for retry. Replay batch IDs must contain only
+letters, digits, `_`, `.` or `-`, so log filenames cannot collide through sanitization.
+
+Regression checks cover reordered games/deck maps, one versus two game threads, deliberate action
+delays, secret choices, canonical state/response ordering, and retry/interruption behavior. These are
+bounded fixtures, not proof of unchanged AI strength or a universal cross-machine guarantee.
+Keep REPLAY-v1 measurements separate from legacy LIVE baselines.
+
+The checked-in `ai/src/test/resources/arena/replay-v1-batch.json` is the synthetic
+32-card, six-turn regression fixture, **not** a format-legal or representative strength benchmark.
+Run it in separate JVMs with different CPU/thread settings; keep output directories distinct:
+
+```bash
+JAVA_TOOL_OPTIONS=-XX:ActiveProcessorCount=1 \
+    just match-series-batch "$PWD/ai/src/test/resources/arena/replay-v1-batch.json" /tmp/replay-one 1
+JAVA_TOOL_OPTIONS=-XX:ActiveProcessorCount=2 \
+    just match-series-batch "$PWD/ai/src/test/resources/arena/replay-v1-batch.json" /tmp/replay-two 2
+```
+
+### Calibration measurements
+
+`just effort-calibration SPEC MODE TRIALS OUT` runs a separate **CALIBRATION-v1** raw-arena
+workload with full canonical hashes but no full event JSONL logs. It does not measure production
+C2 throughput. `MODE=legacy` gives both seats the timed profile; `replay` gives both explicit
+effort; `mixed` gives one each, crossing agent/deck assignments and both seats for each seed.
+The supplied batch games must declare the candidate effort/version. `TRIALS` uses seeds
+`fixtureSeed + 17 * trial`; mixed mode produces four games per fixture/seed, the others two.
+Two warmup games (four in mixed mode) are excluded. Interruptions/exceptions abort without
+being counted as outcomes. The manifest, per-game records and completion summary remain on disk.
+
+```bash
+just effort-calibration "$PWD/ai/src/test/resources/arena/calibration-v1-creature-mirror.json" mixed 4 /tmp/effort-mixed
+```
+
+The 60-card creature mirror is a narrow calibration fixture, not a metagame sample. Report draws
+and completed/limited games separately, and use fixture/seed clusters when estimating uncertainty:
+the four mixed games are paired, not independent Bernoulli trials. Run unprofiled phases separately
+on the same host with no competing builds, repeat rate measurements, and keep profiler rates separate.
+Neither a small pilot nor unchanged tactical regressions establishes general non-inferiority.
+An optional fifth `INSIGHTS=true` argument is allowed only with `MODE=replay`; it records the
+insight sink's reported scored-option/unique-combat-option counts, not every inner simulation
+or search iteration. These are **diagnostic** runs with separately labeled rates. Never use
+recording to compare timed strength or claim unprofiled throughput.
+
+### Legacy compatibility
+
+An absent/null effort retains historical profiles, time-limited move selection, timeout draws and
+the truncated 16-character action hash. `MatchSeriesTest` covers repeatability of its bounded
+fixtures, not seed-only reproducibility under arbitrary load. **`TIMEOUT_SEC=0` does not disable
+the legacy AI's decision/combat clocks.** Historical `LEGACY_V0` remains frozen.
 
 The cap is checked between actions. A single action can burn CPU with no suspension point — an
 AI rollout resolving a deep choice tree — and no cancellation reaches it. For that case a
@@ -140,9 +222,6 @@ watchdog thread halts the whole run (exit 3) if any game thread is still alive 6
 cap, printing a `RUNAWAY-GAME` marker and every thread stack first, so the log shows exactly
 where the game was stuck. A halved run is a failed run by design: the pathology belongs in the
 log, not in a silently missing result.
-
-The `actionStreamHash` on every row is a SHA-256 over the game's action/decision stream — compare
-two runs' hashes to confirm they replayed the same games without diffing whole logs.
 
 ## Analysis
 

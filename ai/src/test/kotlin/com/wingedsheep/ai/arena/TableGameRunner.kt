@@ -1,6 +1,8 @@
 package com.wingedsheep.ai.arena
 
 import com.wingedsheep.ai.engine.safeFallbackAction
+import com.wingedsheep.ai.engine.budget.EffortBudgetPolicy
+import com.wingedsheep.ai.insight.AiInsightSink
 import com.wingedsheep.engine.core.ActionProcessor
 import com.wingedsheep.engine.core.GameConfig
 import com.wingedsheep.engine.core.GameInitializer
@@ -229,7 +231,8 @@ object TableGameRunner {
         /**
          * Wall-clock cap for this one game, or null (the default) for none. Checked between
          * actions — never by interrupting a thread — so an action in flight always finishes and the
-         * game ends as a draw with draw reason `timeout(...)`.
+         * game ends as a draw with draw reason `timeout(...)` only for legacy agents.
+         * An effort-mode timeout or exception throws [GameAttemptInterrupted], never a final result.
          *
          * **A wall-clock cap is nondeterministic.** Whether it binds depends on machine load, so a
          * game it ends is no longer reproducible byte-for-byte from its seed: a rerun on a quieter
@@ -240,10 +243,13 @@ object TableGameRunner {
         gameTimeout: Duration? = null,
         /** Full action and canonical state hashes for explicit deterministic replay mode. */
         fullReplayHashes: Boolean = false,
+        insightSink: AiInsightSink? = null,
     ): TableGameOutcome {
         require(agents.size == setup.seats && decks.size == setup.seats) {
             "${setup.id} has ${setup.seats} seats but got ${agents.size} agents / ${decks.size} decks."
         }
+        val hasEffortAgent = agents.any { it.profile.budgetPolicy is EffortBudgetPolicy }
+
         val processor = ActionProcessor(registry)
         val enumerator = LegalActionEnumerator.create(registry)
         val initializer = GameInitializer(registry)
@@ -274,7 +280,7 @@ object TableGameRunner {
             id to allNames.groupingBy { it }.eachCount()
         }.toMap()
         val players = seatIds.mapIndexed { seat, id ->
-            agents[seat].createPlayer(registry, id, decklistsByPlayer)
+            agents[seat].createPlayer(registry, id, decklistsByPlayer, insightSink)
         }
         val bySeat = seatIds.withIndex().associate { (seat, id) -> id to seat }
         fun seatOf(playerId: EntityId) = bySeat[playerId] ?: -1
@@ -293,8 +299,13 @@ object TableGameRunner {
         // number of turns each and the head-to-head numbers keep their historical meaning.
         // `GameState.turnNumber` counts player turns, hence the multiply.
         val maxPlayerTurns = maxTurns * setup.seats
-        val stream = if (recordActionStream) MessageDigest.getInstance("SHA-256") else null
+        val stream = if (recordActionStream || fullReplayHashes) MessageDigest.getInstance("SHA-256") else null
         fun record(entry: String) = stream?.update(entry.toByteArray(Charsets.UTF_8))
+        fun processed(entry: ProcessedAction) {
+            if (fullReplayHashes) record("${ReplaySpec.canonicalProcessed(entry)}\n")
+            trainingObserver?.processed(entry)
+        }
+
         val featureGame = featureCollector?.newGame(
             "$groupId-$rotation-$seed",
             seatIds.mapIndexed { seat, id -> id to agents[seat].name }.toMap(),
@@ -325,9 +336,11 @@ object TableGameRunner {
                         actionCount++
                         val response = aiFor(decision.playerId).respondToDecision(state, decision)
                         trainingObserver?.decision(decision.playerId, response)
-                        record("D$actionCount|${seatOf(decision.playerId)}|${decision::class.simpleName}|$response\n")
+                        if (!fullReplayHashes) {
+                            record("D$actionCount|${seatOf(decision.playerId)}|${decision::class.simpleName}|$response\n")
+                        }
                         val r = processor.process(state, SubmitDecision(decision.playerId, response)).result
-                        trainingObserver?.processed(
+                        processed(
                             ProcessedAction(
                                 seat = seatOf(decision.playerId),
                                 turn = state.turnNumber,
@@ -363,9 +376,11 @@ object TableGameRunner {
                     actionCount++
                     val action = aiFor(priorityPlayer).chooseAction(state)
                     trainingObserver?.action(action)
-                    record("A$actionCount|${seatOf(priorityPlayer)}|${state.step.name}|$action\n")
+                    if (!fullReplayHashes) {
+                        record("A$actionCount|${seatOf(priorityPlayer)}|${state.step.name}|$action\n")
+                    }
                     val r = processor.process(state, action).result
-                    trainingObserver?.processed(
+                    processed(
                         ProcessedAction(
                             seat = seatOf(priorityPlayer),
                             turn = state.turnNumber,
@@ -388,7 +403,7 @@ object TableGameRunner {
                         illegalActions[key] = (illegalActions[key] ?: 0) + 1
                         val fallbackAction = safeFallbackAction(state, priorityPlayer, enumerator)
                         val fallback = processor.process(state, fallbackAction).result
-                        trainingObserver?.processed(
+                        processed(
                             ProcessedAction(
                                 seat = seatOf(priorityPlayer),
                                 turn = state.turnNumber,
@@ -423,6 +438,10 @@ object TableGameRunner {
                 exception = "${e::class.simpleName}: ${e.message}"
                 if (drawReason.isEmpty()) drawReason = "exception"
             }
+        }
+
+        if (hasEffortAgent && (exception != null || drawReason.startsWith(TIMEOUT_REASON))) {
+            throw GameAttemptInterrupted(exception ?: drawReason)
         }
 
         val lifeBySeat = seatIds.map { state.lifeTotal(it) }

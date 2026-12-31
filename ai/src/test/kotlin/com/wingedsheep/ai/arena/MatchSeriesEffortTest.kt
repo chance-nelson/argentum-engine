@@ -3,6 +3,7 @@ package com.wingedsheep.ai.arena
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import com.wingedsheep.ai.insight.AiInsightSink
 import java.io.BufferedWriter
 import java.io.File
 import java.io.StringWriter
@@ -11,6 +12,8 @@ import java.util.concurrent.ExecutionException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
@@ -63,6 +66,21 @@ class MatchSeriesEffortTest : FunSpec({
         val meta = log.first()
         ReplaySpec.hash(meta.getValue("replaySpec")) shouldBe meta.getValue("replaySpecHash").jsonPrimitive.content
         log.last().getValue("finalStateHash").jsonPrimitive.content.length shouldBe 64
+        for (game in games) {
+            val records = File(first, "${MatchSeries.GAMES_DIR}/${game.gameId}.jsonl").readLines()
+                .map { Json.parseToJsonElement(it).jsonObject }
+            val row = original.single { it.split(',')[4].toLong() == game.seed }
+            println("REPLAY-FIXTURE " + buildJsonObject {
+                put("gameId", game.gameId)
+                put("javaVersion", System.getProperty("java.runtime.version"))
+                put("javaVendor", System.getProperty("java.vendor"))
+                put("availableProcessors", Runtime.getRuntime().availableProcessors())
+                put("replaySpec", records.first().getValue("replaySpec"))
+                put("replaySpecHash", records.first().getValue("replaySpecHash"))
+                put("actionStreamHash", row.split(',')[16])
+                put("finalStateHash", records.last().getValue("finalStateHash"))
+            })
+        }
     }
 
     test("replay identity ignores machine guard and paths but distinguishes seed and effort") {
@@ -78,6 +96,57 @@ class MatchSeriesEffortTest : FunSpec({
             deckA = base.deckA.copy(source = File("/different/path"))))) shouldBe identity
         (ReplaySpec.hash(spec(base.copy(seed = 112))) != identity) shouldBe true
         (ReplaySpec.hash(spec(base.copy(effort = 32))) != identity) shouldBe true
+    }
+
+    test("action delays and insight recording cannot change fixed-effort actions or final state").config(timeout = 10.minutes) {
+        val agent = ArenaAgents.resolve("live").withEffort(16)
+        fun play(observer: ArenaTrainingObserver?, sink: AiInsightSink? = null) = TableGameRunner.play(
+            registry.value, TableSetup.HEADS_UP, listOf(agent, agent),
+            listOf(a.toDeck(), b.toDeck()), seed = 111,
+            groupId = 0, rotation = 0, maxTurns = 6, recordActionStream = false,
+            trainingObserver = observer, fullReplayHashes = true,
+            insightSink = sink,
+        )
+        val original = play(null)
+        val records = mutableListOf<ProcessedAction>()
+        val delayed = play(object : ArenaTrainingObserver {
+            override fun processed(processed: ProcessedAction) {
+                records += processed
+                Thread.sleep(2)
+            }
+        }, AiInsightSink { _, _ -> Thread.sleep(1) })
+
+        delayed.copy(durationMs = original.durationMs) shouldBe original
+        val stream = records.joinToString("") { "${ReplaySpec.canonicalProcessed(it)}\n" } +
+            "END|turns=${delayed.turns}|winner=${delayed.winnerSeat}|life=${delayed.lifeBySeat.joinToString("/")}\n"
+        ReplaySpec.hash(stream.toByteArray(Charsets.UTF_8)) shouldBe delayed.actionStreamHash
+    }
+
+    test("replay batch log IDs cannot collide through path sanitization") {
+        shouldThrow<IllegalArgumentException> {
+            MatchSeries.playBatch(
+                listOf(game("same/id", 111), game("same?id", 222)), registry.value, out(), threads = 1,
+            )
+        }
+    }
+
+    test("direct effort runner cannot return a timeout or exception as an outcome") {
+        val agent = ArenaAgents.resolve("live").withEffort(16)
+        fun play(timeout: Duration?, observer: ArenaTrainingObserver?) = TableGameRunner.play(
+            registry.value, TableSetup.HEADS_UP, listOf(agent, agent),
+            listOf(a.toDeck(), b.toDeck()), seed = 111,
+            groupId = 0, rotation = 0, maxTurns = 6,
+            gameTimeout = timeout, trainingObserver = observer,
+        )
+
+        shouldThrow<GameAttemptInterrupted> { play(Duration.ZERO, null) }
+        shouldThrow<GameAttemptInterrupted> {
+            play(null, object : ArenaTrainingObserver {
+                override fun action(action: com.wingedsheep.engine.core.GameAction) {
+                    error("deliberately interrupted observer")
+                }
+            })
+        }
     }
 
     test("feed retries are idempotent and conflicting specs cannot overwrite a replay").config(timeout = 10.minutes) {

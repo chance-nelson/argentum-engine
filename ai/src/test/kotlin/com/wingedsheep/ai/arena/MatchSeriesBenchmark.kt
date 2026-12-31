@@ -258,11 +258,11 @@ private fun requireProperty(name: String): String =
 /** A feed run lives as long as its client keeps it (which recycles it well inside this). */
 private val BATCH_TEST_TIMEOUT = 7.days
 
-private val batchJson = Json { ignoreUnknownKeys = true }
+internal val batchJson = Json { ignoreUnknownKeys = true }
 
 /** The `matchSeriesBatchSpec` file: unrelated games, each self-contained. */
 @Serializable
-private data class BatchSpecFile(
+internal data class BatchSpecFile(
     val games: List<BatchGameSpec>,
     val outDir: String? = null,
     val threads: Int? = null,
@@ -273,7 +273,7 @@ private data class BatchSpecFile(
 )
 
 @Serializable
-private data class BatchGameSpec(
+internal data class BatchGameSpec(
     val gameId: String,
     val seed: Long,
     val deckA: BatchDeckSpec,
@@ -286,4 +286,4 @@ private data class BatchGameSpec(
 )
 
 @Serializable
-private data class BatchDeckSpec(val name: String, val cards: Map<String, Int>)
+internal data class BatchDeckSpec(val name: String, val cards: Map<String, Int>)

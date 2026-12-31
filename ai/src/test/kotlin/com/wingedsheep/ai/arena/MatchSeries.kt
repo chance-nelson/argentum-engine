@@ -342,7 +342,12 @@ object MatchSeries {
     ): List<String> {
         require(games.isNotEmpty()) { "A batch needs at least one game." }
         require(games.map { it.gameId }.distinct().size == games.size) { "Batch game ids must be unique." }
-        games.forEach { singleGameConfig(it, outDir) }
+        games.forEach {
+            singleGameConfig(it, outDir)
+            if (it.effort != null) require(it.gameId.matches(Regex("[A-Za-z0-9_.-]+"))) {
+                "Replay gameId must be a safe, unique log identifier."
+            }
+        }
         val provenance = if (games.any { it.effort != null }) ReplayProvenance.create(registry) else null
         val out = outDir.apply { mkdirs() }
         File(out, GAMES_DIR).mkdirs()

@@ -10,6 +10,7 @@ import com.wingedsheep.ai.engine.budget.TieredBudgetPolicy
 import com.wingedsheep.ai.engine.evaluation.EvalWeights
 import com.wingedsheep.ai.engine.rollout.RolloutSettings
 import com.wingedsheep.ai.engine.hidden.OpponentModel
+import com.wingedsheep.ai.insight.AiInsightSink
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.sdk.model.EntityId
 
@@ -29,12 +30,14 @@ data class ArenaAgent(val name: String, val profile: AiProfile) {
         registry: CardRegistry,
         playerId: EntityId,
         opponentDecks: Map<EntityId, Map<String, Int>> = emptyMap(),
+        insightSink: AiInsightSink? = null,
     ): AIPlayer =
         AIPlayer.create(
             registry,
             playerId,
             profile,
             opponentDecks.mapValues { OpponentModel.KnownDecklist(it.value) },
+            insightSink = insightSink,
         )
 }
 
