@@ -124,6 +124,8 @@ class RolloutCandidateEvaluator(
 
             for (index in survivors) {
                 repeat(perCandidate) {
+                    if (budget.isDeterministic && spent >= playoutBudget) return@repeat
+
                     val grid = consumed[index]++
                     val determinization = grid % settings.determinizations
                     val rollout = grid / settings.determinizations
@@ -174,6 +176,8 @@ class RolloutCandidateEvaluator(
             val sample = samples[index]
             val mean = if (prior > 0.0) {
                 (sample.total + staticProbability * prior) / (sample.count + prior)
+            } else if (budget.isDeterministic && sample.count == 0) {
+                staticProbability
             } else {
                 sample.mean()
             }

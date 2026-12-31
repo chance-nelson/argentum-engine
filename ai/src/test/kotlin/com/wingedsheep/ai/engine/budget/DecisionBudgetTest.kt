@@ -66,6 +66,25 @@ class DecisionBudgetTest : FunSpec({
         budget.remainingMs() shouldBe 0L
     }
 
+    test("effort budgets cannot expire even when both old clock limits have elapsed") {
+        val old = DecisionBudget(
+            BudgetTier.NORMAL, SearchAllowances.LEGACY, millis = 1,
+            startNanos = System.nanoTime() - 10_000_000_000L,
+        )
+        old.expired() shouldBe true
+        old.combatExpired() shouldBe true
+
+        val replay = DecisionBudget(
+            BudgetTier.NORMAL, SearchAllowances.LEGACY, millis = 1,
+            startNanos = System.nanoTime() - 10_000_000_000L, effort = 16,
+        )
+        replay.expired().shouldBeFalse()
+        replay.combatExpired().shouldBeFalse()
+        replay.deadlineNanos shouldBe Long.MAX_VALUE
+        replay.combatDeadlineNanos shouldBe Long.MAX_VALUE
+        replay.remainingMs() shouldBe Long.MAX_VALUE
+    }
+
     test("a tiered policy scales every tier off its NORMAL size") {
         val policy = TieredBudgetPolicy(normalMillis = 1_000)
         policy.millisFor(BudgetTier.TRIVIAL) shouldBe 0L
