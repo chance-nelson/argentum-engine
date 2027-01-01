@@ -15,7 +15,7 @@ import com.wingedsheep.sdk.model.CardDefinition
 import com.wingedsheep.sdk.model.EntityId
 import com.wingedsheep.sdk.scripting.EventPattern
 import com.wingedsheep.sdk.scripting.TriggerBinding
-import kotlin.math.pow
+import com.wingedsheep.engine.core.math
 
 /**
  * Cards **suspended** in exile — [com.wingedsheep.ai.engine.AiProfile.suspendedCardsAreComing].
@@ -101,8 +101,8 @@ class SuspendedCards(private val intents: IntentCatalog) : BoardFeature {
         val reading = intents.definition(card.name)?.let(::readingOf)
         val atTheEnd = castValue(state, projected, card, owner) + (reading?.onLastCounter ?: 0.0)
         val alongTheWay = (reading?.perCounter ?: 0.0).takeIf { it != 0.0 }
-            ?.let { each -> (1..counters).sumOf { each * WAIT.pow(it) } } ?: 0.0
-        return atTheEnd * WAIT.pow(counters) + alongTheWay
+            ?.let { each -> (1..counters).sumOf { each * state.math.pow(WAIT, it.toDouble()) } } ?: 0.0
+        return atTheEnd * state.math.pow(WAIT, counters.toDouble()) + alongTheWay
     }
 
     /** What [card] is worth to [owner] on the turn it is cast. */
@@ -127,7 +127,8 @@ class SuspendedCards(private val intents: IntentCatalog) : BoardFeature {
             .count { state.getEntity(it)?.get<CardComponent>()?.isLand == true }
         val missing = (card.manaValue - landsInPlay).coerceAtLeast(0)
         if (missing > landsInHand) return 0.0
-        return castValue(state, projected, card, playerId) * WAIT.pow(missing.coerceAtLeast(1) + 1)
+        return castValue(state, projected, card, playerId) *
+            state.math.pow(WAIT, (missing.coerceAtLeast(1) + 1).toDouble())
     }
 
     private fun readingOf(definition: CardDefinition): Reading = readings.getOrPut(definition) {

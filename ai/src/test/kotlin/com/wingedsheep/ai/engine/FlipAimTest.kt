@@ -35,6 +35,26 @@ class FlipAimTest : ScenarioTestBase() {
     init {
         context("FlipAim") {
 
+            test("strict seeded throws survive warmup and interleaved legacy arithmetic") {
+                val game = scenario().withRngSeed(1993L)
+                    .withPlayers("AI", "Opponent")
+                    .withCardOnBattlefield(1, "Chaos Orb")
+                    .withLandsOnBattlefield(1, "Island", 1)
+                    .withCardOnBattlefield(2, "Shivan Dragon")
+                    .withCardOnBattlefield(2, "Mountain")
+                    .withActivePlayer(1)
+                    .inPhase(Phase.PRECOMBAT_MAIN, Step.PRECOMBAT_MAIN)
+                    .build()
+                val decision = game.flipDecision()
+                val replay = game.state.copy(deterministicMath = true)
+                val expected = FlipAim.respond(replay, decision, game.player1Id, samples = 4)
+
+                repeat(160) {
+                    FlipAim.respond(game.state, decision, game.player1Id, samples = 4)
+                    FlipAim.respond(replay, decision, game.player1Id, samples = 4) shouldBe expected
+                }
+            }
+
             test("aims at the opponent's most valuable permanent") {
                 val game = scenario().withRngSeed(1993L)
                     .withPlayers("AI", "Opponent")

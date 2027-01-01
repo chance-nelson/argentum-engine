@@ -162,16 +162,30 @@ class DecisionBudget(
     /** Nominal size of this budget in milliseconds. [UNBOUNDED_MILLIS] means "no wall-clock stop". */
     val millis: Long,
     private val startNanos: Long = System.nanoTime(),
+    /** REPLAY-v1 work scale; null preserves the historical wall-clock behavior. */
+    val effort: Int? = null,
 ) {
+    init {
+        require(effort == null || effort in 1..EffortBudgetPolicy.MAX_EFFORT) {
+            "effort must be between 1 and ${EffortBudgetPolicy.MAX_EFFORT}"
+        }
+    }
+
+    val isDeterministic: Boolean get() = effort != null
+
     /** Hard wall-clock stop. A healthy decision finishes long before this; see [SearchAllowances]. */
     val deadlineNanos: Long =
-        if (millis >= UNBOUNDED_MILLIS) Long.MAX_VALUE else startNanos + millis * NANOS_PER_MILLI
+        if (isDeterministic || millis >= UNBOUNDED_MILLIS) Long.MAX_VALUE
+        else startNanos + millis * NANOS_PER_MILLI
 
     /** Deadline for the combat local searches, which have always had their own tighter cap. */
     val combatDeadlineNanos: Long =
-        min(deadlineNanos, startNanos + allowances.combatSearchMillis * NANOS_PER_MILLI)
+        if (isDeterministic) Long.MAX_VALUE
+        else min(deadlineNanos, startNanos + allowances.combatSearchMillis * NANOS_PER_MILLI)
 
     fun expired(): Boolean = deadlineNanos != Long.MAX_VALUE && System.nanoTime() >= deadlineNanos
+
+    fun combatExpired(): Boolean = !isDeterministic && System.nanoTime() > combatDeadlineNanos
 
     fun remainingMs(): Long =
         if (deadlineNanos == Long.MAX_VALUE) Long.MAX_VALUE

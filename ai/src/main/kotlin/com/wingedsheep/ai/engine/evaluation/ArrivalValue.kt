@@ -5,6 +5,7 @@ import com.wingedsheep.ai.engine.knowledge.EffectWalker
 import com.wingedsheep.ai.engine.knowledge.IntentCatalog
 import com.wingedsheep.engine.mechanics.layers.ProjectedState
 import com.wingedsheep.engine.state.GameState
+import com.wingedsheep.engine.core.math
 import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.CardDefinition
@@ -36,7 +37,9 @@ internal class ArrivalValue(private val intents: IntentCatalog) {
         val body = BoardPresence.spellValue(state, projected, card, controller, intents)
             // A */* has no printed size to read (Aeon Chronicler): the size its mana value buys.
             ?: ((card.manaValue + 1) / 2).let { size ->
-                BoardPresence.creatureBodyValue(size, size, card.baseKeywords.mapTo(mutableSetOf()) { it.name })
+                BoardPresence.creatureBodyValue(
+                    size, size, card.baseKeywords.mapTo(mutableSetOf()) { it.name }, math = state.math,
+                )
             }
         return if (card.isCreature) body + entry else maxOf(body, entry)
     }

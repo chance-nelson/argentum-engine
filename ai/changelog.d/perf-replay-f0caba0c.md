@@ -1,0 +1,1 @@
+- #7 Explicit seed-effort-v1 replay uses counted search budgets instead of decision/combat clocks, with deterministic secret choices, progress guards, canonical color ties and strict numeric evaluation/flip physics; legacy timed profiles remain unchanged.

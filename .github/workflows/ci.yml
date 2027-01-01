@@ -67,7 +67,7 @@ jobs:
             tasks: ":ai:test -PaiTests=fast"
             forks: 2
           - name: ai-simulation     # the few AI tests that play whole games or read every card
-            tasks: ":ai:test -PaiTests=simulation"
+            tasks: ":ai:test :ai:exportReplayRuntime -PaiTests=simulation"
           - name: tools             # gym RL env (mtgish tooling is legacy and not gated in CI)
             tasks: ":gym:test :gym-server:test :gym-trainer:test"
     name: test (${{ matrix.name }})
@@ -86,7 +86,7 @@ jobs:
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 25
+          java-version: ${{ matrix.name == 'ai-simulation' && '25.0.5+8' || '25' }}
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -160,6 +160,28 @@ jobs:
           STATUS=$?
           kill "${WATCHDOG_PID}" 2>/dev/null || true
           exit "${STATUS}"
+
+      - name: Package exact replay runtime
+        if: success() && matrix.name == 'ai-simulation'
+        run: |
+          tar -czf ai/build/replay-runtime.tar.gz -C ai/build replay-runtime
+          cd ai/build
+          sha256sum replay-runtime.tar.gz > replay-runtime.tar.gz.sha256
+
+      - name: Upload replay comparison evidence
+        if: always() && matrix.name == 'ai-simulation'
+        uses: actions/upload-artifact@v7
+        with:
+          name: replay-evidence-${{ github.sha }}
+          path: |
+            ai/build/test-results/test/TEST-com.wingedsheep.ai.arena.MatchSeriesEffortTest.xml
+            ai/build/test-results/test/TEST-com.wingedsheep.ai.arena.ReplaySpecTest.xml
+            ai/build/test-results/test/TEST-com.wingedsheep.ai.arena.ReplayMathTest.xml
+            ai/build/replay-runtime.tar.gz
+            ai/build/replay-runtime.tar.gz.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
 
       # Drops entries this group neither read nor wrote — carried along from older restores. Without
       # this the saved cache only ever grows (PR entries reached 1.1 GB per group), which is what blew

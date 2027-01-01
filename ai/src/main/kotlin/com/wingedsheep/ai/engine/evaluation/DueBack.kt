@@ -18,7 +18,8 @@ import com.wingedsheep.sdk.scripting.effects.MoveCollectionEffect
 import com.wingedsheep.sdk.scripting.effects.MoveToZoneEffect
 import com.wingedsheep.sdk.scripting.references.Player
 import com.wingedsheep.sdk.scripting.targets.EffectTarget
-import kotlin.math.pow
+import com.wingedsheep.engine.core.GameMath
+import com.wingedsheep.engine.core.math
 
 /**
  * Cards a pending delayed trigger **puts onto the battlefield at a coming step** —
@@ -65,7 +66,7 @@ class DueBack(private val intents: IntentCatalog) : BoardFeature {
                 val card = container.get<CardComponent>() ?: continue
                 if (!card.isPermanent || id in battlefield || !counted.add(id)) continue
                 val to = controller ?: container.get<OwnerComponent>()?.playerId ?: card.ownerId ?: continue
-                worth.merge(to, arrivals.permanent(state, projected, card, to) * waited(turns), Double::plus)
+                worth.merge(to, arrivals.permanent(state, projected, card, to) * waited(turns, state.math), Double::plus)
             }
         }
         return worth
@@ -138,6 +139,7 @@ class DueBack(private val intents: IntentCatalog) : BoardFeature {
         /** What each further player's turn away keeps on top of that: no attack, no block. */
         const val PER_TURN = 0.9
 
-        fun waited(turns: Int): Double = THIS_TURN * PER_TURN.pow(turns)
+        fun waited(turns: Int, math: GameMath = GameMath.LEGACY): Double =
+            THIS_TURN * math.pow(PER_TURN, turns.toDouble())
     }
 }

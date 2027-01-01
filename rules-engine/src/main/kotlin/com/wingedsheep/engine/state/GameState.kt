@@ -781,6 +781,10 @@ data class GameState(
     /** Absent in ordinary games. Hidden supplementary decks never enter a player's library. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val variants: VariantDecks? = null,
+
+    /** Fixed at initialization: strict transcendental math for explicit seed-effort replay. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val deterministicMath: Boolean = false,
 ) {
     /**
      * Cached projection of the game state with all continuous effects (Rule 613) applied.

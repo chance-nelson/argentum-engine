@@ -8,7 +8,7 @@ import com.wingedsheep.engine.state.components.identity.CardComponent
 import com.wingedsheep.sdk.core.Keyword
 import com.wingedsheep.sdk.core.Zone
 import com.wingedsheep.sdk.model.EntityId
-import kotlin.math.ln
+import com.wingedsheep.engine.core.GameMath
 
 /**
  * What a creature's power and toughness are worth *against the table it is facing* —
@@ -65,12 +65,12 @@ object StatRelevance {
     const val OUT_OF_REACH = 0.75
 
     /** [stat] with diminishing returns past [knee]. Identity at or below the knee. */
-    fun soften(stat: Int, knee: Int): Double =
-        if (stat <= knee) stat.toDouble() else knee + TAIL * ln(1.0 + (stat - knee) / TAIL)
+    fun soften(stat: Int, knee: Int, math: GameMath = GameMath.LEGACY): Double =
+        if (stat <= knee) stat.toDouble() else knee + TAIL * math.ln(1.0 + (stat - knee) / TAIL)
 
-    fun softPower(power: Int): Double = soften(power, POWER_KNEE)
+    fun softPower(power: Int, math: GameMath = GameMath.LEGACY): Double = soften(power, POWER_KNEE, math)
 
-    fun softToughness(toughness: Int): Double = soften(toughness, TOUGHNESS_KNEE)
+    fun softToughness(toughness: Int, math: GameMath = GameMath.LEGACY): Double = soften(toughness, TOUGHNESS_KNEE, math)
 
     /**
      * The step bonuses for a creature with [power]/[toughness] and [keywords] facing [context].

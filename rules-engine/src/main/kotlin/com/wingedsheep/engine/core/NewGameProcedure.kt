@@ -59,6 +59,7 @@ internal class NewGameProcedure(private val cardRegistry: CardRegistry) {
         timestamp = from.timestamp,
         yieldsByPlayer = from.yieldsByPlayer,
         manualTriggerOrdering = from.manualTriggerOrdering,
+        deterministicMath = from.deterministicMath,
     ).clearUntilEndOfTurnYields().copy(
         turnOrder = turnOrder,
         activePlayerId = turnOrder.first(),

@@ -1,6 +1,7 @@
 package com.wingedsheep.ai.arena
 
 import com.wingedsheep.engine.core.GameEvent
+import com.wingedsheep.ai.engine.budget.EffortBudgetPolicy
 import com.wingedsheep.engine.core.engineSerializersModule
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.mtg.sets.MtgSetCatalog
@@ -53,8 +54,21 @@ data class MatchSeriesConfig(
      */
     val vsPool: Boolean = false,
     val poolBots: List<DeckList> = emptyList(),
+    val effort: Int? = null,
+    val effortVersion: String? = null,
 ) {
-    val agent: ArenaAgent get() = ArenaAgents.resolve(agentName)
+    init {
+        require(effort == null || effort in 1..EffortBudgetPolicy.MAX_EFFORT) {
+            "effort must be between 1 and ${EffortBudgetPolicy.MAX_EFFORT}"
+        }
+        require(effortVersion == null || effort != null && effortVersion == EffortBudgetPolicy.VERSION) {
+            "effortVersion requires effort and must be ${EffortBudgetPolicy.VERSION}"
+        }
+    }
+
+    val agent: ArenaAgent get() = ArenaAgents.resolve(agentName).let { agent ->
+        effort?.let { agent.withEffort(it) } ?: agent
+    }
 
     /** Candidates first, then the pool — matchup indices address this combined list. */
     val allBots: List<DeckList> get() = bots + poolBots
@@ -142,6 +156,7 @@ object MatchSeries {
     ) {
         val registry = registry ?: fullCatalogRegistry.value
         config.allBots.forEach { DeckFiles.validate(registry, it) }
+        val provenance = if (config.effort != null) ReplayProvenance.create(registry) else null
         val nameCounts = config.allBots.groupingBy { it.name }.eachCount()
         val duplicates = nameCounts.filterValues { it > 1 }.keys
         require(duplicates.isEmpty()) {
@@ -151,7 +166,7 @@ object MatchSeries {
 
         val out = config.outDir.apply { mkdirs() }
         File(out, GAMES_DIR).mkdirs()
-        writeMeta(config)
+        writeMeta(config, provenance)
         val results = File(out, RESULTS).bufferedWriter()
         results.write(HEADER + "\n")
         results.flush()
@@ -181,7 +196,10 @@ object MatchSeries {
                                 " game $g (seed $seed)"
                             running[thread] = RunningGame(label, System.nanoTime())
                             try {
-                                val row = playOneGame(config, registry, matchupIndex, seat0, seat1, seed, g)
+                                val row = playOneGame(
+                                    config, registry, matchupIndex, seat0, seat1, seed, g,
+                                    provenance = provenance,
+                                )
                                 synchronized(results) {
                                     results.write(row + "\n")
                                     results.flush()
@@ -197,9 +215,13 @@ object MatchSeries {
             }
             futures.forEach { it.get() }
         } finally {
-            watchdog?.interrupt()
             pool.shutdown()
-            results.close()
+            try {
+                pool.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)
+            } finally {
+                watchdog?.interrupt()
+                results.close()
+            }
         }
     }
 
@@ -299,6 +321,8 @@ object MatchSeries {
         val agentName: String,
         val maxTurns: Int,
         val gameTimeout: Duration?,
+        val effort: Int? = null,
+        val effortVersion: String? = null,
     )
 
     /**
@@ -317,6 +341,14 @@ object MatchSeries {
         onGameDone: (done: Int, total: Int, gameId: String, row: String) -> Unit = { _, _, _, _ -> },
     ): List<String> {
         require(games.isNotEmpty()) { "A batch needs at least one game." }
+        require(games.map { it.gameId }.distinct().size == games.size) { "Batch game ids must be unique." }
+        games.forEach {
+            singleGameConfig(it, outDir)
+            if (it.effort != null) require(it.gameId.matches(Regex("[A-Za-z0-9_.-]+"))) {
+                "Replay gameId must be a safe, unique log identifier."
+            }
+        }
+        val provenance = if (games.any { it.effort != null }) ReplayProvenance.create(registry) else null
         val out = outDir.apply { mkdirs() }
         File(out, GAMES_DIR).mkdirs()
         val results = File(out, RESULTS).bufferedWriter()
@@ -345,7 +377,8 @@ object MatchSeries {
                         )
                         try {
                             val row = playOneGame(
-                                config, registry, 0, 0, 1, game.seed, 0, logTag = game.gameId
+                                config, registry, 0, 0, 1, game.seed, 0, logTag = game.gameId,
+                                provenance = provenance,
                             )
                             synchronized(results) {
                                 results.write(row + "\n")
@@ -362,9 +395,13 @@ object MatchSeries {
             }
             futures.forEach { it.get() }
         } finally {
-            watchdog?.interrupt()
             pool.shutdown()
-            results.close()
+            try {
+                pool.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)
+            } finally {
+                watchdog?.interrupt()
+                results.close()
+            }
         }
         return rows
     }
@@ -379,6 +416,8 @@ object MatchSeries {
         outDir = out,
         gameTimeout = game.gameTimeout,
         vsPool = false,
+        effort = game.effort,
+        effortVersion = game.effortVersion,
     )
 
     /** One entry of a feed file: a game to play, or why its spec could not be turned into one. */
@@ -429,24 +468,31 @@ object MatchSeries {
         val running = ConcurrentHashMap<Thread, RunningGame>()
         // Games arrive after the watchdog starts, so each carries its own hard cap.
         val watchdog = startWatchdog(DEFAULT_GAME_TIMEOUT, running)
+        val provenance by lazy { ReplayProvenance.create(registry) }
+        val acceptedReplays = ConcurrentHashMap<String, String>()
 
-        fun play(game: BatchGame) {
+        fun play(game: BatchGame, replayHash: String?) {
             val thread = Thread.currentThread()
             running[thread] = RunningGame(
                 "${game.gameId} (seed ${game.seed})", System.nanoTime(),
-                writeDrawRow = { ms -> finish(game.gameId, "row", watchdogDrawRow(game, ms)) },
+                writeDrawRow = { ms ->
+                    if (game.effort == null) finish(game.gameId, "row", watchdogDrawRow(game, ms))
+                    else finish(game.gameId, "error", "interrupted: watchdog; retry the same seed and effort")
+                },
                 hardCapNanos = game.gameTimeout
                     ?.let { (it.inWholeMilliseconds + HARD_CAP_GRACE_MS) * 1_000_000L }
                     ?: Long.MAX_VALUE,
             )
             try {
                 val row = playOneGame(
-                    singleGameConfig(game, out), registry, 0, 0, 1, game.seed, 0, logTag = game.gameId
+                    singleGameConfig(game, out), registry, 0, 0, 1, game.seed, 0, logTag = game.gameId,
+                    provenance = if (game.effort != null) provenance else null,
                 )
                 running.remove(thread) // before reporting: the watchdog must not add a second line
                 finish(game.gameId, "row", row)
             } catch (e: Throwable) {
                 running.remove(thread)
+                if (replayHash != null) acceptedReplays.remove(game.gameId, replayHash)
                 e.printStackTrace()
                 finish(game.gameId, "error", e.toString())
                 if (e is OutOfMemoryError) {
@@ -465,7 +511,30 @@ object MatchSeries {
                 for (file in files) {
                     for (entry in readFeed(file)) {
                         entry.game
-                            .onSuccess { game -> pool.execute { play(game) } }
+                            .onSuccess { game ->
+                                val replayHash = if (game.effort == null) null else runCatching {
+                                    require(game.gameId.matches(Regex("[A-Za-z0-9_.-]+"))) {
+                                        "Replay gameId must be a safe, unique log identifier."
+                                    }
+                                    ReplaySpec.hash(ReplaySpec.create(
+                                        singleGameConfig(game, out), game.deckA, game.deckB,
+                                        game.seed, provenance,
+                                    ))
+                                }.getOrElse {
+                                    finish(game.gameId, "error", it.message ?: it.toString())
+                                    return@onSuccess
+                                }
+                                if (replayHash != null) {
+                                    val prior = acceptedReplays.putIfAbsent(game.gameId, replayHash)
+                                    if (prior != null) {
+                                        if (prior != replayHash) {
+                                            finish(game.gameId, "error", "conflicting replay specification")
+                                        }
+                                        return@onSuccess
+                                    }
+                                }
+                                pool.execute { play(game, replayHash) }
+                            }
                             .onFailure { finish(entry.gameId, "error", it.message ?: it.toString()) }
                     }
                     check(file.delete()) { "Cannot delete feed file $file; it would be played again." }
@@ -509,10 +578,14 @@ object MatchSeries {
      */
     internal fun drawRowWriter(game: BatchGame, results: BufferedWriter): (Long) -> Unit =
         { elapsedMs ->
-            val row = watchdogDrawRow(game, elapsedMs)
-            synchronized(results) {
-                results.write(row + "\n")
-                results.flush()
+            if (game.effort != null) {
+                System.err.println("GAME-INTERRUPTED: ${game.gameId}; retry the same seed and effort")
+            } else {
+                val row = watchdogDrawRow(game, elapsedMs)
+                synchronized(results) {
+                    results.write(row + "\n")
+                    results.flush()
+                }
             }
         }
 
@@ -524,6 +597,8 @@ object MatchSeries {
      * the row to its work unit. Field order matches [playOneGame]'s row and RESULT_FIELDS.
      */
     internal fun watchdogDrawRow(game: BatchGame, elapsedMs: Long): String {
+        require(game.effort == null) { "A replay-mode watchdog interruption is not a game result." }
+
         val capS = game.gameTimeout?.inWholeSeconds ?: 900L
         return listOf(
             "${safe(game.deckA.name)}-vs-${safe(game.deckB.name)}",
@@ -556,6 +631,7 @@ object MatchSeries {
         seed: Long,
         gameIndex: Int,
         logTag: String? = null,
+        provenance: ReplayProvenance? = null,
     ): String {
         val bot0 = config.allBots[seat0]
         val bot1 = config.allBots[seat1]
@@ -585,6 +661,13 @@ object MatchSeries {
                         put("deck", bot1.describe())
                     }
                     put("agent", config.agentName)
+                    config.effort?.let {
+                        put("effort", it)
+                        put("effortVersion", EffortBudgetPolicy.VERSION)
+                        val spec = ReplaySpec.create(config, bot0, bot1, seed, requireNotNull(provenance))
+                        put("replaySpec", spec)
+                        put("replaySpecHash", ReplaySpec.hash(spec))
+                    }
                     put("maxTurns", config.maxTurns)
                     put("gameTimeoutSec", config.gameTimeout?.inWholeSeconds ?: 0)
                     put("mode", if (config.vsPool) "vsPool" else "roundRobin")
@@ -595,7 +678,10 @@ object MatchSeries {
                 registry = registry,
                 setup = TableSetup.HEADS_UP,
                 agents = listOf(config.agent.copy(name = bot0.name), config.agent.copy(name = bot1.name)),
-                decks = listOf(bot0.toDeck(), bot1.toDeck()),
+                decks = listOf(bot0, bot1).map { bot ->
+                    if (config.effort == null) bot.toDeck()
+                    else bot.copy(mainboard = bot.mainboard.toSortedMap()).toDeck()
+                },
                 seed = seed,
                 groupId = matchupIndex,
                 rotation = gameIndex,
@@ -603,7 +689,14 @@ object MatchSeries {
                 recordActionStream = true,
                 trainingObserver = observer,
                 gameTimeout = config.gameTimeout,
+                fullReplayHashes = config.effort != null,
             )
+            if (config.effort != null && (
+                outcome.drawReason.startsWith(TableGameRunner.TIMEOUT_REASON) || outcome.exception != null
+            )) {
+                val reason = outcome.exception?.let { "engine exception: $it" } ?: "wall-clock timeout"
+                throw GameAttemptInterrupted("$reason: retry the same seed and effort")
+            }
             // The end line carries no wall-clock duration — the row in results.csv does, and the
             // log itself must stay byte-identical across reruns of the same seed.
             writer.logLine(
@@ -621,6 +714,7 @@ object MatchSeries {
                         outcome.illegalActions.entries.joinToString("; ") { "${it.key} x${it.value}" }
                     )
                     put("actionStreamHash", outcome.actionStreamHash ?: "")
+                    outcome.finalStateHash?.let { put("finalStateHash", it) }
                 }.toString()
             )
         }
@@ -645,7 +739,7 @@ object MatchSeries {
         ).joinToString(",")
     }
 
-    private fun writeMeta(config: MatchSeriesConfig) {
+    private fun writeMeta(config: MatchSeriesConfig, provenance: ReplayProvenance?) {
         val props = Properties().apply {
             setProperty("kind", "match-series")
             setProperty("mode", if (config.vsPool) "vs-pool" else "round-robin")
@@ -658,6 +752,12 @@ object MatchSeries {
             setProperty("gamesPerMatchup", config.gamesPerMatchup.toString())
             setProperty("seed", config.seed.toString())
             setProperty("agent", config.agentName)
+            config.effort?.let {
+                setProperty("effort", it.toString())
+                setProperty("effortVersion", EffortBudgetPolicy.VERSION)
+                setProperty("engineFingerprint", requireNotNull(provenance).engineFingerprint)
+                setProperty("registryFingerprint", provenance.registryFingerprint)
+            }
             setProperty("maxTurns", config.maxTurns.toString())
             setProperty("threads", config.threads.toString())
             setProperty("gameTimeoutSec", (config.gameTimeout?.inWholeSeconds ?: 0).toString())

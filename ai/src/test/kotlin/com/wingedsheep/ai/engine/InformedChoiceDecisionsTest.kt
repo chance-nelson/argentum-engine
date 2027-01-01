@@ -74,6 +74,22 @@ class InformedChoiceDecisionsTest : FunSpec({
         after.color shouldBe Color.RED
     }
 
+    test("explicit replay color ties ignore the iteration order of the legal color set") {
+        val d = driver(Deck.of("Forest" to 40), Deck.of("Mountain" to 40))
+        val room = d.putCardInHand(d.player1, "Room of Refuge")
+        d.submit(PlayLand(d.player1, room))
+        val pending = d.state.pendingDecision.shouldBeInstanceOf<ChooseColorDecision>()
+        val forward = pending.copy(availableColors = linkedSetOf(Color.RED, Color.GREEN))
+        val reverse = pending.copy(availableColors = linkedSetOf(Color.GREEN, Color.RED))
+        val player = ai(AiProfile.PRODUCTION_CHOICES, d.player1)
+        val replay = d.state.copy(deterministicMath = true)
+
+        player.respondToDecision(replay, reverse) shouldBe player.respondToDecision(replay, forward)
+
+        (player.respondToDecision(d.state, reverse) as ColorChosenResponse).color shouldBe Color.GREEN
+        (player.respondToDecision(d.state, forward) as ColorChosenResponse).color shouldBe Color.RED
+    }
+
     test("game 3: a landwalk grant names a land type the defending player controls") {
         val d = driver(Deck.of("Island" to 40), Deck.of("Forest" to 20, "Swamp" to 20))
         val p1 = d.player1

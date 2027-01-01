@@ -957,11 +957,10 @@ class CombatAdvisor(
             // pumps used, says we don't. That life is needed.
             (responses != null && seedOutcome.lethal)
         var simulationsLeft = budget.allowances.blockSimulations
-        val deadline = budget.combatDeadlineNanos
 
         val maxIterations = 2
         for (iteration in 1..maxIterations) {
-            if (simulationsLeft <= 0 || System.nanoTime() > deadline) break
+            if (simulationsLeft <= 0 || budget.combatExpired()) break
 
             val mutations = generateBlockMutations(
                 state, projected, attackers, validBlockers,
@@ -973,7 +972,7 @@ class CombatAdvisor(
             var bestLosers = currentLosers
 
             for (mutation in mutations) {
-                if (simulationsLeft <= 0 || System.nanoTime() > deadline) break
+                if (simulationsLeft <= 0 || budget.combatExpired()) break
                 simulationsLeft--
                 val outcome = evaluateBlockingPlan(state, playerId, mutation) ?: continue
                 // A blocker lost protecting one of our planeswalkers buys the walker, not life;
@@ -2418,7 +2417,6 @@ class CombatAdvisor(
          */
         defendersFor: (EntityId) -> List<EntityId> = { listOfNotNull(defenderFor(it)) },
     ) {
-        val deadline = budget.combatDeadlineNanos
         // Baseline: use current board evaluation. Attack plans must beat this. When the empty
         // declaration can't be simulated, the board as it stands is scored the same way — with
         // the crack-back — so the plans are measured against a like-for-like baseline.
@@ -2446,7 +2444,7 @@ class CombatAdvisor(
 
         // The all-in plan, a start the one-attacker-at-a-time climb cannot reach on its own.
         alphaStrikeStart(validAttackers, mandatoryAttackers, defenderFor)
-            ?.takeIf { it != attackerMap && System.nanoTime() <= deadline }
+            ?.takeIf { it != attackerMap && !budget.combatExpired() }
             ?.let { alpha ->
                 val score = evaluateAttackPlan(state, playerId, opponentId, alpha) ?: return@let
                 trace?.recordAttack(alpha, score)
@@ -2459,16 +2457,16 @@ class CombatAdvisor(
 
         val maxIterations = budget.allowances.attackSearchIterations
         for (iteration in 1..maxIterations) {
-            if (System.nanoTime() > deadline) break
+            if (budget.combatExpired()) break
             var bestMutation: Map<EntityId, EntityId>? = null
             var bestScore = currentScore
 
             // Mutation 1: Add each non-attacking creature, at each defender it may take
             for (attacker in validAttackers) {
-                if (System.nanoTime() > deadline) break
+                if (budget.combatExpired()) break
                 if (attacker in attackerMap) continue
                 for (defender in defendersFor(attacker)) {
-                    if (System.nanoTime() > deadline) break
+                    if (budget.combatExpired()) break
                     val mutation = attackerMap.toMutableMap()
                     mutation[attacker] = defender
                     val score = evaluateAttackPlan(state, playerId, opponentId, mutation) ?: continue
@@ -2483,10 +2481,10 @@ class CombatAdvisor(
             // Mutation 1b: Retarget each attacker at another defender it may take — the player
             // instead of a walker, a walker instead of the player, or one walker for another.
             for ((attacker, current) in attackerMap.toList()) {
-                if (System.nanoTime() > deadline) break
+                if (budget.combatExpired()) break
                 for (defender in defendersFor(attacker)) {
                     if (defender == current) continue
-                    if (System.nanoTime() > deadline) break
+                    if (budget.combatExpired()) break
                     val mutation = attackerMap.toMutableMap()
                     mutation[attacker] = defender
                     val score = evaluateAttackPlan(state, playerId, opponentId, mutation) ?: continue
@@ -2500,7 +2498,7 @@ class CombatAdvisor(
 
             // Mutation 2: Remove each non-mandatory attacker
             for (attacker in attackerMap.keys.toList()) {
-                if (System.nanoTime() > deadline) break
+                if (budget.combatExpired()) break
                 if (attacker in mandatoryAttackers) continue
                 val mutation = attackerMap.toMutableMap()
                 mutation.remove(attacker)

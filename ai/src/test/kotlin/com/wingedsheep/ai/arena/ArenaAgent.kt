@@ -5,10 +5,12 @@ import com.wingedsheep.ai.engine.AiProfile
 import com.wingedsheep.ai.engine.advisor.modules.BloomburrowAdvisorModule
 import com.wingedsheep.ai.engine.advisor.modules.OnslaughtAdvisorModule
 import com.wingedsheep.ai.engine.budget.RolloutBudgetPolicy
+import com.wingedsheep.ai.engine.budget.EffortBudgetPolicy
 import com.wingedsheep.ai.engine.budget.TieredBudgetPolicy
 import com.wingedsheep.ai.engine.evaluation.EvalWeights
 import com.wingedsheep.ai.engine.rollout.RolloutSettings
 import com.wingedsheep.ai.engine.hidden.OpponentModel
+import com.wingedsheep.ai.insight.AiInsightSink
 import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.sdk.model.EntityId
 
@@ -21,16 +23,21 @@ import com.wingedsheep.sdk.model.EntityId
  * recursion guard across concurrent games.
  */
 data class ArenaAgent(val name: String, val profile: AiProfile) {
+    fun withEffort(effort: Int): ArenaAgent =
+        copy(profile = profile.copy(budgetPolicy = EffortBudgetPolicy(effort, profile.budgetPolicy)))
+
     fun createPlayer(
         registry: CardRegistry,
         playerId: EntityId,
         opponentDecks: Map<EntityId, Map<String, Int>> = emptyMap(),
+        insightSink: AiInsightSink? = null,
     ): AIPlayer =
         AIPlayer.create(
             registry,
             playerId,
             profile,
             opponentDecks.mapValues { OpponentModel.KnownDecklist(it.value) },
+            insightSink = insightSink,
         )
 }
 

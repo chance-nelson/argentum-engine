@@ -167,6 +167,27 @@ class RolloutCandidateEvaluatorTest : ScenarioTestBase() {
             states.forEach { stub.countFor(it) shouldBeGreaterThan 0 }
         }
 
+        test("fixed effort respects a small quota and ignores elapsed clocks on replay") {
+            val states = candidateStates(8)
+            val playerId = states.first().turnOrder.first()
+            val fixed = DecisionBudget(
+                BudgetTier.NORMAL, SearchAllowances.LEGACY.copy(rolloutPlayouts = 3),
+                millis = 1, startNanos = 0, effort = 16,
+            )
+            val first = RecordingPlayouts { 0.75 }
+            val second = RecordingPlayouts { 0.75 }
+
+            val scores = RolloutCandidateEvaluator(first, zeroEvaluator())
+                .scoreAll(states.first(), states, playerId, fixed)
+            val replay = RolloutCandidateEvaluator(second, zeroEvaluator())
+                .scoreAll(states.first(), states, playerId, fixed)
+
+            first.calls.size shouldBe 3
+            second.calls.map { it.second } shouldContainExactly first.calls.map { it.second }
+            replay shouldContainExactly scores
+            scores.all { it.isFinite() } shouldBe true
+        }
+
         test("routine and trivial windows get the static evaluator, not playouts") {
             val states = candidateStates(3)
             val playerId = states.first().turnOrder.first()

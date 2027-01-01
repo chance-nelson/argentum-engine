@@ -77,8 +77,10 @@ object StateProgress {
      * order *within* a zone still counts, because library and stack order are game facts, and it is
      * `zones` inside [normalized] that carries it.
      */
-    fun digest(state: GameState): Long {
-        var h = SEED.mix(normalized(state).hashCode())
+    fun digest(state: GameState, deterministic: Boolean = false): Long {
+        val stable = if (deterministic) StableHash() else null
+        val normalized = normalized(state)
+        var h = SEED.mix(stable?.hash(normalized) ?: normalized.hashCode())
         // Continuation frames are counted, not read. A frame holds mid-resolution bookkeeping —
         // the stack entity being resolved, indices into it — that a re-resolution mints afresh, so
         // hashing their contents would make an inert action look like progress. Depth alone is
@@ -94,10 +96,10 @@ object StateProgress {
             // cards have no components a game action touches without also moving them somewhere
             // this digest reads in full.
             if (key.zoneType == Zone.LIBRARY) continue
-            for (entityId in contents) objects += objectHash(state, entityId, entityId in manaSources)
+            for (entityId in contents) objects += objectHash(state, entityId, entityId in manaSources, stable)
         }
-        for (entityId in state.stack) objects += objectHash(state, entityId, spentMana = false)
-        for (playerId in state.turnOrder) objects += objectHash(state, playerId, spentMana = false)
+        for (entityId in state.stack) objects += objectHash(state, entityId, spentMana = false, stable = stable)
+        for (playerId in state.turnOrder) objects += objectHash(state, playerId, spentMana = false, stable = stable)
         return h.mix(objects)
     }
 
@@ -156,14 +158,17 @@ object StateProgress {
      * [spentMana] marks one of the permanents [manaSourcesOf] picked out, whose tapped state is
      * not read.
      */
-    private fun objectHash(state: GameState, entityId: EntityId, spentMana: Boolean): Long {
+    private fun objectHash(
+        state: GameState, entityId: EntityId, spentMana: Boolean, stable: StableHash?,
+    ): Long {
         val container = state.getEntity(entityId) ?: return 0L
         var components = 0L
         for (component in container.all()) {
             val type = component::class.java
             if (type in IGNORED_COMPONENTS) continue
             if (spentMana && component is TappedComponent) continue
-            components += type.name.hashCode().toLong().mix(saturated(component).hashCode())
+            val saturated = saturated(component)
+            components += type.name.hashCode().toLong().mix(stable?.hash(saturated) ?: saturated.hashCode())
         }
         return entityId.hashCode().toLong().mix(components)
     }

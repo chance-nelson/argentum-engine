@@ -207,9 +207,8 @@ ai-replay-logs DIR:
 # Bot-vs-bot match series: one .dck/.json deck file per bot, a configurable number of games per
 # bot pair, every action logged. BOTS is a comma-separated list of name=path specs (name optional —
 # it defaults to the file's Name metadata or the file name); every pair plays GAMES games with
-# seats swapped on odd games, so a 3-bot series is 3 matchups x GAMES. The same SEED replays the
-# same games exactly: engine randomness is seeded, AI rollout seeds derive from the board, and the
-# per-game action logs carry no wall-clock data — `MatchSeriesTest` pins that byte-for-byte.
+# seats swapped on odd games, so a 3-bot series is 3 matchups x GAMES. Explicit seed-effort-v1
+# mode supports deterministic replay; legacy AI clock exits still depend on machine load.
 # Each game writes games/game-*.jsonl (every action, decision response, and engine event) plus a
 # results.csv row appended as it finishes; a killed run keeps what it finished.
 # e.g. just match-series "aggro=decks/aggro.dck,control=decks/control.json" 10 7
@@ -250,6 +249,19 @@ match-series-vs-pool BOTS POOL GAMES="4" SEED="20260101" AGENT="live" OUT="build
 match-series-batch SPEC OUT="build/match-series-batch" THREADS="8":
     scripts/gradle-locked :ai:test --tests "*.MatchSeriesBenchmark" -Dbenchmark=true \
         -DmatchSeriesBatchSpec={{SPEC}} -DmatchSeriesDir={{OUT}} -DmatchSeriesThreads={{THREADS}}
+
+# Export the exact ordered game/test runtime for same-artifact replay checks.
+[group: 'ai']
+replay-runtime:
+    scripts/gradle-locked :ai:exportReplayRuntime
+
+# Separate raw-arena calibration workload: legacy/replay rates, or paired mixed-agent strength.
+[group: 'ai']
+effort-calibration SPEC MODE="mixed" TRIALS="4" OUT="build/effort-calibration" INSIGHTS="false":
+    scripts/gradle-locked :ai:test --tests "*.EffortCalibrationBenchmark" -Dbenchmark=true \
+        -DeffortCalibrationSpec="{{SPEC}}" -DeffortCalibrationMode="{{MODE}}" \
+        -DeffortCalibrationTrials={{TRIALS}} -DeffortCalibrationDir="{{OUT}}" \
+        -DeffortCalibrationInsights={{INSIGHTS}}
 
 # The match-series machinery's own tests: deck-file parsing and the reproducibility guarantee.
 [group: 'ai']

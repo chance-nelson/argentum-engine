@@ -4,6 +4,7 @@ import com.wingedsheep.ai.engine.advisor.CardAdvisorRegistry
 import com.wingedsheep.ai.engine.advisor.CastContext
 import com.wingedsheep.ai.engine.budget.BudgetPolicy
 import com.wingedsheep.ai.engine.budget.DecisionBudget
+import com.wingedsheep.ai.engine.budget.EffortBudgetPolicy
 import com.wingedsheep.ai.engine.budget.LegacyBudgetPolicy
 import com.wingedsheep.ai.engine.evaluation.BoardEvaluator
 import com.wingedsheep.ai.engine.evaluation.BoardPresence
@@ -405,6 +406,9 @@ class Strategist(
      */
     private val positionsActedFrom = ArrayDeque<Long>()
 
+    private fun progressDigest(state: GameState): Long =
+        StateProgress.digest(state, deterministic = budgetPolicy is EffortBudgetPolicy)
+
     fun chooseAction(
         state: GameState,
         legalActions: List<LegalAction>,
@@ -472,7 +476,7 @@ class Strategist(
         if (affordable.isEmpty()) return pass ?: legalActions.first()
 
         val budget = budgetPolicy.budgetFor(state, playerId, affordable)
-        val here = StateProgress.digest(evaluationState)
+        val here = progressDigest(evaluationState)
 
         // ── Pass 1: one simulation per candidate, to the quiet state it leads to ──
         // The anytime contract: candidates are simulated in order and the budget only cuts the
@@ -518,7 +522,7 @@ class Strategist(
             } else null
             val simulation = rescue?.second ?: materializedSimulation
             val flips = if (rescue == null) otherFlips(evaluationState, materialized, playerId, simulation) else emptyList()
-            fun progresses(state: GameState) = StateProgress.digest(state).let { it != here && it !in positionsActedFrom }
+            fun progresses(state: GameState) = progressDigest(state).let { it != here && it !in positionsActedFrom }
             val usable = when {
                 // LegalAction affordability is necessarily a preview for costs such as convoke and
                 // modal/additional payments. If materializing the concrete action cannot pass the
@@ -899,7 +903,7 @@ class Strategist(
         ) {
             return materialized to simulation
         }
-        if (StateProgress.digest(simulation.state) != here) return materialized to simulation
+        if (progressDigest(simulation.state) != here) return materialized to simulation
 
         val refined = chooseCommittedTargets(state, action, playerId, budget, forceTargetRefinement = true)
         if (refined == materialized) return materialized to simulation
@@ -1734,7 +1738,7 @@ class Strategist(
             if (leaves[i].action !is IgnoreStaticEffect) continue
             val after = leafStates[i]
             if (after.pendingDecision != null || after.stack.isNotEmpty() || after.priorityPlayerId != playerId) continue
-            val here = StateProgress.digest(after)
+            val here = progressDigest(after)
             val plays = candidatesFrom(simulator.getLegalActions(after, playerId)).filter { !it.hasUnfillableTargetRequirement }
             for (action in plays) {
                 if (budget.expired()) return followUps
@@ -1824,7 +1828,7 @@ class Strategist(
             if (after.gameOver || after.pendingDecision != null || after.stack.isNotEmpty() ||
                 after.priorityPlayerId != playerId
             ) continue
-            val here = StateProgress.digest(after)
+            val here = progressDigest(after)
             val plays = candidatesFrom(simulator.getLegalActions(after, playerId)).filter { play ->
                 (play.action is CastSpell || play.action is ActivateAbility) && !play.hasUnfillableTargetRequirement &&
                     !pullsAnOpponentsHandle(after, play.action, playerId)
@@ -1918,7 +1922,7 @@ class Strategist(
                     !(targetPolarityFromEffect && TargetSelection.aimsOnlyAtTheWrongSide(afterLand, it, playerId, intents))
             }
             if (unlocked.isEmpty()) continue
-            val here = StateProgress.digest(afterLand)
+            val here = progressDigest(afterLand)
             for (action in unlocked) {
                 if (budget.expired()) return followUps
                 val (materialized, simulation) = materialize(afterLand, action, playerId, budget, here)
@@ -2029,7 +2033,7 @@ class Strategist(
                 before == null || price < before
             }
             if (discounted.isEmpty()) continue
-            val here = StateProgress.digest(after)
+            val here = progressDigest(after)
             for (action in discounted) {
                 if (budget.expired()) return followUps
                 val (materialized, simulation) = materialize(after, action, playerId, budget, here)
@@ -2143,7 +2147,7 @@ class Strategist(
             val after = leafStates[i]
             val recasts = replaysOfBounced(root, after, playerId).filter { it.action is CastSpell }
             if (recasts.isEmpty()) continue
-            val here = StateProgress.digest(after)
+            val here = progressDigest(after)
             for (recast in recasts) {
                 if (budget.expired()) return followUps
                 val (materialized, simulation) = materialize(after, recast, playerId, budget, here)
@@ -2190,7 +2194,7 @@ class Strategist(
                 (answersAtRoot.getValue(responder) - responses.answerSources(after, responder)).isNotEmpty()
             }
             if (!broken) continue
-            val here = StateProgress.digest(after)
+            val here = progressDigest(after)
             val next = candidatesFrom(simulator.getLegalActions(after, playerId)).filter {
                 (it.action is CastSpell || it.action is ActivateAbility) && it.requiresTargets &&
                     !it.hasUnfillableTargetRequirement &&
@@ -2282,7 +2286,7 @@ class Strategist(
             val after = leafStates[i]
             val casts = grantedCasts(root, after, playerId)
             if (casts.isEmpty()) continue
-            val here = StateProgress.digest(after)
+            val here = progressDigest(after)
             for (cast in casts) {
                 if (budget.expired()) return followUps
                 val (materialized, simulation) = materialize(after, cast, playerId, budget, here)
@@ -2734,7 +2738,7 @@ class Strategist(
         // Only paid for once a requirement actually has rival targets to simulate — every
         // requirement having at most one candidate is the common case, and digesting the whole
         // position for each affordable candidate to find that out is waste.
-        val here by lazy(LazyThreadSafetyMode.NONE) { StateProgress.digest(state) }
+        val here by lazy(LazyThreadSafetyMode.NONE) { progressDigest(state) }
         val targetCandidates =
             if (forceTargetRefinement) maxOf(budget.allowances.targetCandidates, RESCUE_TARGET_CANDIDATES)
             else budget.allowances.targetCandidates
@@ -2763,7 +2767,7 @@ class Strategist(
                 // inert when *no* target does anything. A target whose simulation never finished
                 // ranks there too, for the same reason: we cannot say what it does.
                 result.scoreOrRankLast { leaf ->
-                    if (StateProgress.digest(leaf) == here) {
+                    if (progressDigest(leaf) == here) {
                         Double.NEGATIVE_INFINITY
                     } else {
                         val direct = evaluator.evaluate(leaf, leaf.projectedState, playerId)

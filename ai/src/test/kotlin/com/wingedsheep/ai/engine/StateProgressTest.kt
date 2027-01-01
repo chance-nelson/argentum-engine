@@ -54,6 +54,18 @@ class StateProgressTest : FunSpec({
         }
     }
 
+    test("replay progress excludes bookkeeping and projection warmth, not game facts") {
+        val base = state()
+        val here = StateProgress.digest(base, deterministic = true)
+        base.projectedState
+
+        StateProgress.digest(base, deterministic = true) shouldBe here
+        StateProgress.digest(base.copy(rng = GameRng(99), nextEntityId = 999, timestamp = 999),
+            deterministic = true) shouldBe here
+        StateProgress.digest(base.copy(damageCantBePreventedThisTurn = true),
+            deterministic = true) shouldNotBe here
+    }
+
     test("a turn-level rider an ability can set without touching a permanent is a change") {
         val base = state()
         val here = StateProgress.digest(base)

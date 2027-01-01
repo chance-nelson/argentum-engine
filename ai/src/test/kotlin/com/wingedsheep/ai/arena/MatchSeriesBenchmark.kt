@@ -109,6 +109,10 @@ class MatchSeriesBenchmark : FunSpec({
             gameTimeout = gameTimeout,
             vsPool = vsPool,
             poolBots = poolDeckLists,
+            effort = System.getProperty("matchSeriesEffort")?.let {
+                it.toIntOrNull() ?: error("matchSeriesEffort must be an integer")
+            },
+            effortVersion = System.getProperty("matchSeriesEffortVersion"),
         )
 
         val header = buildString {
@@ -177,6 +181,8 @@ class MatchSeriesBenchmark : FunSpec({
                 maxTurns = g.maxTurns ?: 50,
                 gameTimeout = (g.timeoutSec?.seconds ?: MatchSeries.DEFAULT_GAME_TIMEOUT)
                     .takeIf { it.isPositive() },
+                effort = g.effort,
+                effortVersion = g.effortVersion,
             )
         val outDir = File(
             spec.outDir ?: System.getProperty("matchSeriesDir") ?: "build/match-series-batch"
@@ -252,11 +258,11 @@ private fun requireProperty(name: String): String =
 /** A feed run lives as long as its client keeps it (which recycles it well inside this). */
 private val BATCH_TEST_TIMEOUT = 7.days
 
-private val batchJson = Json { ignoreUnknownKeys = true }
+internal val batchJson = Json { ignoreUnknownKeys = true }
 
 /** The `matchSeriesBatchSpec` file: unrelated games, each self-contained. */
 @Serializable
-private data class BatchSpecFile(
+internal data class BatchSpecFile(
     val games: List<BatchGameSpec>,
     val outDir: String? = null,
     val threads: Int? = null,
@@ -267,7 +273,7 @@ private data class BatchSpecFile(
 )
 
 @Serializable
-private data class BatchGameSpec(
+internal data class BatchGameSpec(
     val gameId: String,
     val seed: Long,
     val deckA: BatchDeckSpec,
@@ -275,7 +281,9 @@ private data class BatchGameSpec(
     val agent: String? = null,
     val maxTurns: Int? = null,
     val timeoutSec: Long? = null,
+    val effort: Int? = null,
+    val effortVersion: String? = null,
 )
 
 @Serializable
-private data class BatchDeckSpec(val name: String, val cards: Map<String, Int>)
+internal data class BatchDeckSpec(val name: String, val cards: Map<String, Int>)

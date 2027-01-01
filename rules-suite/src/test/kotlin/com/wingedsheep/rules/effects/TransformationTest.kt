@@ -501,5 +501,17 @@ class TransformationTest : RulesTest({
             val landing = driver.events.filterIsInstance<CardFlippedOntoBattlefieldEvent>().single()
             bear.onBattlefield shouldBe (bear.id !in landing.affected)
         }
+        fact("an explicit replay flip uses strict arithmetic through its continuation") {
+            opponent.controls(creature(1, 1))
+            driver.replaceState(state.copy(deterministicMath = true))
+            you.does(Effects.Pipeline { destroy(flipOntoBattlefield()) })
+            val throwing = pending<FlipOntoBattlefieldDecision>()
+            val response = FlipThrowResponse(throwing.id, -133.125, -1722.75, 8.125)
+            val expected = com.wingedsheep.engine.mechanics.dexterity.FlipPhysics.land(
+                throwing.table, response.velocityX, response.velocityY, response.spin, state.rng, GameMath.REPLAY,
+            ).first
+            answer(response)
+            driver.events.filterIsInstance<CardFlippedOntoBattlefieldEvent>().single().landing shouldBe expected
+        }
     }
 })

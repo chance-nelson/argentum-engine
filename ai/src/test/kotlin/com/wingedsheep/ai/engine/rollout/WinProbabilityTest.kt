@@ -5,6 +5,7 @@ import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.doubles.shouldBeGreaterThan
 import io.kotest.matchers.doubles.shouldBeLessThan
 import io.kotest.matchers.shouldBe
+import com.wingedsheep.engine.core.GameMath
 
 /**
  * The scale conversion the whole rollout evaluator rests on.
@@ -14,6 +15,24 @@ import io.kotest.matchers.shouldBe
  * enough above any real board score that averaging never hides it.
  */
 class WinProbabilityTest : FunSpec({
+
+    test("explicit replay probability conversions retain exact strict-math bits after warmup") {
+        val scores = (1..127).map { (it - 64) * 0.173125 }
+        val probabilities = (1..127).map { it / 128.0 }
+        val expected = scores.map { (1.0 / (1.0 + StrictMath.exp(-it / WinProbability.SCALE))).toBits() } +
+            probabilities.map { (WinProbability.SCALE * StrictMath.log(it / (1.0 - it))).toBits() }
+        fun actual() = scores.map { WinProbability.squash(it, math = GameMath.REPLAY).toBits() } +
+            probabilities.map { WinProbability.logit(it, math = GameMath.REPLAY).toBits() }
+
+        actual() shouldBe expected
+
+        repeat(20_000) { index ->
+            WinProbability.squash(scores[index % scores.size], math = GameMath.REPLAY)
+            WinProbability.logit(probabilities[index % probabilities.size], math = GameMath.REPLAY)
+        }
+
+        actual() shouldBe expected
+    }
 
     test("an even position is a coin flip") {
         WinProbability.squash(0.0) shouldBe (0.5 plusOrMinus 1e-12)
