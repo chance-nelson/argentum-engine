@@ -620,18 +620,28 @@ internal class BlockPhaseManager(
         val potential = findPotentialBlockers(state, blockingPlayer)
         val each = potential.filter { rules.mustBlockEach(it) }
         val mustBeBlockedIfAble = findMustBeBlockedIfAble(state)
+        val attackers = state.findEntitiesWith<AttackingComponent>().map { it.first }
+
+        // Menace and other minimum-blocker restrictions can make a requirement impossible to obey.
+        // The simple validator's one-blocker-per-attacker matching can't see that (CR 509.1b-c).
+        val needsSeveralBlockers = potential.firstOrNull()?.let { blocker ->
+            attackers.any { attacker ->
+                val lone = mapOf(blocker to listOf(attacker))
+                validateMenaceRequirements(state, lone) != null || validateMinBlockersRequirements(state, lone) != null
+            }
+        } == true
+
         // A blocker-filtered "must be blocked by an Eldrazi if able" requirement is obeyed only by a
         // matching blocker, and one blocker can obey several requirements on the same attacker at
         // once — beyond the attacker↔blocker matching the simple validator computes, so it takes
         // this exact search instead. So does "blocked by exactly one creature", which a second blocker breaks.
         // Two specific attackers can require the same blocker. A single block may be the maximum.
-        if (each.isEmpty() && state.sharedTurnTeam(blockingPlayer).size == 1 &&
+        if (!needsSeveralBlockers && each.isEmpty() && state.sharedTurnTeam(blockingPlayer).size == 1 &&
             state.floatingEffects.none { it.effect.modification is SerializableModification.MustBlockSpecificAttacker } &&
             mustBeBlockedIfAble.none { it.blockers != null || it.quota != BlockerQuota.AT_LEAST_ONE } &&
             !CombatTapCosts.taxesBlocks(state, cardRegistry, predicateEvaluator) &&
             // Only the search below excludes optional costs from the maximum (CR 509.1c).
             taxes.isEmpty()) return null
-        val attackers = state.findEntitiesWith<AttackingComponent>().map { it.first }
         data class Demand(
             val blocker: EntityId? = null,
             val attacker: EntityId? = null,
