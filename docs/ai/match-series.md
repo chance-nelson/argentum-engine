@@ -193,6 +193,27 @@ just test-class ReplayMathTest -PquickTestJvm=false -PaiTestJvmArgs=-Xint --no-d
 
 The override removes `test-class`'s default C1-only shortcut from the compiled comparison.
 
+CI also exports **REPLAY-RUNTIME-v1**: the ordered test runtime classpath, exact compiled
+classes/resources and dependency JARs. Independently compiled copies of the same source can
+have different fingerprints; matching their action/state hashes is not same-spec proof.
+Download the `replay-evidence-*` artifact, verify its archive checksum, and extract it into
+a dedicated directory. Use the same recorded JDK runtime version/vendor.
+
+`just replay-runtime` creates a local equivalent under `ai/build/replay-runtime`. To run
+an exported runtime without recompiling its game classes:
+
+```bash
+just test-class MatchSeriesEffortTest -PquickTestJvm=false \
+    -PreplayRuntimeDir=/absolute/path/to/replay-runtime \
+    -x compileKotlin -x compileJava -x processResources \
+    -x compileTestKotlin -x compileTestJava -x processTestResources
+```
+
+The override also changes test discovery to the exported test classes. Classpath order,
+resource identity and JAR names are retained; fingerprint validation is not relaxed.
+Use `ReplayMathTest` with the same flags and `-PaiTestJvmArgs=-Xint` for the short
+interpreted comparison. Build/bootstrap time is not a game-throughput measurement.
+
 The checked-in `ai/src/test/resources/arena/replay-v1-batch.json` is the synthetic
 32-card, six-turn regression fixture, **not** a format-legal or representative strength benchmark.
 Run it in separate JVMs with different CPU/thread settings; keep output directories distinct:

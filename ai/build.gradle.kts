@@ -73,3 +73,52 @@ tasks.named<Test>("test") {
         else -> throw GradleException("aiTests must be 'fast' or 'simulation', not '$part'")
     }
 }
+
+providers.gradleProperty("replayRuntimeDir").orNull?.let { path ->
+    val root = file(path).canonicalFile
+    require(root.resolve("version.txt").readText().trim() == "REPLAY-RUNTIME-v1")
+    val entries = root.resolve("classpath.tsv").readLines().map { line ->
+        val parts = line.split('\t', limit = 2)
+        require(parts.size == 2 && parts[0] in setOf("test", "classpath"))
+        val entry = root.resolve(parts[1]).canonicalFile
+        require(entry.toPath().startsWith(root.toPath()) && entry.exists())
+        parts[0] to entry
+    }
+    require(entries.any { it.first == "test" })
+
+    tasks.named<Test>("test") {
+        classpath = files(entries.map { it.second })
+        testClassesDirs = files(entries.filter { it.first == "test" }.map { it.second })
+    }
+}
+
+tasks.register<Sync>("exportReplayRuntime") {
+    val replayTestTask = tasks.named<Test>("test").get()
+    val replayTestDirectories = replayTestTask.testClassesDirs.files.toSet()
+    val replayRuntimeEntries = replayTestTask.classpath.files.mapIndexed { index, source ->
+        val relative = when {
+            source.extension == "jar" -> "$index/${source.name}"
+            source.path.contains("/build/resources/") -> "$index/build/resources/root"
+            else -> "$index/classes"
+        }
+        Triple(source, relative, if (source in replayTestDirectories) "test" else "classpath")
+    }
+    val replayRuntimeOutput = layout.buildDirectory.dir("replay-runtime").get().asFile
+    dependsOn(tasks.named("testClasses"), replayTestTask.classpath)
+    mustRunAfter(tasks.named("test"))
+    into(replayRuntimeOutput)
+
+    replayRuntimeEntries.forEach { (source, relative, _) ->
+        from(source) {
+            into(if (source.extension == "jar") relative.substringBeforeLast('/') else relative)
+        }
+    }
+
+    doLast {
+        replayRuntimeOutput.resolve("version.txt").writeText("REPLAY-RUNTIME-v1\n")
+        replayRuntimeOutput.resolve("classpath.tsv").writeText(
+            replayRuntimeEntries.filter { replayRuntimeOutput.resolve(it.second).exists() }
+                .joinToString("\n", postfix = "\n") { (_, relative, kind) -> "$kind\t$relative" },
+        )
+    }
+}

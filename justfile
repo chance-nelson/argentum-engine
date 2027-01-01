@@ -250,6 +250,11 @@ match-series-batch SPEC OUT="build/match-series-batch" THREADS="8":
     scripts/gradle-locked :ai:test --tests "*.MatchSeriesBenchmark" -Dbenchmark=true \
         -DmatchSeriesBatchSpec={{SPEC}} -DmatchSeriesDir={{OUT}} -DmatchSeriesThreads={{THREADS}}
 
+# Export the exact ordered game/test runtime for same-artifact replay checks.
+[group: 'ai']
+replay-runtime:
+    scripts/gradle-locked :ai:exportReplayRuntime
+
 # Separate raw-arena calibration workload: legacy/replay rates, or paired mixed-agent strength.
 [group: 'ai']
 effort-calibration SPEC MODE="mixed" TRIALS="4" OUT="build/effort-calibration" INSIGHTS="false":
