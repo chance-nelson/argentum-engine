@@ -4,6 +4,10 @@ import com.wingedsheep.engine.state.GameState
 import com.wingedsheep.engine.core.PassPriority
 import com.wingedsheep.engine.core.TargetsResponse
 import com.wingedsheep.engine.core.CardsSelectedResponse
+import com.wingedsheep.engine.mechanics.layers.AffectsFilter
+import com.wingedsheep.engine.mechanics.layers.ContinuousEffectData
+import com.wingedsheep.engine.mechanics.layers.ContinuousEffectSourceComponent
+import com.wingedsheep.engine.mechanics.layers.Modification
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.engine.state.ComponentContainer
 import com.wingedsheep.engine.state.components.identity.CardComponent
@@ -78,5 +82,25 @@ class ReplaySpecTest : FunSpec({
         ReplaySpec.hashState(reordered) shouldBe ReplaySpec.hashState(state)
         (ReplaySpec.hashState(state.copy(zones = mapOf(library to listOf(b, a), hand to emptyList())))
             != ReplaySpec.hashState(state)) shouldBe true
+    }
+
+    test("type-changing effects hash without discriminator collisions and preserve nested set semantics") {
+        val a = EntityId("a")
+        val b = EntityId("b")
+        val addition = ContinuousEffectData(
+            Modification.AddType("Creature"), AffectsFilter.SpecificEntities(linkedSetOf(a, b)),
+        )
+        val removal = ContinuousEffectData(Modification.RemoveType("Land"))
+
+        fun state(effect: ContinuousEffectData) = GameState(
+            entities = mapOf(a to ComponentContainer.of(ContinuousEffectSourceComponent(listOf(effect, removal)))),
+            deterministicMath = true,
+        )
+
+        ReplaySpec.hashState(state(addition.copy(
+            affectsFilter = AffectsFilter.SpecificEntities(linkedSetOf(b, a)),
+        ))) shouldBe ReplaySpec.hashState(state(addition))
+        (ReplaySpec.hashState(state(addition.copy(modification = Modification.AddType("Artifact"))))
+            != ReplaySpec.hashState(state(addition))) shouldBe true
     }
 })

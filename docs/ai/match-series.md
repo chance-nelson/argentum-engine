@@ -170,6 +170,12 @@ events and timing are excluded. Canonical serialization sorts maps and sets, inc
 components, but preserves ordered lists. `end.finalStateHash` covers the complete serialized final
 state. Compare **all three hashes**, plus outcomes, rather than duration or attempt diagnostics.
 
+Replay proof JSON uses the reserved discriminator `@replayType`, so effect payloads such as
+`Modification.AddType.type` cannot collide with polymorphic tags. Descriptor-aware canonicalization
+uses each encoder's discriminator and serializers module; card definitions retain their normal
+card-JSON format. Ordinary engine/server serialization is unchanged. Proof hashes are artifact-specific:
+evidence from a build using the previous replay encoder does not certify the corrected build.
+
 Wall-time timeouts, watchdogs and engine exceptions are **interrupted/non-final attempts** in this
 mode: no result row or `end` record may become fitness evidence. Retry the same complete spec.
 Feed mode suppresses repeated completed IDs with the same spec, rejects a different spec for an

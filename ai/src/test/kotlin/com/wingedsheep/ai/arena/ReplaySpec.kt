@@ -93,6 +93,7 @@ data class ReplayProvenance(val engineFingerprint: String, val registryFingerpri
 object ReplaySpec {
     private val stateJson = Json {
         serializersModule = engineSerializersModule
+        classDiscriminator = "@replayType"
         encodeDefaults = true
         explicitNulls = false
         allowStructuredMapKeys = true
@@ -136,40 +137,44 @@ object ReplaySpec {
         else -> element
     }
 
-    private fun canonical(element: JsonElement, descriptor: SerialDescriptor): JsonElement {
+    private fun canonical(
+        element: JsonElement,
+        descriptor: SerialDescriptor,
+        json: Json = stateJson,
+    ): JsonElement {
         if (element is JsonObject && descriptor.kind == PolymorphicKind.SEALED) {
             val alternatives = descriptor.getElementDescriptor(1)
-            val type = element["type"]?.jsonPrimitive?.content
+            val type = element[json.configuration.classDiscriminator]?.jsonPrimitive?.content
             val index = type?.let(alternatives::getElementIndex) ?: -1
-            if (index >= 0) return canonical(element, alternatives.getElementDescriptor(index))
+            if (index >= 0) return canonical(element, alternatives.getElementDescriptor(index), json)
         }
         if (element is JsonObject && descriptor.kind == PolymorphicKind.OPEN) {
-            val type = element["type"]?.jsonPrimitive?.content
-            val actual = stateJson.serializersModule.getPolymorphicDescriptors(descriptor)
+            val type = element[json.configuration.classDiscriminator]?.jsonPrimitive?.content
+            val actual = json.serializersModule.getPolymorphicDescriptors(descriptor)
                 .firstOrNull { it.serialName == type }
-            if (actual != null) return canonical(element, actual)
+            if (actual != null) return canonical(element, actual, json)
         }
 
         return when (element) {
             is JsonObject -> JsonObject(element.toSortedMap().mapValues { (key, value) ->
                 if (descriptor.kind == StructureKind.MAP) {
-                    canonical(value, descriptor.getElementDescriptor(1))
+                    canonical(value, descriptor.getElementDescriptor(1), json)
                 } else {
                     val index = descriptor.getElementIndex(key)
-                    if (index >= 0) canonical(value, descriptor.getElementDescriptor(index)) else canonical(value)
+                    if (index >= 0) canonical(value, descriptor.getElementDescriptor(index), json) else canonical(value)
                 }
             })
             is JsonArray -> when (descriptor.kind) {
                 StructureKind.MAP -> {
                     check(element.size % 2 == 0)
                     val pairs = element.chunked(2).map { (key, value) ->
-                        listOf(canonical(key, descriptor.getElementDescriptor(0)),
-                            canonical(value, descriptor.getElementDescriptor(1)))
+                        listOf(canonical(key, descriptor.getElementDescriptor(0), json),
+                            canonical(value, descriptor.getElementDescriptor(1), json))
                     }.sortedBy { it[0].toString() }
                     JsonArray(pairs.flatten())
                 }
                 StructureKind.LIST -> {
-                    val children = element.map { canonical(it, descriptor.getElementDescriptor(0)) }
+                    val children = element.map { canonical(it, descriptor.getElementDescriptor(0), json) }
                     JsonArray(if (descriptor.serialName.endsWith("Set")) children.sortedBy { it.toString() } else children)
                 }
                 else -> canonical(element)
@@ -196,6 +201,7 @@ object ReplaySpec {
 
     fun canonicalCard(card: CardDefinition): JsonElement = canonical(
         CardSerialization.compactJson.encodeToJsonElement(card), CardDefinition.serializer().descriptor,
+        CardSerialization.compactJson,
     )
 
     fun hash(element: JsonElement): String =
