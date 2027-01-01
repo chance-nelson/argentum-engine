@@ -1,0 +1,457 @@
+{
+  "reference": "https://github.com/chance-nelson/argentum-engine/issues/10#issuecomment-8280288368",
+  "logDigestConvention": "SHA-256 of post-header lines joined by LF without trailing LF",
+  "resultsEqualExceptDuration": true,
+  "cases": [
+    {
+      "gameId": "body-c061-r18-23",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "9470f23beae80eaaa2f0f2f2703977a40e8d363c83b6eb0e0a9871d08b66524b",
+      "finalStateHash": "fa5385b5384839a615820bcedc70a93012c2dccd39b74c0e19162e3f2a5e4681",
+      "logBodySha256": "607ec318c33abbc76b6d419c498daf6ffebed1cc333d2c9e181178045fc6855d",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "40f1c2ec503a81045fa51c66a443a193f36e401e78ebbc950dc8327b954a9c69",
+      "patchedReplaySpecHash": "991587fae3c5809724395213fe75cce842f4c17b2896e6ea6779f8a7ffcccebc"
+    },
+    {
+      "gameId": "body-c063-r20-18",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "bd3b8e3d024441f1195ebe0fcd225f2ac1b377f5a0c0f2e7d83eb150734efd91",
+      "finalStateHash": "85c8da2d415a78895c4e75abc945e169744ff2d76a6e7c7f2913b5fe32ba7913",
+      "logBodySha256": "20d7b1713f94d6ac4a21092c5c02879988c8a15495f19971e1167c8c20bb142a",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "76ab65a07fb2ad9a9ffb7b34e821acbd40ca8b7bf4420954f8d80b2418173cdc",
+      "patchedReplaySpecHash": "1e4433d917db45c2953e4afb193dd44f26eba34805ef801701512f353494988e"
+    },
+    {
+      "gameId": "body-c064-r0-19",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "569749afdf6e2a11cde24c302a517995078172221036e7a076d0f22ad4f1e1dd",
+      "finalStateHash": "5eb68955e48f11866d5c1ec5f57cc111a4b3970133c5cbb6f91cf19648cc5024",
+      "logBodySha256": "c9ba3a10c2ef422fc15b6d2ebf0abf7fe499f706d0774a45cf58d77da8e1464b",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "04196800948407f387e89201701171f21b40784121770218cbb9a199769100ea",
+      "patchedReplaySpecHash": "83d8b389b75cf7514d7924e391d21df384af48ff4cf77f7f7a2cb03df4cb599a"
+    },
+    {
+      "gameId": "body-c065-r6-20",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "52d4519e9be05b16f4a88aa4167cb092012b21ce7f350d4c0699ff200ed3fbb9",
+      "finalStateHash": "7469d31d48918848efead59d103082d7814ea2bbec61d209ceda15f15107feff",
+      "logBodySha256": "e8281306ea0ac3363498fa6fddb7a17c7439300bef3d8e2de31bc85576a50d80",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "4e25505c3afeb5a0750d3bc5ab1707221ea8709c99dbc1173177f23e383e8739",
+      "patchedReplaySpecHash": "946864c5981b02f9ec878ac117e5f2147f7433398385c03d5069442a42b3985c"
+    },
+    {
+      "gameId": "body-c066-r16-22",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "b63351c72017af4a09586279073fd024bb195fb58edf35cfc0596c7182262e9b",
+      "finalStateHash": "c7cffd31328a833a1a76a62c8e812211ac05a11908baa5af857cba3d62bd780a",
+      "logBodySha256": "9fe19bf11c310dc9aa09510ce91c8caa8f78bee59bd9f875c88d16ab7fa76f4d",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "bf1a6fa27a1bc282bd2a63c45f105b11d7712dd0100ffefe5b5e7532a6f52ad4",
+      "patchedReplaySpecHash": "33377a09d236010e8498f560bef49f58c2bc8ea17d4a2e47fc32744a40b0023c"
+    },
+    {
+      "gameId": "body-c067-r18-18",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "0ac9dbe67522fa0926a14be960738ef4590378933cc43cc5707d83377a2ed088",
+      "finalStateHash": "631b61deff996e12daa6dfb8587addb68f6ae714c8b17e02316351004c1f443e",
+      "logBodySha256": "f0734f6bdb023054cf0e5b67f13c5729bd8fd75cb641a49ba38482a3e4c3de1b",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "f62dd24ebbe186d9d75404c5b63f0367a7f35bc719b494cb528967e49707ecff",
+      "patchedReplaySpecHash": "af90ef151af86908e54e379da26186b98811bd889b8dc74fcb28501d09420af6"
+    },
+    {
+      "gameId": "body-c068-r11-16",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "a7d24fc2a47e05fdb2950721d0e4312b8458d2c5f4a27d5f7e4b883e242becba",
+      "finalStateHash": "6aedb22145352db648668e717ffa919b01ab1bcf04d9fe9a20d81e56a1aa880d",
+      "logBodySha256": "d39f4bbe7856a7d8d96b67fe6059beeffd3f8d9778c6bf67d1d44e73dc81530a",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "086bf9dd828b91d75325f927f062d0bad648d3b36b9dbff63b0df9d3ceaeb5d3",
+      "patchedReplaySpecHash": "3e91a0c181fa85c37659e7eaaa7ca2c45a4abfe1889fbc5b7e25993aa70180f7"
+    },
+    {
+      "gameId": "body-c070-r5-24",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "db742c88915e0894fa99aee0eb7a7de09a28c37ab547a17615be9e5fb4b1b3ce",
+      "finalStateHash": "f1627a7797d0255b55a2914e70cad037a09e2046ee045721851f5ef83f401d3f",
+      "logBodySha256": "ed4c36b8b56df473c103a6f999aa276a212eb71f76fc46d3930af457ad17c6ff",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "7019331d22d6f0cba664e2d5b9f57c995c95bb83d7f8b0ded283432e9a3627b5",
+      "patchedReplaySpecHash": "d45e3bede7387d3d3b8f5d1a3c3155a6615057a0fe07d21d13e6bcd8a6cfe12a"
+    },
+    {
+      "gameId": "body-c071-r2-16",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "2f1dd61e712acb026c5f008ca57eb12d75631b30b21ee887214e98f156785c9d",
+      "finalStateHash": "51f6833364bacfe459ebce76d70d8e07e985444e8c207b34a6c537beca65f054",
+      "logBodySha256": "68c45fe63f99ddea7a195bf29bf14ac05ed7456738915a2f6e1adaa9e959a38d",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "931ae10b0b4dbe253c03d1803aa390a399201ac3c3330ef1b4e9f7f5f9a176af",
+      "patchedReplaySpecHash": "8827f0666b735bebc17048b41d732b34db5d43232d70649ff0cc3d414f30f840"
+    },
+    {
+      "gameId": "body-c073-r14-23",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "1db8a209795a8137f5428592ff8be4cb2bf5f09cae52957e132318df388c26cd",
+      "finalStateHash": "82c7f5f394d7780fb5136c898d227545e9b98eb3ab698ca49039f013ac095bc2",
+      "logBodySha256": "be2ccc781ccd12e988da5b71c044a0ef787aae50b212ac04aabcf559057f88b6",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "dde2e05a7b34cd1d21b5c86dbb13b34c7e76d501f7d379ea3f807961de51bfb1",
+      "patchedReplaySpecHash": "6181d93b8e0fc856f0f89b0a8776f0ad0d32f94a0e984ebc9dba739f98628dce"
+    },
+    {
+      "gameId": "body-c075-r3-21",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "ce6e01ceea85f6a2d184bb012fe645b19ebf96882c48626df5e4deb5d18509db",
+      "finalStateHash": "12b7839bcbbef94adfa2ad7534e015b99be88a585f2bb44d79a3055cb8fcfabf",
+      "logBodySha256": "c623738710b6f06d91ef1c5c6eeb987f03a9129f43fecd4eca9d7de01dcecd5e",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "bb5888e6d8da5b130020464f222ed6c596689d5ec6d610de501595b648c6ff83",
+      "patchedReplaySpecHash": "1702d8fd448e99bd34b92bf5c40738e4fe96d25f6c5934c4aac8c8e34cef2f27"
+    },
+    {
+      "gameId": "body-c076-r9-20",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "29430d64aa59e8aef721339fa49a5e197e77a34cbdee92c9db1f91ac521c7ea2",
+      "finalStateHash": "668585d2a596734f77d2f1e190f3cbb0710c0e6d37b49e14cb05f0b79ad74984",
+      "logBodySha256": "d08389c2de570106ec7e80305ea884402afbc7efe984a91369a7aadae9ec6837",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "50d769e54d83be04ecb0a05cf3e2cd038be72a88c838ba7e5778da0ff64a7b71",
+      "patchedReplaySpecHash": "ad805e5af62e667428043f22142fb21f7ad8e1a05f611efb343633121794a510"
+    },
+    {
+      "gameId": "body-c078-r3-18",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "19c9b4c9da9ab06e187a3ad4d45e624a1f0d7a43fc6a7cbad1122f53edfda254",
+      "finalStateHash": "bc1590fc3bdcfa6c7aac8b980328027cbfb6b33f0b3b4411a0af5cdeaa959995",
+      "logBodySha256": "1c32811b8f793e8c83b78bca6184f3ca20429d2ad96848cbf9ae25d74cedef71",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "dbc5ca590b606c255fafebb9cb858a3f5702f16eb9896681e0337137606dd6bf",
+      "patchedReplaySpecHash": "7a2056347523bdcc39da3e0c44fef25b12c85df23595ddb8110afe79f4650a00"
+    },
+    {
+      "gameId": "body-c079-r2-19",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "e258e6ad197f5bea814cb907517a9af1eeb02d37cd45836aaee69319e3d1d622",
+      "finalStateHash": "adae6b096e33ace3438599fffdfb37d73a6fe7dcac1bea97fc1eca4bcd0ade1c",
+      "logBodySha256": "2587d11fa2d055f699a1dca14a7b99d1a8c12ae1f4d491b755dc0ffb07b5d797",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "f43bac8ea8fb63eb34010dd6cfc5abddcf9f9096cff809939b6296a98236853a",
+      "patchedReplaySpecHash": "727d6f82646507ba9d462295f9b42f95b84f1d240ab64e92a030c58efad7d6e7"
+    },
+    {
+      "gameId": "body-c080-r13-23",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "84eb24c2a9241209278a3cc33cd7472f15e2fc2d1f23c1c7a2da674a5ef027b5",
+      "finalStateHash": "f1aa12c04b39929a946e3bb8cb55f6787278c34799b23c8049e265711213b534",
+      "logBodySha256": "4127846defe601d212a132fc05b0da0ceb0aff41dcb2380acfedd746c5b36758",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "a708c555dd6f9da2583a92b5cd7c1cadc482623cb1df43369e74405c1820899e",
+      "patchedReplaySpecHash": "635e139715c87ecee8f6a0ee271e703eca459acad7e40130dc617074a20d17d2"
+    },
+    {
+      "gameId": "body-c081-r13-22",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "84261768d3b673390e8e3af5708d964ff4c2d620cfe9e3ec06cfe7b1c77a2965",
+      "finalStateHash": "3cdfa807580802f76e53d038342c0d0934dd330b23909f1b1316a429bb58cbf8",
+      "logBodySha256": "7ebc6e87f0730f8468baaab352bbd88f5894786b8ca3fe7761683240545d4bce",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "acffc4fb69b7fea29294b45da99b7bc6b134476de1ead661f3b79275ff22fd36",
+      "patchedReplaySpecHash": "8a436db5c07776886acef66abf5ba5d0a310b9b54ede1a03f676f91248df62a8"
+    },
+    {
+      "gameId": "body-c082-r7-23",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "016d6d3e660e9ff030234ee009a5f0f34e372779de2a0b9a8f8661ca126f1d65",
+      "finalStateHash": "ce882ae48755df5f0e5912fac2d421ee3c061a6a7eb38a00c0e40802b5eea783",
+      "logBodySha256": "24e8afd093568c116c2c6a8f9a5384430a47ca905b1f10c901ee702585b6ce89",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "645125fef12d0751615b1a7a6bc98a55a1de4ae233f572a1116b03c4478729c5",
+      "patchedReplaySpecHash": "576438e2941825011ce1f3ad168fc3debbe4d56d98ee16d8e3c8b3f3bbc178a1"
+    },
+    {
+      "gameId": "body-c084-r5-20",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "ba331b852d106e7dd02967617394d9a7ee4b3b4f55abe8abe3eac7a77507cd3c",
+      "finalStateHash": "2c9777ea033100feb212e021b8f2e554290886f77e8a315cb3d85929d32c4a92",
+      "logBodySha256": "5e18fdd33aae5716899537b16472335b6b36fd6181145a40f321e941dc29f56c",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "fc548b8245e00368c5d389caa7fc029a84f564be5114a669042a2a687a49c7db",
+      "patchedReplaySpecHash": "7fd7da85fd113c586238d84b384bec6ec47db453de95e0e8f165b6fe5c9d2fa5"
+    },
+    {
+      "gameId": "body-c086-r4-16",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "b90e3d99e2a25cc44253bfa378321161628e27cdfa6bbfe7b4bb354d1b9f1df1",
+      "finalStateHash": "7ff9560548e45278d8bcc17b350cbe2f972322db967484d8c6fe9b00f61891c9",
+      "logBodySha256": "eac913cde567e510751f6e78c344425e334c0d58f5636302612a33e549009553",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "365b39fd71e395882cdd3f4def39ba02568125e919ef37058ee0c9b3087cddef",
+      "patchedReplaySpecHash": "dd8f11bd89592d5f3ed4e33db1fba0a25d1da8ec607ff78713b866d81415f80c"
+    },
+    {
+      "gameId": "body-c087-r19-24",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "86b40a72c339cca20b1a40c2dcd2a0fc24cf87d0884dafada23c71f02239b6bf",
+      "finalStateHash": "4ba74a167620121c673b2f8f21af7929833e69a1a54fcc73b564a92272f6e9eb",
+      "logBodySha256": "b2dfeb8319b7d6978c71b06c35abff422b831b1655aa0044ff221db943dedffd",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "f548b17ef040be495e34d747a3f2060b94a1e69cc6b2e3186e5a0834d71bd853",
+      "patchedReplaySpecHash": "aba648a90f60217f188f2aad38762ee2ece93c5814edba1704ddff7368352f62"
+    },
+    {
+      "gameId": "body-c089-r19-23",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "fcc6402575a0dfe5e59a73058c66991264cb4d82cdf5225fcbf19bbe60b0fcc8",
+      "finalStateHash": "0bff13c32f0656a99f9afc2f75d89cea3070bc97137cab5a2702fb17fce6c1b7",
+      "logBodySha256": "8c696bfe014e9066b20155efb63634ffb16a4645dc72d75b7d7db2b0734f4273",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "ae92131fa233d4deacf69571c018213b5697ebb24915a579504c8f412c799ff7",
+      "patchedReplaySpecHash": "4f9e2fa0f10115ba0fefd4852504328e7a01c4b7812ba72489f541297b0bdbdc"
+    },
+    {
+      "gameId": "body-c092-r6-18",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "872a95432c095aa0043fdd96ce8ac1a18608aa55d6545d94cc9e766391842ab3",
+      "finalStateHash": "537e56d861e5fc75b93af1d568d0192932289387ab5d46891d7c68a7ef0c689b",
+      "logBodySha256": "6e0fc7ed2e819b05d5add1e26414f3233ec0ed545c01c97499f0124ab55fc8f2",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "164f8ee3b06dee5b6de950b127a2090899d8709abfabea7e076e41bc91cf934f",
+      "patchedReplaySpecHash": "dcc8457e7071eb699eb0ae6ed2c817976dd929e005456989f465bbc0bd369b7d"
+    },
+    {
+      "gameId": "body-c095-r4-21",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "fe61a77541062d85455b1527951d23c88f0149fa4095f6e6033b7cd972753c07",
+      "finalStateHash": "62e51593c73a7e472daf1da9a039a9fb204e8b1ed492c05646b01a167d1596f0",
+      "logBodySha256": "df07e9faacc2ffcea2bd405b20cd87edaed397db90bb92525dcf2574d6cb909e",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "3e67d08125833a08ee8bdd84cf8ae209da449e89a2f467b2efc7894c855fb4a1",
+      "patchedReplaySpecHash": "27ec59e3b35225899d8648ef979a673e905da4cfd0db90fc8c215616ecc6c615"
+    },
+    {
+      "gameId": "body-c097-r20-25",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "3d63e499388ea92f532924357e1b01d906b562565d73b3530d80789de5957e32",
+      "finalStateHash": "9b1bec3383894c8d4be77e4f1ed02bd147df4229f68f025134ef437d2350f399",
+      "logBodySha256": "90a0d3f22519d9232ab8fe5eadfca632fbb8d82397976bd9952b46c13f75d0b7",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "e4346962e52d8c1bc5a2e12d56f6aa0721e8c4e4886ffd5fdb629fd876874cca",
+      "patchedReplaySpecHash": "bfd5671335d5687975bcb73d288cc156e012014915458fbcf4c4ec0a006de493"
+    },
+    {
+      "gameId": "body-c246-r10-11",
+      "checks": {
+        "headerOtherFieldsEqual": true,
+        "postHeaderByteLinesEqual": true,
+        "completed": true,
+        "actionHashMatchesReference": true,
+        "stateHashMatchesReference": true,
+        "logDigestMatchesReference": true
+      },
+      "actionStreamHash": "59b600ddabd007a9d3fe72d14191478765d859919a3cacbe46bf63f7124c2d01",
+      "finalStateHash": "f1761e78339b6377608138d70b07852db30702a547fa123b61df8c515b61035a",
+      "logBodySha256": "d0790ec05df6053f67a540106dff0e7666ce58b7ef7e5843158d6bda8b8cb937",
+      "stockEngineFingerprint": "a34e874c0c7db977072a53dd64ba3a21fceb29f1049f4a3d80c255cc21ae75da",
+      "patchedEngineFingerprint": "0986845fbeab8e3f8a730f6e1aff6c64c8d03f0fd77f578640c7c5f9ccc65ddc",
+      "stockReplaySpecHash": "92effdedd833372b4d35a346cbe2cbbe4976573c59d2cbc098d15859804a704f",
+      "patchedReplaySpecHash": "6a412b2cb7f1cb2489b8fe41f0f49de72b18ee8ec36fdd16e33fce548d579816"
+    }
+  ]
+}
