@@ -1,0 +1,99 @@
+{
+ "workload": "BASELINE-v1",
+ "threads": 2,
+ "heap": "5g",
+ "jvmArgs": "",
+ "commit": "24cf68983aba0c4d4c2c8a6eb078b2e962c0be6c",
+ "host": {
+  "cpu": "Intel(R) Core(TM) i5-8350U CPU @ 1.70GHz",
+  "logicalCpus": 8,
+  "kernel": "7.3.5-arch1-1"
+ },
+ "startupAndWarmupGamesSec": 199.3,
+ "rounds": [
+  {
+   "set": "body",
+   "round": 0,
+   "counted": false,
+   "loadAvg": [
+    6.4,
+    4.8
+   ],
+   "attempted": 25,
+   "completed": 25,
+   "timedOut": 0,
+   "otherIncomplete": 0,
+   "errors": 0,
+   "gameThreadSec": 1132.2,
+   "completedPerHour": 159.0,
+   "completedPerHourWall": 158.6,
+   "wallSec": 567.6,
+   "cpuSec": 1751.9,
+   "secPerGame": {
+    "mean": 45.29,
+    "p50": 38.647,
+    "p90": 90.592,
+    "max": 111.351
+   },
+   "turns": 416,
+   "actions": 10425,
+   "illegal": 0
+  },
+  {
+   "set": "body",
+   "round": 1,
+   "counted": true,
+   "loadAvg": [
+    4.8,
+    3.1
+   ],
+   "attempted": 25,
+   "completed": 25,
+   "timedOut": 0,
+   "otherIncomplete": 0,
+   "errors": 0,
+   "gameThreadSec": 932.5,
+   "completedPerHour": 193.0,
+   "completedPerHourWall": 192.4,
+   "wallSec": 467.8,
+   "cpuSec": 991.3,
+   "secPerGame": {
+    "mean": 37.3,
+    "p50": 29.929,
+    "p90": 85.099,
+    "max": 92.138
+   },
+   "turns": 416,
+   "actions": 10425,
+   "illegal": 0
+  },
+  {
+   "set": "body",
+   "round": 2,
+   "counted": true,
+   "loadAvg": [
+    3.1,
+    4.0
+   ],
+   "attempted": 25,
+   "completed": 25,
+   "timedOut": 0,
+   "otherIncomplete": 0,
+   "errors": 0,
+   "gameThreadSec": 882.1,
+   "completedPerHour": 204.1,
+   "completedPerHourWall": 203.6,
+   "wallSec": 442.0,
+   "cpuSec": 896.0,
+   "secPerGame": {
+    "mean": 35.28,
+    "p50": 26.74,
+    "p90": 79.596,
+    "max": 89.133
+   },
+   "turns": 416,
+   "actions": 10425,
+   "illegal": 0
+  }
+ ]
+}
