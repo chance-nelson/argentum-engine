@@ -1,0 +1,78 @@
+{
+  "games": [
+    {
+      "gameId": "body-c087-r19-24",
+      "seed": 4251338738490698819,
+      "deckA": {
+        "name": "cand087",
+        "cards": {
+          "Allied Strategies": 1,
+          "Ancestral Memories": 1,
+          "Arcane Denial": 2,
+          "Arcane Signet": 3,
+          "Brainstorm": 2,
+          "Counterspell": 2,
+          "Covenant of Minds": 1,
+          "Curse of the Swine": 1,
+          "Cyclonic Rift": 1,
+          "Deem Inferior": 1,
+          "Diminishing Returns": 1,
+          "Dreadwaters": 1,
+          "Everflowing Chalice": 1,
+          "Flawless Forgery": 1,
+          "Herald's Horn": 1,
+          "Island": 19,
+          "Laquatus's Creativity": 1,
+          "Lightning Greaves": 1,
+          "Mind Stone": 1,
+          "Negate": 1,
+          "Open into Wonder": 1,
+          "Opt": 1,
+          "Path of the Enigma": 1,
+          "Pull from Tomorrow": 1,
+          "Ribbons of the Reikai": 1,
+          "Skyclave Plunder": 1,
+          "Sol Ring": 4,
+          "Spell Rupture": 1,
+          "Spellbook": 1,
+          "Split the Party": 1,
+          "Telemin Performance": 1,
+          "Thought Vessel": 2,
+          "Tidings": 1,
+          "Trade the Helm": 1,
+          "Unexplained Vision": 1,
+          "Weight of Memory": 1
+        }
+      },
+      "deckB": {
+        "name": "ref19",
+        "cards": {
+          "Ambush Viper": 2,
+          "Blood Artist": 2,
+          "Boneyard Wurm": 4,
+          "Deadly Recluse": 2,
+          "Gaze of Granite": 3,
+          "Ghoulcaller's Bell": 4,
+          "Ghoultree": 2,
+          "Gnaw to the Bone": 3,
+          "Golgari Charm": 2,
+          "Immortal Servitude": 3,
+          "Lotleth Troll": 4,
+          "Rot Farm Skeleton": 3,
+          "Satyr Wayfinder": 3,
+          "Spider Spawning": 2,
+          "Wreath of Geists": 2,
+          "Grim Backwoods": 2,
+          "Overgrown Tomb": 1,
+          "Forest": 10,
+          "Swamp": 7
+        }
+      },
+      "agent": "live",
+      "maxTurns": 50,
+      "timeoutSec": 900,
+      "effort": 16,
+      "effortVersion": "seed-effort-v1"
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "games": [
+    {
+      "gameId": "tail-c056-r5-23",
+      "seed": 790282611337756559,
+      "deckA": {
+        "name": "ref5",
+        "cards": {
+          "Avengers Disassembled": 2,
+          "Castle Ardenvale": 1,
+          "Cleansing Wildfire": 4,
+          "Cori Mountain Monastery": 4,
+          "Demolition Field": 4,
+          "Erode": 4,
+          "Field of Ruin": 4,
+          "Galvanic Discharge": 4,
+          "High Noon": 2,
+          "Mountain": 2,
+          "Path to Exile": 4,
+          "Plains": 4,
+          "Price of Freedom": 4,
+          "Sacred Foundry": 3,
+          "Solitude": 4,
+          "Sunken Citadel": 4,
+          "Wrath of God": 2,
+          "Wrath of the Skies": 4
+        }
+      },
+      "deckB": {
+        "name": "cand056",
+        "cards": {
+          "Arcane Proxy": 1,
+          "Azure Beastbinder": 3,
+          "Cruelclaw's Heist": 1,
+          "Diresight": 1,
+          "Fell": 3,
+          "Forest": 1,
+          "Halt Order": 1,
+          "Huatli, Warrior Poet": 1,
+          "Imperial Outrider": 1,
+          "Island": 9,
+          "Lightning Blow": 1,
+          "Mindwhisker": 3,
+          "Mountain": 1,
+          "Osteomancer Adept": 1,
+          "Persistent Marshstalker": 4,
+          "Phantasmal Dreadmaw": 1,
+          "Plains": 1,
+          "Psychic Whorl": 1,
+          "Ruthless Negotiation": 2,
+          "Shoreline Looter": 4,
+          "Spellgyre": 2,
+          "Spreading Algae": 1,
+          "Swamp": 10,
+          "The Nipton Lottery": 1,
+          "Tidecaller Mentor": 3,
+          "Vren, the Relentless": 2
+        }
+      },
+      "agent": "live",
+      "maxTurns": 50,
+      "timeoutSec": 900,
+      "effort": 16,
+      "effortVersion": "seed-effort-v1"
+    }
+  ]
+}
