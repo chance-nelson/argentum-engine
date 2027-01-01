@@ -83,6 +83,35 @@ class CombatRulesTest : RulesTest({
             opponent.does(lure) { Effects.RemoveAllAbilities(it) }
             block()
         }
+        rule("509.1c", "menace lifts \"must be blocked\" when only one creature is able to") {
+            val lure = you.controls(creature(1, 1, Keyword.MENACE) { staticAbility { ability = MustBeBlocked() } })
+            val bear = opponent.controls(creature(2, 2))
+            attack(lure)
+            illegal { block(bear to lure) }
+            block()
+        }
+        rule("509.1c", "a menace creature that must be blocked is, when two creatures are able to") {
+            val lure = you.controls(creature(1, 1, Keyword.MENACE) { staticAbility { ability = MustBeBlocked() } })
+            val (bear, other) = opponent.controls(creature(2, 2)) to opponent.controls(creature(2, 2))
+            attack(lure)
+            illegal { block() }
+            illegal { block(bear to lure) }
+            block(bear to lure, other to lure)
+        }
+        rule("509.1c", "menace lifts \"must be blocked by all\" when only one creature is able to") {
+            val lure = you.controls(creature(1, 1, Keyword.MENACE) {
+                staticAbility { ability = MustBeBlocked(quota = BlockerQuota.EVERY) }
+            })
+            opponent.controls(creature(2, 2))
+            attack(lure)
+            block()
+        }
+        rule("509.1c", "a creature that must block can't be made to block a menace creature alone") {
+            val raider = you.controls(creature(2, 2, Keyword.MENACE))
+            opponent.controls(creature(2, 2) { staticAbility { ability = MustBlock() } })
+            attack(raider)
+            block()
+        }
         rule("802.4b", "each defending player blocks only what attacks them, in turn, before anybody gets priority", players = 3) {
             val (one, two) = List(2) { you.controls(creature(2, 2)) }
             val (guard, wall) = opponent.controls(creature(0, 3)) to thirdPlayer.controls(creature(0, 3))
