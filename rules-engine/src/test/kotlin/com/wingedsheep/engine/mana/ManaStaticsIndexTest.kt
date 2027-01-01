@@ -3,7 +3,9 @@ package com.wingedsheep.engine.mana
 import com.wingedsheep.engine.handlers.ConditionEvaluator
 import com.wingedsheep.engine.handlers.PredicateEvaluator
 import com.wingedsheep.engine.mechanics.mana.ManaStaticsIndex
+import com.wingedsheep.engine.registry.CardRegistry
 import com.wingedsheep.engine.state.components.battlefield.AttachedToComponent
+import com.wingedsheep.engine.state.components.identity.printedStaticsHolders
 import com.wingedsheep.engine.support.GameTestDriver
 import com.wingedsheep.engine.support.TestCards
 import com.wingedsheep.mtg.sets.definitions.blb.BloomburrowSet
@@ -12,6 +14,7 @@ import com.wingedsheep.mtg.sets.definitions.khm.KaldheimSet
 import com.wingedsheep.mtg.sets.definitions.vow.InnistradCrimsonVowSet
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.Step
+import com.wingedsheep.sdk.model.CardScript
 import com.wingedsheep.sdk.model.Deck
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
@@ -70,6 +73,35 @@ class ManaStaticsIndexTest : FunSpec({
         grantor.granterId shouldBe clement
         grantor.granterControllerId shouldBe player
         grantor.grant.ability.isManaAbility shouldBe true
+    }
+
+    test("a cached mana index reflects a changed parent registry") {
+        val driver = mirrorMatch()
+        driver.putPermanentOnBattlefield(driver.activePlayer!!, "Clement, the Worrywort")
+        val registry = CardRegistry(parent = driver.cardRegistry)
+        val conditions = PredicateEvaluator(registry).conditions
+        val state = driver.state
+        val clement = driver.cardRegistry.requireCard("Clement, the Worrywort")
+
+        ManaStaticsIndex.of(state, registry, conditions).manaAbilityGrantors shouldHaveSize 1
+        driver.cardRegistry.register(clement.copy(script = CardScript()))
+        ManaStaticsIndex.build(state, registry, conditions).manaAbilityGrantors shouldHaveSize 0
+        ManaStaticsIndex.of(state, registry, conditions).manaAbilityGrantors shouldHaveSize 0
+    }
+
+    test("printed static holders reflect overlay registration and clear") {
+        val driver = mirrorMatch()
+        val forest = driver.putPermanentOnBattlefield(driver.activePlayer!!, "Forest")
+        val registry = CardRegistry(parent = driver.cardRegistry)
+        val definition = registry.requireCard("Forest")
+        val statics = registry.requireCard("Clement, the Worrywort").script
+        val state = driver.state
+
+        (forest in state.printedStaticsHolders(registry)) shouldBe false
+        registry.register(definition.copy(script = statics))
+        (forest in state.printedStaticsHolders(registry)) shouldBe true
+        registry.clear()
+        (forest in state.printedStaticsHolders(registry)) shouldBe false
     }
 
     test("an AdditionalManaOnTap aura is keyed by the permanent it enchants") {

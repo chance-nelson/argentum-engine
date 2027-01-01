@@ -137,7 +137,7 @@ class CardRegistry(private val parent: CardRegistry? = null) {
     }
 
     /** Changes with every registration here or in a [parent], which may change what [getCard] answers. */
-    private fun edition(): Int = registrations + (parent?.edition() ?: 0)
+    internal fun edition(): Int = registrations + (parent?.edition() ?: 0)
 
     /**
      * Look up a card by name, throwing if not found.

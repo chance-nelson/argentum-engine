@@ -1808,7 +1808,8 @@ class ManaSolver private constructor(
         playerId: EntityId,
         spellContext: SpellPaymentContext? = null,
     ): List<ManaSource> {
-        state.knownManaSources?.find(this, playerId, spellContext)?.let { known ->
+        val edition = cardRegistry.edition()
+        state.knownManaSources?.find(this, edition, playerId, spellContext)?.let { known ->
             if (ProjectionReuse.verify) {
                 val fresh = searchManaSources(state, playerId, spellContext).sources
                 check(fresh == known) { "Reused mana sources that no longer hold:\n$known\nfound afresh:\n$fresh" }
@@ -1817,7 +1818,7 @@ class ManaSolver private constructor(
         }
         val found = searchManaSources(state, playerId, spellContext)
         state.knownManaSources = KnownManaSources(
-            this, playerId, spellContext, found.dependsOnPayment, found.sources, state.knownManaSources
+            this, edition, playerId, spellContext, found.dependsOnPayment, found.sources, state.knownManaSources
         )
         return found.sources
     }
@@ -3832,7 +3833,8 @@ class ManaSolver private constructor(
      * board seldom has any, and every cost that can't be paid asks.
      */
     private fun explicitManaAbilities(state: GameState, playerId: EntityId): List<Pair<EntityId, ActivatedAbility>> {
-        val known = state.knownExplicitManaAbilities?.find(this, playerId)
+        val edition = cardRegistry.edition()
+        val known = state.knownExplicitManaAbilities?.find(this, edition, playerId)
         if (known != null && !ProjectionReuse.verify) return known
         val found = searchExplicitManaAbilities(state, playerId)
         if (known != null) {
@@ -3840,7 +3842,7 @@ class ManaSolver private constructor(
             return known
         }
         state.knownExplicitManaAbilities =
-            KnownExplicitManaAbilities(this, playerId, found, state.knownExplicitManaAbilities)
+            KnownExplicitManaAbilities(this, edition, playerId, found, state.knownExplicitManaAbilities)
         return found
     }
 

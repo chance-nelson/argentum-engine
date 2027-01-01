@@ -14,6 +14,7 @@ import com.wingedsheep.sdk.scripting.ActivatedAbility
  */
 internal class KnownManaSources(
     private val solver: ManaSolver,
+    private val registryEdition: Int,
     private val playerId: EntityId,
     /** The payment asked about, which only matters when [dependsOnPayment]. */
     private val payment: SpellPaymentContext?,
@@ -21,10 +22,10 @@ internal class KnownManaSources(
     private val sources: List<ManaSource>,
     private val earlier: KnownManaSources?,
 ) {
-    fun find(solver: ManaSolver, playerId: EntityId, payment: SpellPaymentContext?): List<ManaSource>? {
+    fun find(solver: ManaSolver, registryEdition: Int, playerId: EntityId, payment: SpellPaymentContext?): List<ManaSource>? {
         var known: KnownManaSources? = this
         while (known != null) {
-            if (known.solver === solver && known.playerId == playerId &&
+            if (known.solver === solver && known.registryEdition == registryEdition && known.playerId == playerId &&
                 (!known.dependsOnPayment || known.payment == payment)
             ) return known.sources
             known = known.earlier
@@ -37,7 +38,12 @@ internal class KnownManaSources(
  * The [ManaStaticsIndex] of the state it is kept on, as [registry] and [conditions] read it. Races
  * are as harmless as [KnownManaSources]'.
  */
-internal class KnownManaStatics(val registry: CardRegistry, val conditions: ConditionEvaluator, val index: ManaStaticsIndex)
+internal class KnownManaStatics(
+    val registry: CardRegistry,
+    val registryEdition: Int,
+    val conditions: ConditionEvaluator,
+    val index: ManaStaticsIndex,
+)
 
 /**
  * One answer of [ManaSolver.explicitManaAbilities], kept on the state it was found in, with the
@@ -45,14 +51,17 @@ internal class KnownManaStatics(val registry: CardRegistry, val conditions: Cond
  */
 internal class KnownExplicitManaAbilities(
     private val solver: ManaSolver,
+    private val registryEdition: Int,
     private val playerId: EntityId,
     private val abilities: List<Pair<EntityId, ActivatedAbility>>,
     private val earlier: KnownExplicitManaAbilities?,
 ) {
-    fun find(solver: ManaSolver, playerId: EntityId): List<Pair<EntityId, ActivatedAbility>>? {
+    fun find(solver: ManaSolver, registryEdition: Int, playerId: EntityId): List<Pair<EntityId, ActivatedAbility>>? {
         var known: KnownExplicitManaAbilities? = this
         while (known != null) {
-            if (known.solver === solver && known.playerId == playerId) return known.abilities
+            if (known.solver === solver && known.registryEdition == registryEdition && known.playerId == playerId) {
+                return known.abilities
+            }
             known = known.earlier
         }
         return null

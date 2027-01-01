@@ -362,7 +362,7 @@ class ProjectedState(
             it.battlefieldByController = battlefieldByController
             // The permanents' definitions, faces and granted statics are the same too.
             it.knownStaticHolders = knownStaticHolders?.takeIf { known -> known.state === baseState }
-                ?.let { known -> StaticHolders(state, known.cardRegistry, known.holders) }
+                ?.let { known -> StaticHolders(state, known.cardRegistry, known.registryEdition, known.holders) }
         }
 
     /**
@@ -1027,14 +1027,17 @@ class ProjectedState(
      * live is the caller's question.
      */
     internal fun staticAbilityHolders(state: GameState, cardRegistry: com.wingedsheep.engine.registry.CardRegistry): List<EntityId> {
-        knownStaticHolders?.let { if (it.state === state && it.cardRegistry === cardRegistry) return it.holders }
+        val edition = cardRegistry.edition()
+        knownStaticHolders?.let {
+            if (it.state === state && it.cardRegistry === cardRegistry && it.registryEdition == edition) return it.holders
+        }
         val holders = state.abilitySources().filter { id ->
             val definition = state.faceUpCardDefinition(id, cardRegistry) ?: return@filter false
             definition.script.mayHaveStatics() || definition.cardFaces.any { it.script.mayHaveStatics() } ||
                 getStaticAbilities(id).isNotEmpty() ||
                 state.getEntity(id)?.get<CardComponent>()?.copyStaticAbilities?.isNotEmpty() == true
         }
-        knownStaticHolders = StaticHolders(state, cardRegistry, holders)
+        knownStaticHolders = StaticHolders(state, cardRegistry, edition, holders)
         return holders
     }
 
@@ -1044,6 +1047,7 @@ class ProjectedState(
     private class StaticHolders(
         val state: GameState,
         val cardRegistry: com.wingedsheep.engine.registry.CardRegistry,
+        val registryEdition: Int,
         val holders: List<EntityId>,
     )
 
