@@ -23,7 +23,7 @@ import com.wingedsheep.sdk.scripting.StaticAbility
 fun ComponentContainer.faceUpCardDefinition(cardRegistry: CardRegistry): CardDefinition? {
     if (has<FaceDownComponent>()) return null
     val card = get<CardComponent>() ?: return null
-    return cardRegistry.getCard(card.cardDefinitionId)
+    return cardRegistry.definitionOf(card)
 }
 
 /**
@@ -38,6 +38,14 @@ fun GameState.functioningPrintedStatics(entityId: EntityId, cardRegistry: CardRe
     val definition = container.faceUpCardDefinition(cardRegistry) ?: return emptyList()
     return RoomFaceStatics.activeStaticAbilities(this, entityId, container, definition)
 }
+
+/**
+ * The battlefield permanents [functioningPrintedStatics] can list anything for, in battlefield order:
+ * what a scan for one printed static has to walk instead of the whole board.
+ */
+internal fun GameState.printedStaticsHolders(cardRegistry: CardRegistry): List<EntityId> =
+    // The projection's list also holds face-up planes and schemes, which are not on the battlefield.
+    if (variants == null) projectedState.staticAbilityHolders(this, cardRegistry) else getBattlefield()
 
 /** [ComponentContainer.faceUpCardDefinition] for the entity [entityId]. */
 fun GameState.faceUpCardDefinition(entityId: EntityId, cardRegistry: CardRegistry): CardDefinition? =

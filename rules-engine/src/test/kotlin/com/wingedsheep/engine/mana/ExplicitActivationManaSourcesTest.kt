@@ -10,6 +10,7 @@ import com.wingedsheep.mtg.sets.definitions.ons.cards.BirchloreRangers
 import com.wingedsheep.mtg.sets.tokens.PredefinedTokens
 import com.wingedsheep.sdk.core.Color
 import com.wingedsheep.sdk.core.ManaCost
+import com.wingedsheep.sdk.model.CardScript
 import com.wingedsheep.sdk.model.Deck
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
@@ -52,6 +53,34 @@ class ExplicitActivationManaSourcesTest : FunSpec({
         // …but "Sacrifice a creature: Add {C}{C}" is a real payment the player can make.
         s.canPay(driver.state, player, ManaCost.parse("{2}")) shouldBe true
         s.calculateExplicitActivationBonusMana(driver.state, player).totalMana shouldBe 2
+    }
+
+    test("cached explicit mana abilities reflect a registry replacement") {
+        val driver = createDriver()
+        val player = driver.activePlayer!!
+        driver.putPermanentOnBattlefield(player, "Ashnod's Altar")
+        driver.putCreatureOnBattlefield(player, "Grizzly Bears")
+        val s = solver(driver)
+        val state = driver.state
+
+        s.calculateExplicitActivationBonusMana(state, player).totalMana shouldBe 2
+        driver.cardRegistry.register(AshnodsAltar.copy(script = CardScript()))
+        solver(driver).calculateExplicitActivationBonusMana(state, player).totalMana shouldBe 0
+        s.calculateExplicitActivationBonusMana(state, player).totalMana shouldBe 0
+    }
+
+    test("cached mana sources reflect a registry replacement") {
+        val driver = createDriver()
+        val player = driver.activePlayer!!
+        val elf = driver.putPermanentOnBattlefield(player, "Llanowar Elves")
+        val s = solver(driver)
+        val state = driver.state
+
+        s.findAvailableManaSources(state, player).any { it.entityId == elf } shouldBe true
+        val definition = driver.cardRegistry.requireCard("Llanowar Elves")
+        driver.cardRegistry.register(definition.copy(script = CardScript()))
+        solver(driver).findAvailableManaSources(state, player).any { it.entityId == elf } shouldBe false
+        s.findAvailableManaSources(state, player).any { it.entityId == elf } shouldBe false
     }
 
     test("an altar with nothing to sacrifice pays for nothing") {

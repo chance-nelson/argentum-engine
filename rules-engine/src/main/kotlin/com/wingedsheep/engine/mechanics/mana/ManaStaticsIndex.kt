@@ -195,6 +195,18 @@ class ManaStaticsIndex private constructor(
         val EMPTY =
             ManaStaticsIndex(emptyList(), emptyList(), emptyMap(), emptyList(), emptyMap(), emptyList(), emptyList())
 
+        /** [build], done at most once per state for the same registry edition and [conditions]. */
+        fun of(state: GameState, cardRegistry: CardRegistry, conditions: ConditionEvaluator): ManaStaticsIndex {
+            val edition = cardRegistry.edition()
+            state.knownManaStatics?.let {
+                if (it.registry === cardRegistry && it.registryEdition == edition && it.conditions === conditions) {
+                    return it.index
+                }
+            }
+            return build(state, cardRegistry, conditions)
+                .also { state.knownManaStatics = KnownManaStatics(cardRegistry, edition, conditions, it) }
+        }
+
         /**
          * Walk the battlefield once and bucket every mana-relevant static on it.
          *
@@ -215,7 +227,7 @@ class ManaStaticsIndex private constructor(
             for (permanentId in state.abilitySources()) {
                 val container = state.getEntity(permanentId) ?: continue
                 val card = container.get<CardComponent>() ?: continue
-                val cardDef = cardRegistry.getCard(card.cardDefinitionId) ?: continue
+                val cardDef = cardRegistry.definitionOf(card) ?: continue
                 val attachedTo = container.get<AttachedToComponent>()?.targetId
                 val faceDown = container.hasHiddenText
 
